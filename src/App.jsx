@@ -17325,6 +17325,10 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
     const PAGE_SIZE = 25;
     const [page, setPage] = useState(1);
     useEffect(() => { setPage(1); }, [filteredRows]);
+    // "Copy tickers" button feedback: idle | copied | error
+    const [tickerCopyState, setTickerCopyState] = useState("idle");
+    const copyTimerRef = useRef(null);
+    useEffect(() => () => clearTimeout(copyTimerRef.current), []);
     const totalPages = Math.max(1, Math.ceil(filteredRows.length / PAGE_SIZE));
     const pageStart = (page - 1) * PAGE_SIZE;
     const pagedRows = useMemo(
@@ -17451,6 +17455,35 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
         _downloadCsv(`${safeName}.csv`, headers, rows);
     };
 
+    // Copy every ticker on the current page (up to 25) in one go, comma-separated
+    // with no spaces: RAYMOND,BAFNAPH,TBZ,... (pastes cleanly into TradingView etc.)
+    const handleCopyTickers = async () => {
+        const text = pagedRows.map(r => r.ticker).filter(Boolean).join(",");
+        if (!text) return;
+        let ok = false;
+        try {
+            if (navigator.clipboard && window.isSecureContext) {
+                await navigator.clipboard.writeText(text);
+                ok = true;
+            }
+        } catch (_) { /* fall through to the legacy path */ }
+        if (!ok) {
+            try {
+                const ta = document.createElement("textarea");
+                ta.value = text;
+                ta.setAttribute("readonly", "");
+                ta.style.cssText = "position:fixed;top:-1000px;opacity:0";
+                document.body.appendChild(ta);
+                ta.select();
+                ok = document.execCommand("copy");
+                document.body.removeChild(ta);
+            } catch (_) { ok = false; }
+        }
+        setTickerCopyState(ok ? "copied" : "error");
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = setTimeout(() => setTickerCopyState("idle"), 2200);
+    };
+
     // Shared button style  no duplicate keys
     const chipBtn = {
         display: "inline-flex", alignItems: "center", gap: 6,
@@ -17502,6 +17535,48 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
           padding:12px 16px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;
           border-bottom:1px solid ${T.border}; background:${isDark ? "rgba(255,255,255,0.03)" : "rgba(248,250,252,0.92)"};
         }
+        /* Premium "Copy tickers" pill */
+        .sdv-copy-btn {
+          position:relative; overflow:hidden; display:inline-flex; align-items:center; gap:9px;
+          height:34px; padding:0 5px 0 12px; border-radius:999px; cursor:pointer;
+          font-family:${sans}; font-size:12px; font-weight:700; letter-spacing:.01em; line-height:1;
+          color:${T.text}; white-space:nowrap;
+          border:1px solid ${accentOrFallback}${isDark ? "66" : "55"};
+          background:linear-gradient(135deg, ${accentOrFallback}${isDark ? "33" : "1f"} 0%, ${accentOrFallback}${isDark ? "0f" : "08"} 100%);
+          box-shadow:inset 0 1px 0 rgba(255,255,255,${isDark ? ".08" : ".75"}), 0 8px 20px -10px ${accentOrFallback}aa;
+          transition:transform .15s ease, box-shadow .2s ease, border-color .2s ease, background .25s ease, color .2s ease;
+        }
+        .sdv-copy-btn::after {
+          content:""; position:absolute; inset:0; border-radius:inherit; pointer-events:none;
+          background:linear-gradient(110deg, transparent 30%, rgba(255,255,255,${isDark ? ".16" : ".6"}) 50%, transparent 70%);
+          transform:translateX(-120%); transition:transform .65s ease;
+        }
+        .sdv-copy-btn:hover:not(:disabled) {
+          transform:translateY(-1px); border-color:${accentOrFallback}aa;
+          box-shadow:inset 0 1px 0 rgba(255,255,255,${isDark ? ".1" : ".85"}), 0 12px 24px -10px ${accentOrFallback}cc;
+        }
+        .sdv-copy-btn:hover:not(:disabled)::after { transform:translateX(120%); }
+        .sdv-copy-btn:active:not(:disabled) { transform:translateY(0) scale(.97); }
+        .sdv-copy-btn:focus-visible { outline:2px solid ${accentOrFallback}; outline-offset:2px; }
+        .sdv-copy-btn:disabled { opacity:.45; cursor:not-allowed; }
+        .sdv-copy-ico { display:inline-flex; align-items:center; justify-content:center; color:${accentOrFallback}; }
+        .sdv-copy-count {
+          display:inline-flex; align-items:center; justify-content:center; min-width:24px; height:24px; padding:0 7px;
+          border-radius:999px; font-family:${mono}; font-size:11px; font-weight:700; color:#fff;
+          background:${accentOrFallback}; box-shadow:0 2px 6px -2px ${accentOrFallback}cc;
+          font-variant-numeric:tabular-nums; transition:background .25s ease;
+        }
+        .sdv-copy-btn.is-copied {
+          color:${isDark ? "#4ade80" : "#15803d"}; border-color:${isDark ? "#4ade8099" : "#16a34a88"};
+          background:linear-gradient(135deg, ${isDark ? "#4ade8030" : "#16a34a22"} 0%, ${isDark ? "#4ade800d" : "#16a34a0d"} 100%);
+          box-shadow:inset 0 1px 0 rgba(255,255,255,${isDark ? ".08" : ".75"}), 0 8px 20px -10px #16a34aaa;
+        }
+        .sdv-copy-btn.is-copied .sdv-copy-ico { color:inherit; }
+        .sdv-copy-btn.is-copied .sdv-copy-count { background:#16a34a; box-shadow:0 2px 6px -2px #16a34acc; }
+        .sdv-copy-btn.is-error { color:${T.neg}; border-color:${T.neg}88; }
+        .sdv-copy-btn.is-error .sdv-copy-count { background:${T.neg}; }
+        .sdv-copy-pop { animation:sdvCopyPop .35s cubic-bezier(.2,1.4,.4,1) both; }
+        @keyframes sdvCopyPop { 0% { transform:scale(.3); opacity:0; } 100% { transform:scale(1); opacity:1; } }
         /* Desktop: the whole view scrolls (scrollbar at the far right of the screen);
            the table keeps its width but grows to its full height. Mobile untouched. */
         @media (min-width:601px) {
@@ -17521,7 +17596,8 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
           .sdv-topcard { display:none !important; }
           .sdv-filterbar { display:none !important; }
           .sdv-toolbar { display:none !important; }
-          .sdv-table-topline { display:none !important; }
+          .sdv-table-topline { padding:8px 12px; }
+          .sdv-topline-desc, .sdv-topline-sort { display:none !important; }
           /* Table shell fills all remaining space below the back bar */
           .sdv-table-shell {
             flex:1; min-height:0; border-radius:0; border:none; border-top:1px solid ${T.border};
@@ -17775,10 +17851,36 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
                 <div className="sdv-table-shell">
                     <div className="sdv-table-topline">
                         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                            <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: ".09em", textTransform: "uppercase", color: T.muted }}>Decision table</span>
-                            <span style={{ fontSize: 12, color: T.subtext }}>Ranked candidates with sticky identifiers and live price overlays.</span>
+                            <button type="button"
+                                className={`sdv-copy-btn${tickerCopyState === "copied" ? " is-copied" : tickerCopyState === "error" ? " is-error" : ""}`}
+                                onClick={handleCopyTickers}
+                                disabled={pagedRows.length === 0}
+                                title="Copy all tickers on this page as a comma-separated list"
+                                aria-label={`Copy ${pagedRows.length} tickers as a comma-separated list`}>
+                                <span className="sdv-copy-ico">
+                                    {tickerCopyState === "copied" ? (
+                                        <svg className="sdv-copy-pop" width="14" height="14" viewBox="0 0 16 16" fill="none"
+                                            stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                            <path d="M3 8.5l3.2 3.2L13 4.8" />
+                                        </svg>
+                                    ) : (
+                                        <svg width="14" height="14" viewBox="0 0 16 16" fill="none"
+                                            stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                                            <rect x="5.5" y="5.5" width="8" height="8" rx="1.8" />
+                                            <path d="M10.5 5.5V4a1.8 1.8 0 0 0-1.8-1.8H4A1.8 1.8 0 0 0 2.2 4v4.7A1.8 1.8 0 0 0 4 10.5h1.5" />
+                                        </svg>
+                                    )}
+                                </span>
+                                <span>{tickerCopyState === "copied" ? "Copied" : tickerCopyState === "error" ? "Couldn't copy" : "Copy tickers"}</span>
+                                <span className="sdv-copy-count">{pagedRows.length}</span>
+                            </button>
+                            <span role="status" aria-live="polite"
+                                style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>
+                                {tickerCopyState === "copied" ? `${pagedRows.length} tickers copied` : ""}
+                            </span>
+                            <span className="sdv-topline-desc" style={{ fontSize: 12, color: T.subtext }}></span>
                         </div>
-                        <div style={{ fontFamily: mono, fontSize: 11.5, color: T.subtext }}>
+                        <div className="sdv-topline-sort" style={{ fontFamily: mono, fontSize: 11.5, color: T.subtext }}>
                             {sortKey ? <>Sorted by <strong style={{ color: T.text, fontWeight: 700 }}>{sortKey}</strong> / {sortDir}</> : "Default sort"}
                         </div>
                     </div>
