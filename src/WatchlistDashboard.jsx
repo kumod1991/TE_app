@@ -2135,19 +2135,62 @@ const StockRow = memo(({ row, price, sparkData, companyName, onRemove, onToggleS
     );
 });
 
+// ─── Inline icons — one consistent stroke set (replaces ad-hoc ★ ☆ ↺ ↓ ✕ ✎ glyphs) ───
+const WlSvg = ({ size = 14, sw = 1.8, fill = "none", children, style, className }) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill={fill} stroke="currentColor" strokeWidth={sw}
+        strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false" className={className}
+        style={{ flexShrink: 0, display: "block", ...style }}>{children}</svg>
+);
+const WL_ICON = {
+    panelLeft: <><rect x="3" y="4" width="18" height="16" rx="3.5" /><line x1="9" y1="4" x2="9" y2="20" /></>,
+    filter: <path d="M3.5 5h17l-6.6 7.8V19l-3.8 1.8v-8L3.5 5z" />,
+    star: <polygon points="12 2.8 14.9 8.9 21.6 9.7 16.7 14.3 18 21 12 17.7 6 21 7.3 14.3 2.4 9.7 9.1 8.9" />,
+    refresh: <><path d="M20.5 12a8.5 8.5 0 1 1-2.5-6" /><polyline points="20.5 3.5 20.5 8.5 15.5 8.5" /></>,
+    download: <><path d="M12 3.5v11" /><polyline points="7.5 10.5 12 15 16.5 10.5" /><path d="M4.5 19.5h15" /></>,
+    bell: <><path d="M6 9a6 6 0 0 1 12 0c0 6.5 2.5 8 2.5 8h-17S6 15.5 6 9" /><path d="M10.2 20.5a2 2 0 0 0 3.6 0" /></>,
+    calendar: <><rect x="3.5" y="4.5" width="17" height="16" rx="3" /><line x1="3.5" y1="9.5" x2="20.5" y2="9.5" /><line x1="8" y1="2.5" x2="8" y2="6.5" /><line x1="16" y1="2.5" x2="16" y2="6.5" /></>,
+    plus: <><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></>,
+    close: <><line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" /></>,
+    ext: <><path d="M7 17 17 7" /><polyline points="8.5 7 17 7 17 15.5" /></>,
+    pencil: <><path d="M4 20h4L19.2 8.8a2.1 2.1 0 0 0-3-3L5 17v3z" /><path d="M14.5 7.5l3 3" /></>,
+    gauge: <><path d="M4.5 16.5a8 8 0 1 1 15 0" /><path d="M12 14.5l3.6-3.6" /><circle cx="12" cy="14.5" r="1.1" /></>,
+    trophy: <><path d="M8 4h8v5a4 4 0 0 1-8 0V4z" /><path d="M8 6H5.5a1.5 1.5 0 0 0 0 4c.9 0 1.8-.3 2.5-.9" /><path d="M16 6h2.5a1.5 1.5 0 0 1 0 4c-.9 0-1.8-.3-2.5-.9" /><path d="M12 13v4" /><path d="M8.5 20h7" /></>,
+    trend: <><polyline points="3 17 9 11 13 15 21 7" /><polyline points="15 7 21 7 21 13" /></>,
+    bars: <><line x1="6" y1="20" x2="6" y2="11" /><line x1="12" y1="20" x2="12" y2="5" /><line x1="18" y1="20" x2="18" y2="14" /></>,
+};
+
+// Return-% cell. Colour follows the *displayed* (rounded) value, so a -0.3% move that
+// renders as "0%" is neutral grey instead of a misleading red.
+const wlRetCell = (v, T) => {
+    if (v == null || isNaN(+v)) return { text: "—", color: T.muted };
+    const r = Math.round(+v);
+    if (r === 0) return { text: "0%", color: T.subtext };
+    return { text: `${r > 0 ? "+" : "−"}${Math.abs(r)}%`, color: r > 0 ? T.pos : T.neg };
+};
+
+// Announcement category filters (shared by the feed's list + its per-filter counts)
+const wlAnnMatches = (a, key) => {
+    const cat = (a.category || "").toLowerCase();
+    if (key === "results") return cat.includes("result") || cat.includes("earning") || cat.includes("financial");
+    if (key === "orders") return cat.includes("order") || cat.includes("contract") || cat.includes("bagging");
+    if (key === "investor") return cat.includes("investor") || cat.includes("analyst") || cat.includes("meet");
+    return true;
+};
+
 // ─── Desktop Table (grid-based, matches template layout) ──────
 const WL_GRID_COLS = "36px 36px minmax(150px,1.6fr) 90px 84px minmax(96px,1fr) 88px 88px 88px minmax(96px,1fr) 26px";
 
 const WlTableHeader = memo(({ T, sortCol, sortAsc, onSort }) => {
     const Head = ({ label, field, align = "left" }) => (
         <div
+            className={field ? "wl-th" : undefined}
             onClick={field ? () => onSort(field) : undefined}
             style={{
                 display: "flex", alignItems: "center", gap: 4,
                 justifyContent: align === "right" ? "flex-end" : align === "center" ? "center" : "flex-start",
                 cursor: field ? "pointer" : "default", userSelect: "none",
-                fontSize: 11.5, fontWeight: 700, color: sortCol === field ? T.text : T.muted,
-                textTransform: "uppercase", letterSpacing: "0.09em",
+                fontSize: 12.5, fontWeight: 700, color: sortCol === field ? T.text : T.muted,
+                textTransform: "uppercase", letterSpacing: "0.07em",
                 fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
                 transition: "color 0.12s ease",
             }}
@@ -2159,7 +2202,8 @@ const WlTableHeader = memo(({ T, sortCol, sortAsc, onSort }) => {
     return (
         <div style={{
             display: "grid", gridTemplateColumns: WL_GRID_COLS, gap: 12, alignItems: "center",
-            padding: "0 17px 10px", borderBottom: `1px solid ${T.border}`, marginBottom: 6,
+            // 17px = row padding (16) + row's 1px border, so header columns sit exactly over the cells
+            padding: "0 17px 10px", borderBottom: `1px solid ${T.border}`, marginBottom: 4,
         }}>
             <Head label="#" />
             <Head label="★" align="center" />
@@ -2182,8 +2226,6 @@ const WlTableRow = memo(({ row, rank, price, marketCap, companyName, onRemove, o
     const p = _bp?.price ?? price?.price ?? row.close;
     const isPending = isMarketLiveFn?.() && isPricePendingFn?.(row.ticker) && (price?.price ?? row.close) != null;
     const rsVal = row.rs_rating != null ? Math.round(+row.rs_rating) : null;
-    const rc = v => v == null ? T.subtext : Math.round(+v) === 0 ? T.subtext : +v >= 0 ? T.pos : T.neg;
-    const zebra = rank % 2 === 0;
 
     // Stage — a quiet dot + label rather than a filled box, so it doesn't
     // compete visually when most rows in a well-curated list share Stage 2.
@@ -2206,28 +2248,21 @@ const WlTableRow = memo(({ row, rank, price, marketCap, companyName, onRemove, o
             style={{
                 display: "grid", gridTemplateColumns: WL_GRID_COLS, gap: 12, alignItems: "center",
                 padding: "13px 16px",
-                borderRadius: 10,
+                borderRadius: 12,
                 cursor: "pointer",
-                position: "relative",
-                background: isExpanded ? `${T.accent}10` : hov ? T.hover : (isStarred ? `${starTone}08` : "transparent"),
-                // Per-side borders (no shorthand/longhand mixing): hairline divider at rest, full outline when expanded
-                borderTop: `1px solid ${isExpanded ? `${T.accent}35` : "transparent"}`,
-                borderRight: `1px solid ${isExpanded ? `${T.accent}35` : "transparent"}`,
-                borderLeft: `1px solid ${isExpanded ? `${T.accent}35` : "transparent"}`,
-                borderBottom: `1px solid ${isExpanded ? `${T.accent}35` : hov ? "transparent" : (T.borderSubtle ?? T.border)}`,
-                marginBottom: 2,
-                transition: "background 0.12s ease, border-color 0.12s ease",
+                backgroundColor: isExpanded ? `${T.accent}10` : hov ? T.hover : (isStarred ? `${starTone}0a` : "transparent"),
+                // Hairline divider instead of zebra striping + a gold left edge on every RS leader
+                // (which, in a curated list, was every row and read as visual noise).
+                backgroundImage: "linear-gradient(rgba(148,163,184,0.18), rgba(148,163,184,0.18))",
+                backgroundRepeat: "no-repeat",
+                backgroundSize: hov || isExpanded ? "0 0" : "calc(100% - 32px) 1px",
+                backgroundPosition: "center bottom",
+                border: `1px solid ${isExpanded ? `${T.accent}35` : "transparent"}`,
+                // Inset bar (not borderLeft) so row width never changes and columns stay aligned with the header
+                boxShadow: isExpanded ? `inset 3px 0 0 ${T.accent}` : isStarred ? `inset 3px 0 0 ${starTone}77` : "none",
+                transition: "background-color 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease",
             }}
         >
-            {/* Status accent — a floating pill instead of a left border, so row corners stay clean */}
-            {(isExpanded || isStarred || isLeader) && (
-                <span aria-hidden="true" style={{
-                    position: "absolute", left: 4, top: "50%", transform: "translateY(-50%)",
-                    width: 3, height: 24, borderRadius: 3,
-                    background: isExpanded ? T.accent : isStarred ? starTone : (T.gold ?? T.green),
-                    opacity: isExpanded ? 1 : 0.75,
-                }} />
-            )}
             <div style={{ fontSize: 13.5, color: T.muted, fontFamily: "'IBM Plex Mono', monospace" }}>{rank}</div>
 
             <div style={{ display: "flex", justifyContent: "center" }}>
@@ -2251,14 +2286,14 @@ const WlTableRow = memo(({ row, rank, price, marketCap, companyName, onRemove, o
                         e.currentTarget.style.color = isStarred ? starTone : T.subtext;
                     }}
                 >
-                    {isStarred ? "★" : "☆"}
+                    <WlSvg size={14} sw={1.7} fill={isStarred ? "currentColor" : "none"}>{WL_ICON.star}</WlSvg>
                 </button>
             </div>
 
             <div style={{ minWidth: 0 }}>
                 <div style={{
-                    fontSize: 14.5, fontWeight: 600, color: T.text, fontFamily: "'IBM Plex Mono', monospace",
-                    letterSpacing: "0.03em", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
+                    fontSize: 15.5, fontWeight: 650, color: T.text, fontFamily: "'IBM Plex Mono', monospace",
+                    letterSpacing: "0.02em", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
                 }}>
                     {row.ticker}
                 </div>
@@ -2274,16 +2309,27 @@ const WlTableRow = memo(({ row, rank, price, marketCap, companyName, onRemove, o
 
             <div>
                 {rsVal != null ? (
-                    <span style={{
-                        display: "inline-flex", alignItems: "center", justifyContent: "center",
-                        minWidth: 38, height: 26, padding: "0 8px", borderRadius: 7,
-                        fontSize: 14.5, fontWeight: 700, fontVariantNumeric: "tabular-nums",
-                        fontFamily: "'IBM Plex Mono', monospace",
-                        color: isLeader ? (T.greenText ?? T.green) : rsVal >= 70 ? T.text : T.subtext,
-                        background: isLeader ? `${T.green}14` : rsVal >= 70 ? (T.mutedFill ?? "transparent") : "transparent",
-                    }}>
-                        {rsVal}
-                    </span>
+                    isLeader ? (
+                        <span style={{
+                            display: "inline-flex", alignItems: "baseline", gap: 1, fontSize: 15, fontWeight: 700,
+                            color: T.greenText ?? T.green,
+                            background: `${T.green}12`,
+                            borderRadius: 8, padding: "3px 0", minWidth: 38, justifyContent: "center",
+                            boxShadow: `inset 0 0 0 1px ${T.green}26`,
+                            fontFamily: "'IBM Plex Mono', monospace",
+                        }}>
+                            {rsVal}
+                        </span>
+                    ) : (
+                        <span style={{
+                            display: "inline-block", minWidth: 38, textAlign: "center",
+                            fontSize: 15, fontWeight: 600,
+                            color: rsVal >= 70 ? T.text : T.subtext,
+                            fontFamily: "'IBM Plex Mono', monospace",
+                        }}>
+                            {rsVal}
+                        </span>
+                    )
                 ) : <span style={{ color: T.muted, fontSize: 14 }}>—</span>}
             </div>
 
@@ -2294,43 +2340,46 @@ const WlTableRow = memo(({ row, rank, price, marketCap, companyName, onRemove, o
                         color: stageCfg.color, whiteSpace: "nowrap",
                         fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", letterSpacing: "0.01em",
                     }}>
-                        <span style={{ width: 5, height: 5, borderRadius: "50%", background: stageCfg.dot, flexShrink: 0 }} />
+                        <span style={{ width: 6, height: 6, borderRadius: "50%", background: stageCfg.dot, flexShrink: 0,
+                            boxShadow: row.trend === "stage1" ? "none" : `0 0 0 3px color-mix(in srgb, ${stageCfg.dot} 18%, transparent)` }} />
                         {stageCfg.label}
                     </span>
                 ) : <span style={{ color: T.muted, fontSize: 14 }}>—</span>}
             </div>
 
-            <div style={{ textAlign: "right", fontSize: 15.5, fontWeight: 500, color: T.text, fontFamily: "'IBM Plex Mono', monospace" }}>
-                {p != null ? `₹${(+p).toLocaleString("en-IN")}` : "—"}
+            <div style={{ textAlign: "right", fontSize: 15.5, fontWeight: 500, color: T.text, fontFamily: "'IBM Plex Mono', monospace", fontVariantNumeric: "tabular-nums" }}>
+                {/* always 2 decimals so ₹3,362.00 / ₹1,535.40 / ₹439.45 line up on the decimal point */}
+                {fmt.priceFull(p)}
                 {isPending && (
                     <span style={{ display: "inline-block", width: 4, height: 4, borderRadius: "50%", background: T.green, opacity: 0.6, marginLeft: 4, animation: "wlPricePulse 1.2s ease-in-out infinite" }} />
                 )}
             </div>
 
-            <div style={{ textAlign: "right", fontSize: 15, fontWeight: 500, color: rc(row.ret_3m), fontFamily: "'IBM Plex Mono', monospace" }}>
-                {row.ret_3m != null ? `${Math.round(row.ret_3m) > 0 ? "+" : ""}${Math.round(row.ret_3m)}%` : "—"}
-            </div>
-            <div style={{ textAlign: "right", fontSize: 15, fontWeight: 500, color: rc(row.ret_6m), fontFamily: "'IBM Plex Mono', monospace" }}>
-                {row.ret_6m != null ? `${Math.round(row.ret_6m) > 0 ? "+" : ""}${Math.round(row.ret_6m)}%` : "—"}
-            </div>
-            <div style={{ textAlign: "right", fontSize: 15, fontWeight: 500, color: rc(row.ret_12m), fontFamily: "'IBM Plex Mono', monospace" }}>
-                {row.ret_12m != null ? `${Math.round(row.ret_12m) > 0 ? "+" : ""}${Math.round(row.ret_12m)}%` : "—"}
-            </div>
+            {["ret_3m", "ret_6m", "ret_12m"].map(k => {
+                const c = wlRetCell(row[k], T);
+                return (
+                    <div key={k} style={{ textAlign: "right", fontSize: 15, fontWeight: 500, color: c.color, fontFamily: "'IBM Plex Mono', monospace", fontVariantNumeric: "tabular-nums" }}>
+                        {c.text}
+                    </div>
+                );
+            })}
 
-            <div style={{ textAlign: "right", fontSize: 14, color: T.subtext, fontFamily: "'IBM Plex Mono', monospace" }}>
+            <div style={{ textAlign: "right", fontSize: 14, color: T.subtext, fontFamily: "'IBM Plex Mono', monospace", fontVariantNumeric: "tabular-nums" }}>
                 {marketCap != null ? fmt.marketCap(marketCap) : "—"}
             </div>
 
             <button
                 className="wl-remove-btn"
                 onClick={e => { e.stopPropagation(); onRemove(row.ticker); }}
+                title="Remove from watchlist"
+                aria-label={`Remove ${row.ticker} from watchlist`}
                 style={{
-                    opacity: hov ? 0.5 : 0, transition: "opacity 0.15s",
+                    opacity: hov ? 0.5 : 0, transition: "opacity 0.15s, color 0.15s",
                     background: "none", border: "none", cursor: "pointer",
-                    fontSize: 12, color: T.subtext, padding: 0,
+                    color: T.subtext, padding: 0, width: 24, height: 24, borderRadius: 7,
                     display: "flex", alignItems: "center", justifyContent: "center",
                 }}
-            >✕</button>
+            ><WlSvg size={12} sw={2.2}>{WL_ICON.close}</WlSvg></button>
         </div>
     );
 });
@@ -2521,6 +2570,13 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
     const [newWlName, setNewWlName] = useState("");
     const [creatingWl, setCreatingWl] = useState(false);
     const [wlError, setWlError] = useState("");
+    // Inline "new watchlist" composer (desktop sidebar) — replaces the dim input that was pinned
+    // at the bottom of a long list and had no Enter-to-submit.
+    const [wlComposerOpen, setWlComposerOpen] = useState(false);
+    useEffect(() => { setWlComposerOpen(false); }, [watchlists.length]);
+    // Width of the rows scroller's scrollbar (0 for overlay scrollbars). The column header lives
+    // outside that scroller, so without this its right-aligned columns drift left of the cells.
+    const [scrollbarW, setScrollbarW] = useState(0);
     const [renamingId, setRenamingId] = useState(null);
     const [renameVal, setRenameVal] = useState("");
     const [rows, setRows] = useState([]);
@@ -2588,6 +2644,16 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
     const sidebarScrollRef = useRef(null);
     const newWlInputRef = useRef(null);
     const stocksScrollRef = useRef(null);
+    const measureScrollbar = useCallback(() => {
+        const el = stocksScrollRef.current;
+        const w = el ? Math.max(0, el.offsetWidth - el.clientWidth) : 0;
+        setScrollbarW(p => (p === w ? p : w));
+    }, []);
+    useEffect(() => { measureScrollbar(); });
+    useEffect(() => {
+        window.addEventListener("resize", measureScrollbar);
+        return () => window.removeEventListener("resize", measureScrollbar);
+    }, [measureScrollbar]);
     const announcScrollRef = useRef(null);
     const earningsScrollRef = useRef(null);
     const hoveredPanelRef = useRef("stocks"); // "sidebar"|"stocks"|"announcements"|"earnings"
@@ -3356,6 +3422,13 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
         return vals.length ? vals.reduce((a, v) => a + v, 0) / vals.length : null;
     }, [rows, marketCaps]);
 
+    const medianMarketCap = useMemo(() => {
+        const vals = rows.map(r => marketCaps[r.ticker]).filter(v => v != null && !isNaN(+v)).map(Number).sort((a, b) => a - b);
+        if (!vals.length) return null;
+        const mid = Math.floor(vals.length / 2);
+        return vals.length % 2 ? vals[mid] : (vals[mid - 1] + vals[mid]) / 2;
+    }, [rows, marketCaps]);
+
     const displayRows = useMemo(() => {
         const base = eventFilter === "high"
             ? rows.filter(r => (eventsMap[r.ticker]?.priority ?? 0) >= 4)
@@ -3394,6 +3467,14 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
         activeText: T.chromeActiveText ?? T.text,
     };
     const starTone = T.gold ?? "#f59e0b";
+    const panelFilterCount = Object.values(filtersApplied).filter(v => v != null).length;
+    // One shared look for every toolbar control: same height, radius, type and icon rhythm.
+    const ctlBtn = (extra = {}) => ({
+        height: 34, padding: "0 13px", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 7,
+        borderRadius: 9, border: `1px solid ${T.border}`, background: "transparent", color: T.text,
+        fontSize: 12.5, fontWeight: 600, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
+        letterSpacing: "0.005em", cursor: "pointer", whiteSpace: "nowrap", flexShrink: 0, ...extra,
+    });
 
     return (
         <>
@@ -3410,16 +3491,6 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
         *{box-sizing:border-box}
         ::-webkit-scrollbar{width:6px;height:6px}
         ::-webkit-scrollbar-track{background:transparent;border-radius:3px}
-        .wl-sidebar-scroll::-webkit-scrollbar{width:6px}
-        .wl-sidebar-scroll::-webkit-scrollbar-track{background:transparent}
-        .wl-sidebar-scroll::-webkit-scrollbar-thumb{background:rgba(148,163,184,0.22)}
-        .wl-sidebar-scroll::-webkit-scrollbar-thumb:hover{background:rgba(148,163,184,0.42)}
-        .wl-new-wl::placeholder{color:${sc.textMuted};opacity:0.85}
-        .wl-premium-shell button:focus-visible{outline:2px solid ${T.accent};outline-offset:2px}
-        @media (min-width: 768px) {
-          .wl-item-actions{max-width:0;padding-left:0!important;padding-right:0!important;overflow:hidden}
-          .wl-sidebar-item:hover .wl-item-actions{max-width:26px;padding-left:4px!important;padding-right:4px!important}
-        }
         ::-webkit-scrollbar-thumb{background:${T.border};border-radius:3px}
         ::-webkit-scrollbar-thumb:hover{background:${T.subtext}}
         .wl-stock-row:hover .wl-remove-btn{opacity:0.4!important}
@@ -3436,6 +3507,24 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
         .wl-stat-card{transition:transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease}
         .wl-stat-card:hover{transform:translateY(-1px);border-color:${dark ? "rgba(96,165,250,0.42)" : "rgba(30,58,95,0.42)"}}
         input::placeholder{color:${T.subtext};opacity:0.5}
+        /* Dark sidebar rail: slim, quiet scrollbar (the default light track looked like a bug on dark) */
+        .wl-sidebar-scroll{scrollbar-width:thin;scrollbar-color:rgba(148,163,184,0.30) transparent}
+        .wl-sidebar-scroll::-webkit-scrollbar{width:6px}
+        .wl-sidebar-scroll::-webkit-scrollbar-track{background:transparent}
+        .wl-sidebar-scroll::-webkit-scrollbar-thumb{background:rgba(148,163,184,0.30);border-radius:6px}
+        .wl-sidebar-scroll::-webkit-scrollbar-thumb:hover{background:rgba(148,163,184,0.55)}
+        /* Shared toolbar controls */
+        .wl-ctl{transition:background 0.14s ease,border-color 0.14s ease,color 0.14s ease,box-shadow 0.14s ease,transform 0.14s ease}
+        .wl-ctl:hover:not(:disabled){background:${T.hover}!important;border-color:color-mix(in srgb, ${T.subtext} 40%, transparent)!important}
+        .wl-ctl:active:not(:disabled){transform:translateY(0.5px)}
+        .wl-ctl:disabled{opacity:0.45;cursor:not-allowed!important}
+        .wl-ctl:focus-visible,.wl-toolbar-btn:focus-visible,.wl-add-stocks-btn:focus-visible,.wl-announce-row:focus-visible{outline:2px solid ${T.accent};outline-offset:2px}
+        .wl-th:hover{color:${T.text}!important}
+        .wl-spin{animation:spin 0.8s linear infinite}
+        @keyframes wlGrow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+        .wl-meter-fill{transform-origin:left center;animation:wlGrow 0.75s cubic-bezier(0.22,1,0.36,1) both}
+        .wl-stat-card:hover{box-shadow:${dark ? "0 14px 30px rgba(0,0,0,0.38)" : "0 2px 4px rgba(15,23,42,0.04), 0 14px 30px rgba(15,23,42,0.08)"}}
+        @media (prefers-reduced-motion: reduce){.wl-meter-fill,.wl-spin{animation:none!important}}
         /* iOS: prevent zoom on input focus */
         @media (max-width: 767px) { input, select, textarea { font-size: 16px !important; } }
         .wl-pill-btn:hover{opacity:0.7}
@@ -3500,7 +3589,7 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                     overflow: "hidden",
                     transition: isMobile
                         ? "transform 0.28s cubic-bezier(0.22,1,0.36,1)"
-                        : "width 0.22s cubic-bezier(0.4,0,0.2,1)",
+                        : "width 0.22s cubic-bezier(0.4,0,0.2,1), margin-right 0.22s cubic-bezier(0.4,0,0.2,1), opacity 0.18s ease",
                     boxShadow: isMobile ? "none" : (T.shadowMd ?? (dark ? "0 8px 20px rgba(0,0,0,0.28)" : "0 1px 2px rgba(15,23,42,0.03), 0 8px 20px rgba(15,23,42,0.04)")),
 
                     ...(isMobile ? {
@@ -3523,7 +3612,13 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                         boxShadow: sidebarOpen
                             ? (dark ? "18px 0 46px rgba(2,6,23,0.50)" : "18px 0 42px rgba(15,23,42,0.18)")
                             : "none"
-                    } : {}),
+                    } : {
+                        // Collapsed: take the 12px flex gap and the 1px border with it (no ghost sliver)
+                        marginRight: sidebarOpen ? 0 : -12,
+                        borderWidth: sidebarOpen ? 1 : 0,
+                        opacity: sidebarOpen ? 1 : 0,
+                        pointerEvents: sidebarOpen ? "auto" : "none",
+                    }),
 
                 }}>
 
@@ -3556,6 +3651,7 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                     fontWeight: 600,
                                     color: atWatchlistLimit ? "#fb7185" : sc.textMuted,
                                     opacity: 0.9,
+                                    fontFamily: "'IBM Plex Mono', monospace", fontVariantNumeric: "tabular-nums",
                                     padding: isMobile ? "4px 8px" : 0,
                                     borderRadius: isMobile ? 999 : 0,
                                     border: isMobile ? `1px solid ${sc.border}` : "none",
@@ -3580,18 +3676,60 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                             </div>
                         </div>
 
-                        {/* Add Watchlist — jumps focus to the create field pinned at the bottom of the list */}
-                        {!isMobile && (
+                        {/* Add Watchlist — opens an inline composer right where the user is looking */}
+                        {!isMobile && (wlComposerOpen ? (
+                            <div style={{ marginTop: 2 }}>
+                                <div style={{
+                                    display: "flex", alignItems: "center", gap: 6, padding: "3px 3px 3px 11px",
+                                    borderRadius: 10, background: "rgba(255,255,255,0.05)",
+                                    border: `1px solid ${wlError ? "#fb7185" : `${T.accent}90`}`,
+                                    boxShadow: `0 0 0 3px ${wlError ? "#fb718522" : `${T.accent}22`}`,
+                                    transition: "border-color 0.16s ease, box-shadow 0.16s ease",
+                                }}>
+                                    <input
+                                        ref={newWlInputRef}
+                                        autoFocus
+                                        value={newWlName}
+                                        onChange={e => { setNewWlName(e.target.value); setWlError(""); }}
+                                        onKeyDown={e => {
+                                            if (e.key === "Enter") createWatchlist();
+                                            if (e.key === "Escape") { setWlComposerOpen(false); setNewWlName(""); setWlError(""); }
+                                        }}
+                                        onBlur={() => { if (!newWlName.trim() && !creatingWl) { setWlComposerOpen(false); setWlError(""); } }}
+                                        placeholder="Name your watchlist"
+                                        aria-label="New watchlist name"
+                                        style={{
+                                            flex: 1, minWidth: 0, background: "transparent", border: "none", outline: "none",
+                                            color: sc.text, fontSize: 12.5, padding: "6px 0",
+                                            fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
+                                        }}
+                                    />
+                                    <button
+                                        onMouseDown={e => e.preventDefault()}
+                                        onClick={createWatchlist}
+                                        disabled={!newWlName.trim() || creatingWl}
+                                        style={{
+                                            height: 28, padding: "0 12px", borderRadius: 8, border: "none", flexShrink: 0,
+                                            background: T.accent, color: "#fff", fontSize: 11.5, fontWeight: 700, letterSpacing: "0.02em",
+                                            cursor: !newWlName.trim() || creatingWl ? "not-allowed" : "pointer",
+                                            opacity: !newWlName.trim() || creatingWl ? 0.45 : 1,
+                                            transition: "opacity 0.15s ease",
+                                            fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
+                                        }}
+                                    >{creatingWl ? "…" : "Create"}</button>
+                                </div>
+                                <div style={{ marginTop: 6, paddingLeft: 2, fontSize: 10.5, color: wlError ? "#fb7185" : sc.textMuted, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif" }}>
+                                    {wlError || "Enter to create · Esc to cancel"}
+                                </div>
+                            </div>
+                        ) : (
                             <button
-                                onClick={() => {
-                                    sidebarScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
-                                    newWlInputRef.current?.focus();
-                                }}
+                                onClick={() => setWlComposerOpen(true)}
                                 disabled={atWatchlistLimit}
                                 style={{
-                                    display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
-                                    width: "100%", padding: "8px 10px", marginTop: 2,
-                                    borderRadius: 8, border: `1px dashed ${sc.border}`,
+                                    display: "flex", alignItems: "center", justifyContent: "center", gap: 7,
+                                    width: "100%", height: 34, padding: "0 10px", marginTop: 2,
+                                    borderRadius: 10, border: `1px dashed ${sc.border}`,
                                     background: "transparent", color: atWatchlistLimit ? sc.textMuted : sc.text,
                                     fontSize: 12, fontWeight: 600, cursor: atWatchlistLimit ? "not-allowed" : "pointer",
                                     opacity: atWatchlistLimit ? 0.45 : 1,
@@ -3601,9 +3739,9 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                 onMouseEnter={e => { if (!atWatchlistLimit) { e.currentTarget.style.background = sc.hover; e.currentTarget.style.borderColor = `${T.accent}80`; } }}
                                 onMouseLeave={e => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.borderColor = sc.border; }}
                             >
-                                <span style={{ fontSize: 14, lineHeight: 1 }}>+</span> Add Watchlist
+                                <WlSvg size={13} sw={2.2}>{WL_ICON.plus}</WlSvg> {atWatchlistLimit ? "Watchlist limit reached" : "Add Watchlist"}
                             </button>
-                        )}
+                        ))}
 
                         {/* Add-ticker search — mobile only; desktop uses the "+ Add Stocks" button in the toolbar */}
                         {isMobile && (
@@ -3657,7 +3795,7 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                     onMouseLeave={e => { if (!isActive && !isDragging) e.currentTarget.style.background = isMobile ? sc.bgAlt : "transparent"; }}
                                     style={{
                                         margin: isMobile ? "0 10px 6px" : "2px 10px",
-                                        padding: isMobile ? "13px 12px" : "9px 8px 9px 22px",
+                                        padding: isMobile ? "13px 12px" : "9px 10px",
                                         borderRadius: isMobile ? 12 : 8,
                                         cursor: isDragging ? "grabbing" : "pointer",
                                         position: "relative",
@@ -3667,22 +3805,15 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                             ? sc.activeBg
                                             : (isMobile ? sc.bgAlt : "transparent"),
 
-                                        borderLeft: isActive
-                                            ? `2px solid ${T.green}`
-                                            : "2px solid transparent",
-
                                         border: `1px solid ${isActive ? sc.activeBorder : (isMobile ? sc.border : "transparent")}`,
+                                        // Active accent is an inset bar. It used to be `borderLeft`, but the `border`
+                                        // shorthand that followed silently overrode it, so the green bar never showed.
                                         boxShadow: isDragging
                                             ? "0 14px 28px rgba(2,6,23,0.4)"
-                                            : isMobile
-                                                ? (isActive ? "0 10px 22px rgba(2,6,23,0.16)" : "none")
-                                                : "none",
+                                            : [isActive ? `inset 3px 0 0 ${T.green}` : null, isMobile && isActive ? "0 10px 22px rgba(2,6,23,0.16)" : null].filter(Boolean).join(", ") || "none",
                                         transition: isDragging ? "none" : "background 0.12s ease, border-color 0.12s ease"
                                     }}
                                 >
-                                    {isActive && !isMobile && (
-                                        <span aria-hidden="true" style={{ position: "absolute", left: 0, top: 9, bottom: 9, width: 3, borderRadius: 3, background: T.green }} />
-                                    )}
                                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
                                         {/* Drag handle — press and drag to reorder */}
                                         <span
@@ -3691,7 +3822,7 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                             onPointerDown={e => handleWlDragStart(e, w.id)}
                                             onClick={e => e.stopPropagation()}
                                             style={{
-                                                ...(isMobile ? { flexShrink: 0 } : { position: "absolute", left: 4, top: "50%", transform: "translateY(-50%)" }),
+                                                flexShrink: 0,
                                                 cursor: "grab",
                                                 color: sc.textMuted,
                                                 fontSize: isMobile ? 15 : 13,
@@ -3832,6 +3963,7 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                                 <button
                                                     className="wl-item-actions"
                                                     title="Rename watchlist"
+                                                    aria-label="Rename watchlist"
                                                     onClick={e => { e.stopPropagation(); setRenamingId(w.id); setRenameVal(w.name); }}
                                                     style={{
                                                         opacity: isMobile ? 0.45 : 0,
@@ -3852,13 +3984,14 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                                     onMouseEnter={e => { e.currentTarget.style.color = T.green; e.currentTarget.style.opacity = "1"; }}
                                                     onMouseLeave={e => { e.currentTarget.style.color = sc.textMuted; e.currentTarget.style.opacity = isMobile ? "0.45" : "0"; }}
                                                 >
-                                                    ✎
+                                                    <WlSvg size={12} sw={2}>{WL_ICON.pencil}</WlSvg>
                                                 </button>
 
                                                 {/* Delete button — hover-reveal on desktop, always visible on mobile */}
                                                 <button
                                                     className="wl-item-actions"
                                                     title="Delete watchlist"
+                                                    aria-label="Delete watchlist"
                                                     onClick={e => { e.stopPropagation(); deleteWatchlist(w.id); }}
                                                     style={{
                                                         opacity: isMobile ? 0.45 : 0,
@@ -3879,7 +4012,7 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                                     onMouseEnter={e => { e.currentTarget.style.color = "#fb7185"; e.currentTarget.style.opacity = "1"; }}
                                                     onMouseLeave={e => { e.currentTarget.style.color = sc.textMuted; e.currentTarget.style.opacity = isMobile ? "0.45" : "0"; }}
                                                 >
-                                                    ✕
+                                                    <WlSvg size={12} sw={2.2}>{WL_ICON.close}</WlSvg>
                                                 </button>
                                             </>
                                         )}
@@ -3889,7 +4022,8 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                         })}
                     </div>
 
-                    {/* FOOTER (FIXED ISSUE AREA) */}
+                    {/* FOOTER — mobile only. Desktop creates watchlists inline from the header button. */}
+                    {isMobile && (
                     <div style={{
                         flexShrink: 0,
                         position: "sticky",
@@ -3923,9 +4057,9 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                             <input
                                 ref={newWlInputRef}
-                                className="wl-new-wl"
                                 value={newWlName}
                                 onChange={e => { setNewWlName(e.target.value); setWlError(""); }}
+                                onKeyDown={e => { if (e.key === "Enter") createWatchlist(); }}
                                 placeholder={atWatchlistLimit ? "Limit reached" : "New watchlist"}
                                 disabled={atWatchlistLimit}
                                 style={{
@@ -3977,6 +4111,7 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                             </div>
                         )}
                     </div>
+                    )}
                 </div>
 
 
@@ -4008,17 +4143,17 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
 
                         {/* Sidebar toggle */}
                         <button className="wl-toolbar-btn" onClick={() => setSidebarOpen(o => !o)}
+                            aria-label={sidebarOpen ? "Hide watchlists" : "Show watchlists"}
+                            aria-expanded={sidebarOpen}
                             style={{
                                 width: isMobile ? 38 : 34,
                                 height: isMobile ? 38 : 34,
                                 padding: 0,
                                 background: sidebarOpen && isMobile ? `${T.green}12` : T.card,
                                 border: `1px solid ${sidebarOpen && isMobile ? `${T.green}55` : T.border}`,
-                                borderRadius: 9,
+                                borderRadius: 10,
                                 cursor: "pointer",
-                                color: sidebarOpen && isMobile ? T.green : T.subtext,
-                                fontSize: 15,
-                                opacity: 1,
+                                color: sidebarOpen && isMobile ? T.green : (sidebarOpen ? T.text : T.subtext),
                                 flexShrink: 0,
                                 display: "flex",
                                 alignItems: "center",
@@ -4026,9 +4161,7 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                 transition: "background 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.16s ease",
                             }}
                             title={sidebarOpen ? "Hide sidebar" : "Show sidebar"}>
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-                                <polyline points={sidebarOpen ? "15 6 9 12 15 18" : "9 6 15 12 9 18"} />
-                            </svg>
+                            <WlSvg size={16}>{WL_ICON.panelLeft}</WlSvg>
                         </button>
 
                         {/* Watchlist name + count */}
@@ -4049,14 +4182,14 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                             Active Watchlist
                                         </div>
                                     )}
-                                    <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                                    <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
                                         <span style={{
-                                            fontSize: isMobile ? 13 : 18,
+                                            fontSize: isMobile ? 13 : 19,
                                             fontWeight: isMobile ? 600 : 700,
                                             color: T.text,
                                             fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
                                             whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
-                                            maxWidth: isMobile ? "45vw" : undefined,
+                                            maxWidth: isMobile ? "45vw" : 320,
                                             letterSpacing: "-0.02em",
                                         }}>
                                             {activeWlName}
@@ -4066,14 +4199,14 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                                 fontSize: 11,
                                                 color: T.subtext,
                                                 fontFamily: "'IBM Plex Mono', monospace",
-                                                opacity: 0.75,
+                                                fontVariantNumeric: "tabular-nums",
                                                 flexShrink: 0,
-                                                padding: "3px 8px",
+                                                padding: "3px 9px",
                                                 borderRadius: 999,
                                                 border: `1px solid ${T.border}`,
-                                                background: dark ? "rgba(255,255,255,0.04)" : "rgba(255,255,255,0.72)",
+                                                background: dark ? "rgba(255,255,255,0.04)" : "rgba(15,23,42,0.03)",
                                             }}>
-                                                {totalCount} names
+                                                {totalCount} {totalCount === 1 ? "name" : "names"}
                                             </span>
                                         )}
                                     </div>
@@ -4088,23 +4221,23 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                             <>
                                 {/* Filter */}
                                 <div style={{ position: "relative" }} ref={filterRef}>
-                                    <button onClick={() => setFilterOpen(o => !o)}
-                                        style={{
-                                            padding: isMobile ? "0 11px" : "0 14px",
-                                            height: isMobile ? 32 : 34,
-                                            display: "inline-flex", alignItems: "center",
-                                            background: activeFiltersCount > 0 ? `${T.green}10` : "transparent",
-                                            border: `1px solid ${activeFiltersCount > 0 ? `${T.green}50` : T.border}`,
-                                            borderRadius: 9,
-                                            color: activeFiltersCount > 0 ? T.green : T.text,
-                                            fontSize: 12, fontWeight: 600,
-                                            fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
-                                            cursor: "pointer",
-                                            transition: "background 0.14s ease, border-color 0.14s ease",
-                                        }}
-                                        onMouseEnter={e => { e.currentTarget.style.background = T.hover; }}
-                                        onMouseLeave={e => { e.currentTarget.style.background = activeFiltersCount > 0 ? `${T.green}10` : "transparent"; }}>
-                                        {isMobile ? (activeFiltersCount > 0 ? `Filter·${activeFiltersCount}` : "Filter") : "Filter"}
+                                    <button className="wl-ctl" onClick={() => setFilterOpen(o => !o)}
+                                        aria-haspopup="dialog" aria-expanded={filterOpen}
+                                        style={ctlBtn({
+                                            padding: isMobile ? "0 11px" : "0 13px",
+                                            background: panelFilterCount > 0 ? `${T.green}10` : "transparent",
+                                            border: `1px solid ${panelFilterCount > 0 ? `${T.green}50` : T.border}`,
+                                            color: panelFilterCount > 0 ? T.green : T.text,
+                                        })}>
+                                        <WlSvg size={14}>{WL_ICON.filter}</WlSvg>
+                                        Filter
+                                        {panelFilterCount > 0 && (
+                                            <span style={{
+                                                minWidth: 18, height: 18, padding: "0 5px", borderRadius: 9, display: "inline-flex",
+                                                alignItems: "center", justifyContent: "center", fontSize: 10.5, fontWeight: 700,
+                                                fontFamily: "'IBM Plex Mono', monospace", background: T.green, color: "#fff",
+                                            }}>{panelFilterCount}</span>
+                                        )}
                                     </button>
 
                                     <FilterPanel
@@ -4120,111 +4253,69 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
 
                                 {/* Starred only */}
                                 <button
+                                    className="wl-ctl"
                                     onClick={() => setShowStarredOnly(v => !v)}
+                                    aria-pressed={showStarredOnly}
                                     title="Show starred stocks only"
-                                    style={{
-                                        padding: isMobile ? "0 11px" : "0 14px",
-                                        height: isMobile ? 32 : 34,
+                                    style={ctlBtn({
+                                        padding: isMobile ? "0 11px" : "0 13px",
                                         background: showStarredOnly ? `${starTone}12` : "transparent",
                                         border: `1px solid ${showStarredOnly ? `${starTone}55` : T.border}`,
-                                        borderRadius: 9,
                                         color: showStarredOnly ? starTone : T.text,
-                                        fontSize: 12,
-                                        fontWeight: 600,
-                                        fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
-                                        cursor: "pointer",
-                                        transition: "background 0.14s ease, border-color 0.14s ease, color 0.14s ease",
-                                        display: "flex",
-                                        alignItems: "center",
-                                        gap: 6,
-                                        flexShrink: 0,
-                                    }}
-                                    onMouseEnter={e => { e.currentTarget.style.background = showStarredOnly ? `${starTone}1a` : T.hover; }}
-                                    onMouseLeave={e => { e.currentTarget.style.background = showStarredOnly ? `${starTone}12` : "transparent"; }}
+                                    })}
                                 >
-                                    <span style={{ fontSize: 13, lineHeight: 1 }}>{showStarredOnly ? "★" : "☆"}</span>
+                                    <WlSvg size={14} sw={1.7} fill={showStarredOnly ? "currentColor" : "none"}>{WL_ICON.star}</WlSvg>
                                     {isMobile ? (showStarredOnly ? "Starred" : "Star") : "Starred"}
                                 </button>
 
                                 {/* Refresh */}
-                                <button onClick={refreshPrices}
+                                <button className="wl-ctl" onClick={refreshPrices}
                                     disabled={priceLoading || !rows.length}
                                     title="Refresh prices" aria-label="Refresh prices"
-                                    style={{
-                                        width: isMobile ? 32 : 34, height: isMobile ? 32 : 34,
-                                        display: "flex", alignItems: "center", justifyContent: "center",
-                                        background: "transparent",
-                                        border: `1px solid ${T.border}`,
-                                        borderRadius: 9,
-                                        color: T.subtext,
-                                        fontSize: 13,
-                                        cursor: "pointer",
-                                        transition: "background 0.14s ease",
-                                    }}
-                                    onMouseEnter={e => { e.currentTarget.style.background = T.hover; }}
-                                    onMouseLeave={e => { e.currentTarget.style.background = "transparent"; }}>
-                                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
-                                        style={{ animation: priceLoading ? "spin 1s linear infinite" : "none" }}>
-                                        <path d="M21 12a9 9 0 1 1-2.64-6.36" /><polyline points="21 3 21 9 15 9" />
-                                    </svg>
+                                    style={ctlBtn({ width: 34, padding: 0, color: T.subtext })}>
+                                    <WlSvg size={14} className={priceLoading ? "wl-spin" : undefined}>{WL_ICON.refresh}</WlSvg>
                                 </button>
 
                                 {/* Export — desktop only */}
                                 {!isMobile && (
-                                    <button onClick={exportCSV}
+                                    <button className="wl-ctl" onClick={exportCSV}
                                         disabled={!rows.length}
                                         title="Export CSV" aria-label="Export CSV"
-                                        style={{
-                                            width: 34, height: 34,
-                                            display: "flex", alignItems: "center", justifyContent: "center",
-                                            background: "transparent",
-                                            border: `1px solid ${T.border}`,
-                                            borderRadius: 9,
-                                            color: T.subtext,
-                                            fontSize: 13,
-                                            cursor: "pointer",
-                                            transition: "background 0.14s ease",
-                                        }}
-                                        onMouseEnter={e => { e.currentTarget.style.background = T.hover; }}
-                                        onMouseLeave={e => { e.currentTarget.style.background = "transparent"; }}>
-                                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                            <path d="M12 4v11" /><polyline points="7 11 12 16 17 11" /><path d="M5 20h14" />
-                                        </svg>
+                                        style={ctlBtn({ width: 34, padding: 0, color: T.subtext })}>
+                                        <WlSvg size={14}>{WL_ICON.download}</WlSvg>
                                     </button>
                                 )}
 
-                                {/* Feed + Earnings toggles — DESKTOP ONLY (moved to bottom bar on mobile) */}
+                                {/* Side panels — one segmented control (DESKTOP ONLY; moved to bottom bar on mobile) */}
                                 {!isMobile && (
                                     <>
-                                        <button onClick={() => setFeedOpen(o => !o)}
-                                            style={{
-                                                padding: "0 14px", height: 34, display: "inline-flex", alignItems: "center",
-                                                background: feedOpen ? T.accentFill : "transparent",
-                                                border: `1px solid ${feedOpen ? T.accent : T.border}`,
-                                                borderRadius: 9,
-                                                color: feedOpen ? T.accent : T.text,
-                                                fontSize: 12, fontWeight: 600,
-                                                fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
-                                                cursor: "pointer",
-                                                transition: "background 0.14s ease",
-                                            }}>
-                                            Announcements
-                                        </button>
-
-                                        <button onClick={() => setEarningsOpen(o => !o)}
-                                            style={{
-                                                padding: "0 14px", height: 34, display: "inline-flex", alignItems: "center",
-                                                background: earningsOpen ? (T.goldFill ?? T.amberFill) : "transparent",
-                                                border: `1px solid ${earningsOpen ? (T.gold ?? T.amber) : T.border}`,
-                                                borderRadius: 9,
-                                                color: earningsOpen ? (T.gold ?? T.amber) : T.text,
-                                                fontSize: 12, fontWeight: 600,
-                                                fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
-                                                cursor: "pointer",
-                                                transition: "background 0.14s ease",
-                                            }}>
-                                            Earnings
-                                        </button>
+                                        <div aria-hidden="true" style={{ width: 1, height: 20, background: T.border, flexShrink: 0, margin: "0 2px" }} />
+                                        <div role="group" aria-label="Side panels" style={{
+                                            display: "inline-flex", alignItems: "center", gap: 2, padding: 3, height: 36, flexShrink: 0,
+                                            borderRadius: 11, border: `1px solid ${T.border}`,
+                                            background: dark ? "rgba(255,255,255,0.04)" : "rgba(15,23,42,0.035)",
+                                        }}>
+                                            <button className="wl-ctl" onClick={() => setFeedOpen(o => !o)} aria-pressed={feedOpen}
+                                                style={ctlBtn({
+                                                    height: 28, padding: "0 12px", borderRadius: 8, fontSize: 12.5,
+                                                    background: feedOpen ? T.accentFill : "transparent",
+                                                    border: `1px solid ${feedOpen ? `${T.accent}66` : "transparent"}`,
+                                                    color: feedOpen ? T.accent : T.subtext,
+                                                })}>
+                                                <WlSvg size={14}>{WL_ICON.bell}</WlSvg>
+                                                Announcements
+                                            </button>
+                                            <button className="wl-ctl" onClick={() => setEarningsOpen(o => !o)} aria-pressed={earningsOpen}
+                                                style={ctlBtn({
+                                                    height: 28, padding: "0 12px", borderRadius: 8, fontSize: 12.5,
+                                                    background: earningsOpen ? (T.goldFill ?? T.amberFill) : "transparent",
+                                                    border: `1px solid ${earningsOpen ? `${T.gold ?? T.amber}66` : "transparent"}`,
+                                                    color: earningsOpen ? (T.gold ?? T.amber) : T.subtext,
+                                                })}>
+                                                <WlSvg size={14}>{WL_ICON.calendar}</WlSvg>
+                                                Earnings
+                                            </button>
+                                        </div>
                                     </>
                                 )}
 
@@ -4232,28 +4323,27 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                 {!isMobile && (
                                     <div style={{ position: "relative" }} ref={addStocksRef}>
                                         <button className="wl-add-stocks-btn" onClick={() => setAddStocksOpen(o => !o)}
+                                            aria-haspopup="dialog" aria-expanded={addStocksOpen}
                                             style={{
-                                                display: "flex", alignItems: "center", gap: 6,
-                                                padding: "0 16px", height: 34,
-                                                background: T.accent,
+                                                display: "flex", alignItems: "center", gap: 8,
+                                                height: 36, padding: "0 16px 0 10px",
+                                                backgroundColor: T.accent,
+                                                backgroundImage: "linear-gradient(180deg, rgba(255,255,255,0.16) 0%, rgba(255,255,255,0) 60%)",
                                                 border: `1px solid ${T.accent}`,
-                                                borderRadius: 9,
+                                                borderRadius: 10,
                                                 color: "#ffffff",
                                                 fontSize: 12.5,
                                                 fontWeight: 700,
                                                 letterSpacing: "0.01em",
                                                 cursor: "pointer",
                                                 fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
-                                                boxShadow: T.shadowSm ?? "0 1px 2px rgba(15,23,42,0.06)",
-                                                transition: "filter 0.14s ease",
-                                            }}
-                                            onMouseEnter={e => { e.currentTarget.style.filter = "brightness(1.15)"; }}
-                                            onMouseLeave={e => { e.currentTarget.style.filter = "none"; }}>
+                                                boxShadow: `inset 0 1px 0 rgba(255,255,255,0.18), 0 6px 16px -8px ${T.accent}`,
+                                                transition: "transform 0.14s ease, filter 0.14s ease, box-shadow 0.14s ease",
+                                            }}>
                                             <span style={{
                                                 display: "flex", alignItems: "center", justifyContent: "center",
-                                                width: 15, height: 15, borderRadius: "50%",
-                                                background: "rgba(255,255,255,0.18)", fontSize: 11, lineHeight: 1, fontWeight: 800,
-                                            }}>+</span>
+                                                width: 20, height: 20, borderRadius: 7, background: "rgba(255,255,255,0.18)",
+                                            }}><WlSvg size={12} sw={2.4}>{WL_ICON.plus}</WlSvg></span>
                                             Add Stocks
                                         </button>
 
@@ -4309,89 +4399,108 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                             {/* ── TABLE (flex) ───────────────────────────── */}
                             <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", minWidth: 0, paddingBottom: isMobile ? 8 : 0 }}>
                                 {/* ── STAT CARDS — desktop only ── */}
-                                {!isMobile && rows.length > 0 && (
-                                    <div style={{
-                                        flexShrink: 0,
-                                        display: "grid",
-                                        gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
-                                        gap: 12,
-                                        padding: "14px 18px 0",
-                                    }}>
-                                        {[
-                                            {
-                                                label: "Avg RS Rating",
-                                                value: avgRS != null ? String(avgRS) : "—",
-                                                tone: T.green,
-                                                accent: T.green,
-                                                hero: true,
-                                                meter: avgRS,
-                                                hint: avgRS != null ? (avgRS >= 80 ? "Very Strong" : avgRS >= 60 ? "Strong" : avgRS >= 40 ? "Average" : "Weak") : null,
-                                            },
-                                            { label: "RS Leaders", value: String(leaders), meter: rows.length ? (leaders / rows.length) * 100 : null, tone: T.text, accent: T.gold ?? T.amber, hint: "stocks" },
-                                            { label: "Stage 2", value: String(stage2Count), meter: rows.length ? (stage2Count / rows.length) * 100 : null, tone: T.greenText ?? T.green, accent: T.green, hint: rows.length ? `of ${rows.length} names` : null },
-                                            { label: "Avg Market Cap", value: fmt.marketCap(avgMarketCap), tone: T.text, accent: T.subtext, hint: avgMarketCap != null && avgMarketCap >= 20000 ? "Large Cap Focus" : null },
-                                        ].map(card => (
-                                            <div key={card.label} className="wl-stat-card" style={{
-                                                position: "relative",
-                                                background: card.hero
-                                                    ? (dark ? `linear-gradient(155deg, ${T.card} 0%, ${T.green}14 130%)` : `linear-gradient(155deg, ${T.card} 0%, ${T.green}0d 130%)`)
-                                                    : T.card,
-                                                border: `1px solid ${card.hero ? `${T.green}45` : T.border}`,
-                                                borderRadius: 14,
-                                                padding: "17px 18px 16px",
-                                                minWidth: 0,
-                                                overflow: "hidden",
-                                                boxShadow: T.shadowMd ?? (dark ? "0 8px 20px rgba(0,0,0,0.28)" : "0 1px 2px rgba(15,23,42,0.03), 0 8px 20px rgba(15,23,42,0.04)"),
-                                                transition: "box-shadow 0.14s ease, transform 0.14s ease, border-color 0.14s ease",
-                                            }}
-                                                onMouseEnter={e => { e.currentTarget.style.transform = "translateY(-1px)"; e.currentTarget.style.boxShadow = T.shadowLg ?? e.currentTarget.style.boxShadow; }}
-                                                onMouseLeave={e => { e.currentTarget.style.transform = "none"; e.currentTarget.style.boxShadow = T.shadowMd ?? e.currentTarget.style.boxShadow; }}
-                                            >
-                                                <div style={{
-                                                    position: "absolute", top: 0, left: 0, right: 0, height: 2,
-                                                    background: `linear-gradient(90deg, ${card.accent}, transparent 78%)`, opacity: card.hero ? 0.95 : 0.55,
-                                                }} />
-                                                <div style={{
-                                                    fontSize: 12, fontWeight: 700, color: T.muted, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
-                                                    textTransform: "uppercase", letterSpacing: "0.09em", marginBottom: 9,
-                                                    whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
-                                                    display: "flex", alignItems: "center", gap: 6,
+                                {!isMobile && rows.length > 0 && (() => {
+                                    const n = rows.length;
+                                    const pct = v => `${Math.round((v / n) * 100)}%`;
+                                    const gold = T.gold ?? T.amber ?? "#f59e0b";
+                                    const rsTier = avgRS == null ? null
+                                        : avgRS >= 80 ? { label: "Very Strong", tone: T.green }
+                                        : avgRS >= 60 ? { label: "Strong", tone: T.green }
+                                        : avgRS >= 40 ? { label: "Average", tone: gold }
+                                        : { label: "Weak", tone: T.neg };
+                                    const cards = [
+                                        { key: "rs", label: "Avg RS Rating", icon: WL_ICON.gauge, value: avgRS != null ? String(avgRS) : "—",
+                                          tone: rsTier?.tone ?? T.text, accent: rsTier?.tone ?? T.subtext, hero: true,
+                                          meter: avgRS != null ? avgRS / 100 : null, pill: rsTier?.label, hint: "out of 100" },
+                                        { key: "leaders", label: "RS Leaders", icon: WL_ICON.trophy, value: String(leaders), tone: T.text, accent: gold,
+                                          meter: leaders / n, hint: `RS ≥ 90 · ${pct(leaders)} of list` },
+                                        { key: "s2", label: "Stage 2", icon: WL_ICON.trend, value: String(stage2Count), tone: T.greenText ?? T.green, accent: T.green,
+                                          meter: stage2Count / n, hint: `of ${n} ${n === 1 ? "name" : "names"} · ${pct(stage2Count)}` },
+                                        { key: "mcap", label: "Avg Market Cap", icon: WL_ICON.bars, value: fmt.marketCap(avgMarketCap), tone: T.text, accent: T.subtext,
+                                          meter: null, hint: medianMarketCap != null ? `Median ${fmt.marketCap(medianMarketCap)}` : null },
+                                    ];
+                                    return (
+                                        <div style={{
+                                            flexShrink: 0,
+                                            display: "grid",
+                                            gridTemplateColumns: "1.3fr 1fr 1fr 1fr",
+                                            gap: 12,
+                                            padding: "14px 18px 0",
+                                        }}>
+                                            {cards.map(card => (
+                                                <div key={card.key} className="wl-stat-card" style={{
+                                                    position: "relative",
+                                                    display: "flex", flexDirection: "column",
+                                                    background: card.hero
+                                                        ? (dark ? `linear-gradient(155deg, ${T.card} 0%, color-mix(in srgb, ${card.accent} 9%, transparent) 135%)` : `linear-gradient(155deg, ${T.card} 0%, color-mix(in srgb, ${card.accent} 6%, transparent) 135%)`)
+                                                        : T.card,
+                                                    border: `1px solid ${card.hero ? `color-mix(in srgb, ${card.accent} 25%, transparent)` : T.border}`,
+                                                    borderRadius: 16,
+                                                    padding: "15px 18px 15px",
+                                                    minWidth: 0,
+                                                    overflow: "hidden",
+                                                    boxShadow: T.shadowMd ?? (dark ? "0 8px 20px rgba(0,0,0,0.28)" : "0 1px 2px rgba(15,23,42,0.03), 0 8px 20px rgba(15,23,42,0.04)"),
                                                 }}>
-                                                    {card.label}
-                                                </div>
-                                                <div style={{
-                                                    fontSize: 28, fontWeight: 700, color: card.tone, fontFamily: "'IBM Plex Mono', monospace",
-                                                    letterSpacing: "-0.03em", lineHeight: 1.1,
-                                                }}>
-                                                    {card.value}
-                                                </div>
-                                                {card.hint && (
-                                                    <div style={{
-                                                        fontSize: 13, fontWeight: card.hero ? 600 : 400,
-                                                        color: card.hero ? T.green : T.subtext,
-                                                        marginTop: 7, lineHeight: 1.5, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif"
-                                                    }}>
-                                                        {card.hint}
-                                                    </div>
-                                                )}
-                                                {card.meter != null && (
-                                                    <div aria-hidden="true" style={{ marginTop: 12, height: 4, borderRadius: 2, background: T.mutedFill ?? T.border, overflow: "hidden" }}>
-                                                        <div style={{
-                                                            width: `${Math.max(0, Math.min(100, card.meter))}%`, height: "100%", borderRadius: 2,
-                                                            background: `linear-gradient(90deg, ${card.accent}99, ${card.accent})`,
-                                                            transition: "width 0.5s cubic-bezier(0.22,1,0.36,1)",
+                                                    {card.hero && (
+                                                        <div aria-hidden="true" style={{
+                                                            position: "absolute", right: -34, top: -46, width: 150, height: 150, borderRadius: "50%",
+                                                            background: `radial-gradient(closest-side, color-mix(in srgb, ${card.accent} 15%, transparent), transparent)`, pointerEvents: "none",
                                                         }} />
+                                                    )}
+                                                    <div style={{ position: "relative", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 10 }}>
+                                                        <span style={{
+                                                            fontSize: 11.5, fontWeight: 700, color: T.muted, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
+                                                            textTransform: "uppercase", letterSpacing: "0.09em", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
+                                                        }}>{card.label}</span>
+                                                        <span style={{
+                                                            width: 26, height: 26, borderRadius: 8, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center",
+                                                            background: `color-mix(in srgb, ${card.accent} 8%, transparent)`, color: card.accent,
+                                                        }}><WlSvg size={14}>{card.icon}</WlSvg></span>
                                                     </div>
-                                                )}
-                                            </div>
-                                        ))}
+                                                    <div style={{ position: "relative", display: "flex", alignItems: "baseline", gap: 10, minWidth: 0 }}>
+                                                        <span style={{
+                                                            fontSize: card.hero ? 32 : 26, fontWeight: 700, color: card.tone, fontFamily: "'IBM Plex Mono', monospace",
+                                                            letterSpacing: "-0.03em", lineHeight: 1.1, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap",
+                                                        }}>{card.value}</span>
+                                                        {card.pill && (
+                                                            <span style={{
+                                                                fontSize: 11.5, fontWeight: 700, color: card.accent, background: `color-mix(in srgb, ${card.accent} 9%, transparent)`,
+                                                                borderRadius: 999, padding: "2px 9px", fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
+                                                                whiteSpace: "nowrap",
+                                                            }}>{card.pill}</span>
+                                                        )}
+                                                    </div>
+                                                    <div style={{ position: "relative", marginTop: "auto", paddingTop: 12 }}>
+                                                        {card.meter != null && (
+                                                            <div style={{ height: 4, borderRadius: 4, background: T.mutedFill ?? T.border, overflow: "hidden", marginBottom: 8 }}>
+                                                                <div className="wl-meter-fill" style={{
+                                                                    width: `${Math.max(3, Math.min(100, card.meter * 100))}%`, height: "100%", borderRadius: 4, background: card.accent,
+                                                                }} />
+                                                            </div>
+                                                        )}
+                                                        {card.hint && (
+                                                            <div style={{
+                                                                fontSize: 12.5, color: T.subtext, lineHeight: 1.4,
+                                                                fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", fontVariantNumeric: "tabular-nums",
+                                                            }}>{card.hint}</div>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    );
+                                })()}
+                                {/* Column headers — desktop table only */}
+                                {!isMobile && !tableLoading && displayRows.length > 0 && (
+                                    <div style={{ flexShrink: 0, padding: `14px ${18 + scrollbarW}px 0 18px` }}>
+                                        <WlTableHeader T={T} sortCol={sortCol} sortAsc={sortAsc} onSort={toggleSort} />
                                     </div>
                                 )}
                                 {/* Rows */}
                                 <div
                                     ref={stocksScrollRef}
                                     onMouseEnter={() => { hoveredPanelRef.current = "stocks"; }}
-                                    style={{ flex: 1, overflowY: "auto", padding: isMobile ? "8px 10px 8px" : "0 18px 18px" }}
+                                    style={{ flex: 1, overflowY: "auto", padding: isMobile ? "8px 10px 8px" : "6px 18px 18px" }}
                                     onTouchStart={e => { if (!isMobile) return; const t = e.touches[0]; stocksScrollRef._swipeStartX = t.clientX; stocksScrollRef._swipeStartY = t.clientY; }}
                                     onTouchEnd={e => {
                                         if (!isMobile || stocksScrollRef._swipeStartX == null) return;
@@ -4403,12 +4512,6 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                         else if (dx > 0 && page > 0) { setPage(p => p - 1); if (stocksScrollRef.current) stocksScrollRef.current.scrollTop = 0; }
                                     }}
                                 >
-                                    {/* Column headers — sticky inside the scroller, so they share the rows' exact width (no scrollbar drift) */}
-                                    {!isMobile && !tableLoading && displayRows.length > 0 && (
-                                        <div style={{ position: "sticky", top: 0, zIndex: 3, background: T.card, paddingTop: 14 }}>
-                                            <WlTableHeader T={T} sortCol={sortCol} sortAsc={sortAsc} onSort={toggleSort} />
-                                        </div>
-                                    )}
                                     {tableLoading ? (
                                         Array.from({ length: 10 }).map((_, i) => <SkeletonRow key={i} T={T} />)
                                     ) : displayRows.length === 0 ? (
@@ -4818,20 +4921,6 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
 const FEED_PAGE_SIZE = 8; // announcements revealed per "Show more" click
 
 const AnnouncementsFeed = memo(AnnouncementsFeedImpl);
-
-// Exchange filings repeat the category inside the body ("X has informed the Exchange
-// about General Updates"). Strip that boilerplate; hide the body if nothing is left.
-function cleanAnnText(text, ann) {
-    let t = String(text || "").replace(/\s+/g, " ").trim();
-    if (!t) return "";
-    const stripped = t.replace(/^.{0,140}?\bhas\s+(?:informed|intimated|submitted|communicated)\s+(?:to\s+)?the\s+(?:Stock\s+)?Exchanges?\s*(?:about|regarding|that|on|:)?\s*/i, "");
-    if (stripped !== t && stripped.length >= 3) t = stripped;
-    if (/^['"“‘]/.test(t)) t = t.replace(/^['"“‘]+/, "").replace(/['"”’]+$/, "");
-    t = t.replace(/^[\s:–-]+/, "").trim();
-    const norm = x => String(x || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-    if (!t || norm(t) === norm(ann?.category)) return "";
-    return t.charAt(0).toUpperCase() + t.slice(1);
-}
 function AnnouncementsFeedImpl({ announcements, loading, refreshing, T, onClose, scrollRef, onPanelEnter, isMobile, token }) {
     const [filter, setFilter] = useState("all");
     const [visibleCount, setVisibleCount] = useState(FEED_PAGE_SIZE);
@@ -4915,11 +5004,6 @@ function AnnouncementsFeedImpl({ announcements, loading, refreshing, T, onClose,
         } catch { return ""; }
     };
 
-    const truncate = (text, n = 110) => {
-        if (!text || text.length <= n) return text || "";
-        return text.slice(0, n).trimEnd() + "…";
-    };
-
     // Derive badge color from category — now sourced from the theme's own
     // semantic palette (T.*) so it stays coherent with the rest of the app
     // instead of a hardcoded rainbow of ad-hoc hexes.
@@ -4934,12 +5018,40 @@ function AnnouncementsFeedImpl({ announcements, loading, refreshing, T, onClose,
         return { color: T.subtext, bg: T.mutedFill, dot: T.muted };
     };
 
+// NSE category strings are long ("Analysts/Institutional Investor Meet/Con. Call Updates").
+    // Map the common ones to short, readable labels instead of chopping mid-word with "…".
     const shortCat = cat => {
-        const c = (cat || "").replace(/\(.*?\)/g, "").trim();
-        if (/analyst|institutional/i.test(c)) return "Analyst / Investor Meet";
-        if (c.length <= 34) return c;
-        return c.slice(0, 33).trimEnd() + "…";
+        const raw = (cat || "").replace(/\(.*?\)/g, "").replace(/\s+/g, " ").trim();
+        if (!raw) return "Update";
+        const aliases = [
+            [/analyst.*(investor|institution)|investor.*meet|con\.?\s*call/i, "Analyst / Investor Meet"],
+            [/outcome of board/i, "Board Outcome"],
+            [/board meeting/i, "Board Meeting"],
+            [/financial results?|unaudited|audited/i, "Financial Results"],
+            [/investor presentation/i, "Investor Presentation"],
+            [/general updates?/i, "General Update"],
+            [/press release|media/i, "Press Release"],
+            [/^updates?$/i, "Update"],
+        ];
+        for (const [re, label] of aliases) if (re.test(raw)) return label;
+        if (raw.length <= 26) return raw;
+        const cut = raw.slice(0, 25);
+        return cut.slice(0, Math.max(cut.lastIndexOf(" "), 12)).trimEnd() + "…";
     };
+
+    const counts = useMemo(() => ({
+        all: announcements.length,
+        results: announcements.filter(a => wlAnnMatches(a, "results")).length,
+        orders: announcements.filter(a => wlAnnMatches(a, "orders")).length,
+        investor: announcements.filter(a => wlAnnMatches(a, "investor")).length,
+    }), [announcements]);
+
+    const bar = (w, h, mb = 0) => ({
+        width: w, height: h, marginBottom: mb, borderRadius: 5,
+        background: `linear-gradient(90deg, ${T.mutedFill ?? T.border} 25%, ${T.hover} 50%, ${T.mutedFill ?? T.border} 75%)`,
+        backgroundSize: "200% 100%", animation: "shimmer 1.4s ease-in-out infinite",
+    });
+    const openAnn = ann => { if (ann.attachment_url) window.open(ann.attachment_url, "_blank", "noopener,noreferrer"); };
 
     return (
         <div
@@ -4958,76 +5070,109 @@ function AnnouncementsFeedImpl({ announcements, loading, refreshing, T, onClose,
                 animation: isMobile ? "none" : "slideInRight 0.18s ease",
             }}>
             {/* Feed Header */}
-            <div style={{ flexShrink: 0, padding: isMobile ? "12px 18px 14px" : "16px 18px 12px", borderBottom: `1px solid ${T.border}`, background: T.surface }}>
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: isMobile ? 12 : 12 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                        <span style={{ fontSize: isMobile ? 16 : 15, fontWeight: 700, color: T.text, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", letterSpacing: "-0.01em" }}>
+            <div style={{ flexShrink: 0, padding: isMobile ? "12px 18px 14px" : "16px 18px 14px", borderBottom: `1px solid ${T.border}`, background: T.surface }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 9, minWidth: 0 }}>
+                        <span style={{
+                            width: 28, height: 28, borderRadius: 9, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center",
+                            background: T.accentFill, color: T.accent,
+                        }}><WlSvg size={15}>{WL_ICON.bell}</WlSvg></span>
+                        <span style={{ fontSize: isMobile ? 16 : 15.5, fontWeight: 700, color: T.text, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", letterSpacing: "-0.01em" }}>
                             Announcements
                         </span>
                         {announcements.length > 0 && (
                             <span style={{
                                 fontSize: isMobile ? 12 : 11.5, fontWeight: 600, color: T.subtext,
-                                fontFamily: "'IBM Plex Mono', monospace", background: T.mutedFill,
+                                fontFamily: "'IBM Plex Mono', monospace", fontVariantNumeric: "tabular-nums", background: T.mutedFill,
                                 borderRadius: 20, padding: "2px 9px",
                             }}>{announcements.length}</span>
                         )}
                         {refreshing && !loading && (
-                            <span style={{ fontSize: 14, color: T.subtext, fontWeight: 400, animation: "spin 1s linear infinite", display: "inline-block" }}>↻</span>
+                            <span title="Refreshing…" style={{ color: T.subtext, display: "inline-flex" }}>
+                                <WlSvg size={13} className="wl-spin">{WL_ICON.refresh}</WlSvg>
+                            </span>
                         )}
                     </div>
-                    <button onClick={onClose}
-                        style={{ background: "none", border: `1px solid ${T.border}`, borderRadius: isMobile ? 8 : 7, cursor: "pointer", color: T.subtext, fontSize: 14, lineHeight: 1, padding: isMobile ? "6px 10px" : "5px 9px", transition: "all 0.15s" }}
+                    <button onClick={onClose} aria-label="Close announcements" title="Close"
+                        style={{
+                            background: "none", border: `1px solid ${T.border}`, borderRadius: 9, cursor: "pointer", color: T.subtext,
+                            width: isMobile ? 34 : 30, height: isMobile ? 34 : 30, padding: 0, flexShrink: 0,
+                            display: "flex", alignItems: "center", justifyContent: "center", transition: "all 0.15s",
+                        }}
                         onMouseEnter={e => { e.currentTarget.style.borderColor = T.text; e.currentTarget.style.color = T.text; e.currentTarget.style.background = T.hover; }}
                         onMouseLeave={e => { e.currentTarget.style.borderColor = T.border; e.currentTarget.style.color = T.subtext; e.currentTarget.style.background = "transparent"; }}
-                    >✕</button>
+                    ><WlSvg size={13} sw={2.2}>{WL_ICON.close}</WlSvg></button>
                 </div>
-                {/* Category filters */}
-                <div style={{ display: "flex", gap: 6 }}>
-                    {FILTERS.map(f => (
-                        <button key={f.key} onClick={() => setFilter(f.key)}
-                            style={{
-                                padding: isMobile ? "6px 14px" : "5px 12px", fontSize: isMobile ? 13 : 12,
-                                fontWeight: 600, borderRadius: 20, cursor: "pointer",
-                                background: filter === f.key ? T.accent : "transparent",
-                                color: filter === f.key ? "#ffffff" : T.subtext,
-                                border: `1px solid ${filter === f.key ? T.accent : T.border}`,
-                                transition: "all 0.15s", fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
-                                letterSpacing: "0.01em",
-                            }}
-                            onMouseEnter={e => { if (filter !== f.key) e.currentTarget.style.background = T.hover; }}
-                            onMouseLeave={e => { if (filter !== f.key) e.currentTarget.style.background = "transparent"; }}>
-                            {f.label}
-                        </button>
-                    ))}
+                {/* Category filters (with live counts) */}
+                <div role="tablist" aria-label="Announcement categories" style={{ display: "flex", gap: 6, overflowX: "auto", scrollbarWidth: "none" }}>
+                    {FILTERS.map(f => {
+                        const active = filter === f.key;
+                        return (
+                            <button key={f.key} role="tab" aria-selected={active} onClick={() => setFilter(f.key)}
+                                style={{
+                                    display: "inline-flex", alignItems: "center", gap: 7, flexShrink: 0,
+                                    height: isMobile ? 32 : 28, padding: isMobile ? "0 14px" : "0 12px", fontSize: isMobile ? 13 : 12,
+                                    fontWeight: 600, borderRadius: 20, cursor: "pointer",
+                                    background: active ? T.accent : "transparent",
+                                    color: active ? "#ffffff" : T.subtext,
+                                    border: `1px solid ${active ? T.accent : T.border}`,
+                                    boxShadow: active ? `0 4px 12px -6px ${T.accent}` : "none",
+                                    transition: "all 0.15s", fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
+                                    letterSpacing: "0.01em",
+                                }}
+                                onMouseEnter={e => { if (!active) { e.currentTarget.style.background = T.hover; e.currentTarget.style.color = T.text; } }}
+                                onMouseLeave={e => { if (!active) { e.currentTarget.style.background = "transparent"; e.currentTarget.style.color = T.subtext; } }}>
+                                {f.label}
+                                {counts[f.key] > 0 && f.key !== "all" && (
+                                    <span style={{
+                                        fontSize: 10.5, fontFamily: "'IBM Plex Mono', monospace", fontVariantNumeric: "tabular-nums",
+                                        opacity: active ? 0.85 : 0.7,
+                                    }}>{counts[f.key]}</span>
+                                )}
+                            </button>
+                        );
+                    })}
                 </div>
             </div>
 
             {/* Feed Body */}
             <div ref={scrollRef} style={{ flex: 1, minHeight: 0, overflowY: "auto", WebkitOverflowScrolling: "touch", overscrollBehavior: "contain", padding: "10px 12px" }}>
                 {loading ? (
-                    <div style={{ padding: "18px 6px", display: "flex", flexDirection: "column", gap: 12 }}>
-                        {[80, 60, 90, 70, 50].map((w, i) => (
-                            <div key={i}>
-                                <div style={{ width: 50, height: 10, borderRadius: 2, background: T.border, opacity: 0.4, marginBottom: 6 }} />
-                                <div style={{ width: "100%", height: 11, borderRadius: 2, background: T.border, opacity: 0.3, marginBottom: 4 }} />
-                                <div style={{ width: `${w}%`, height: 10, borderRadius: 2, background: T.border, opacity: 0.22 }} />
+                    <div aria-busy="true" style={{ display: "flex", flexDirection: "column", gap: 6, paddingTop: 6 }}>
+                        {[0, 1, 2, 3, 4].map(i => (
+                            <div key={i} style={{ padding: "12px 13px", borderRadius: 10, border: `1px solid ${T.border}`, background: T.card, opacity: 1 - i * 0.14 }}>
+                                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 10 }}>
+                                    <div style={bar(90, 12)} /><div style={bar(46, 10)} />
+                                </div>
+                                <div style={bar(110, 16, 10)} />
+                                <div style={bar("100%", 10, 6)} />
+                                <div style={bar(`${[80, 60, 90, 70, 50][i]}%`, 10)} />
                             </div>
                         ))}
                     </div>
                 ) : grouped.entries.length === 0 ? (
-                    <div style={{ padding: "40px 16px", textAlign: "center", color: T.subtext, fontSize: 15 }}>
-                        {announcements.length === 0 ? "No announcements found for watchlist stocks." : "No announcements match this filter."}
+                    <div style={{ padding: "48px 20px", textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 12 }}>
+                        <span style={{
+                            width: 44, height: 44, borderRadius: 14, display: "flex", alignItems: "center", justifyContent: "center",
+                            background: T.mutedFill, color: T.subtext,
+                        }}><WlSvg size={20} sw={1.6}>{WL_ICON.bell}</WlSvg></span>
+                        <div style={{ fontSize: 14.5, color: T.subtext, lineHeight: 1.55, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", maxWidth: 260 }}>
+                            {announcements.length === 0 ? "No announcements found for watchlist stocks." : "No announcements match this filter."}
+                        </div>
+                        {announcements.length > 0 && filter !== "all" && (
+                            <button onClick={() => setFilter("all")} style={{
+                                background: "none", border: `1px solid ${T.border}`, borderRadius: 9, padding: "6px 14px", cursor: "pointer",
+                                color: T.text, fontSize: 12.5, fontWeight: 600, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
+                            }}>Show all</button>
+                        )}
                     </div>
                 ) : (
                     <>
                         {grouped.entries.map(([dateLabel, items]) => (
                             <div key={dateLabel}>
                                 {/* Date separator */}
-                                <div style={{
-                                    padding: "8px 6px 8px", position: "sticky", top: 0, zIndex: 2,
-                                    background: T.surface,
-                                }}>
-                                    <span style={{ fontSize: 11.5, fontWeight: 700, color: T.subtext, textTransform: "uppercase", letterSpacing: "0.12em", fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", opacity: 0.7 }}>
+                                <div style={{ padding: "8px 6px 8px", position: "sticky", top: -10, zIndex: 2, background: T.surface }}>
+                                    <span style={{ fontSize: 11.5, fontWeight: 700, color: T.subtext, textTransform: "uppercase", letterSpacing: "0.12em", fontFamily: "'IBM Plex Sans', -apple-system, sans-serif" }}>
                                         {dateLabel}
                                     </span>
                                 </div>
@@ -5036,28 +5181,31 @@ function AnnouncementsFeedImpl({ announcements, loading, refreshing, T, onClose,
                                 <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 8 }}>
                                     {items.map((ann, idx) => {
                                         const badge = catColor(ann.category);
-                                        const rawBody = textMap[ann.seq_id];
-                                        const body = rawBody !== undefined ? cleanAnnText(rawBody, ann) : null;
+                                        const clickable = !!ann.attachment_url;
                                         return (
                                             <div key={ann.seq_id ?? idx}
                                                 className="wl-announce-row"
+                                                role={clickable ? "link" : undefined}
+                                                tabIndex={clickable ? 0 : undefined}
+                                                aria-label={clickable ? `Open ${ann.symbol} filing` : undefined}
                                                 style={{
-                                                    position: "relative",
-                                                    padding: "12px 14px 12px 17px",
+                                                    padding: "12px 14px 12px 15px",
                                                     borderRadius: 12,
                                                     border: `1px solid ${T.border}`,
+                                                    // inset bar keeps the card's content aligned (no border-width shift)
+                                                    boxShadow: `inset 3px 0 0 ${badge.dot}`,
                                                     background: T.card,
                                                     transition: "background 0.14s ease, border-color 0.14s ease",
-                                                    cursor: ann.attachment_url ? "pointer" : "default",
+                                                    cursor: clickable ? "pointer" : "default",
                                                 }}
-                                                onClick={ann.attachment_url ? () => window.open(ann.attachment_url, "_blank") : undefined}
+                                                onClick={clickable ? () => openAnn(ann) : undefined}
+                                                onKeyDown={clickable ? e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openAnn(ann); } } : undefined}
                                                 onMouseEnter={e => { e.currentTarget.style.background = T.hover; }}
                                                 onMouseLeave={e => { e.currentTarget.style.background = T.card; }}
                                             >
-                                                <span aria-hidden="true" style={{ position: "absolute", left: 6, top: 12, bottom: 12, width: 3, borderRadius: 3, background: badge.dot, opacity: 0.8 }} />
                                                 {/* Symbol + company name + time */}
-                                                <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", marginBottom: 5, gap: 8 }}>
-                                                    <div style={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0 }}>
+                                                <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", marginBottom: 8, gap: 8 }}>
+                                                    <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
                                                         <span style={{ fontSize: 13.5, fontWeight: 650, color: T.text, fontFamily: "'IBM Plex Mono', monospace", letterSpacing: "0.02em" }}>
                                                             {ann.symbol}
                                                         </span>
@@ -5071,34 +5219,40 @@ function AnnouncementsFeedImpl({ announcements, loading, refreshing, T, onClose,
                                                             </span>
                                                         )}
                                                     </div>
-                                                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 500, color: T.subtext, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", fontVariantNumeric: "tabular-nums", flexShrink: 0, whiteSpace: "nowrap", textTransform: "lowercase" }}>
+                                                    <span style={{
+                                                        display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, color: T.muted,
+                                                        fontFamily: "'IBM Plex Mono', monospace", fontVariantNumeric: "tabular-nums", flexShrink: 0, whiteSpace: "nowrap",
+                                                    }}>
                                                         {fmtTime(ann.announcement_datetime)}
-                                                        {ann.attachment_url && (
-                                                            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" style={{ opacity: 0.6 }}>
-                                                                <path d="M7 17L17 7" /><polyline points="8 7 17 7 17 16" />
-                                                            </svg>
-                                                        )}
+                                                        {clickable && <span style={{ opacity: 0.6, display: "inline-flex" }}><WlSvg size={11} sw={2.2}>{WL_ICON.ext}</WlSvg></span>}
                                                     </span>
                                                 </div>
 
-                                                {/* Category label */}
-                                                <div style={{ marginBottom: 5 }}>
-                                                    <span style={{
+                                                {/* Category chip — full name on hover */}
+                                                <div style={{ marginBottom: 8 }}>
+                                                    <span title={ann.category || undefined} style={{
+                                                        display: "inline-flex", alignItems: "center", gap: 6, maxWidth: "100%",
+                                                        padding: "3px 9px 3px 8px", borderRadius: 6, background: badge.bg,
                                                         fontSize: 10.5, fontWeight: 700, color: badge.color,
-                                                        letterSpacing: "0.06em", textTransform: "uppercase", fontFamily: "'IBM Plex Sans', -apple-system, sans-serif"
+                                                        letterSpacing: "0.06em", textTransform: "uppercase", fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
                                                     }}>
-                                                        {shortCat(ann.category)}
+                                                        <span style={{ width: 5, height: 5, borderRadius: "50%", background: badge.dot, flexShrink: 0 }} />
+                                                        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{shortCat(ann.category)}</span>
                                                     </span>
                                                 </div>
 
                                                 {/* Text — lazily loaded per visible row, see textMap effect above */}
-                                                {(body === null || body) && (
-                                                    <div style={{ fontSize: 13, color: T.subtext, lineHeight: 1.55, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif" }}>
-                                                        {body !== null ? (
-                                                            truncate(body)
-                                                        ) : (
-                                                            <span style={{ display: "inline-block", width: "80%", height: 11, borderRadius: 2, background: T.border, opacity: 0.3 }} />
-                                                        )}
+                                                {textMap[ann.seq_id] !== undefined ? (
+                                                    <div style={{
+                                                        fontSize: 13, color: T.subtext, lineHeight: 1.55, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
+                                                        display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden", wordBreak: "break-word",
+                                                    }}>
+                                                        {(textMap[ann.seq_id] || "").slice(0, 400)}
+                                                    </div>
+                                                ) : (
+                                                    <div aria-hidden="true">
+                                                        <div style={bar("100%", 10, 6)} />
+                                                        <div style={bar("70%", 10)} />
                                                     </div>
                                                 )}
                                             </div>
@@ -5114,11 +5268,11 @@ function AnnouncementsFeedImpl({ announcements, loading, refreshing, T, onClose,
                                 <button
                                     onClick={() => setVisibleCount(c => c + FEED_PAGE_SIZE)}
                                     style={{
-                                        width: "100%", padding: "9px 0",
+                                        width: "100%", height: 38,
                                         background: "transparent",
                                         border: `1px dashed ${T.border}`,
                                         borderRadius: 10, color: T.subtext,
-                                        fontSize: 13.5, fontWeight: 600,
+                                        fontSize: 13, fontWeight: 600,
                                         cursor: "pointer", fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
                                         letterSpacing: "0.02em", transition: "color 0.15s, border-color 0.15s, background 0.15s",
                                     }}

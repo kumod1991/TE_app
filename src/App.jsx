@@ -4345,15 +4345,486 @@ function Trades({ trades, tradeRows, onAdd, onEdit, onDelete, onImportCSV, T }) 
     );
 }
 
+// ───────────────────────────────────────────────────────────────────────────
+//  JOURNAL ANALYTICS  (premium rebuild)
+//  Pure SVG / inline styles + theme tokens. No new dependencies.
+// ───────────────────────────────────────────────────────────────────────────
+const RUPEE = "\u20B9";
+const AN_MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const AN_MONO = "'IBM Plex Mono', monospace";
+
+function anCompact(v, withSign) {
+    const a = Math.abs(v);
+    let s;
+    if (a >= 1e7) s = (a / 1e7).toFixed(2) + " Cr";
+    else if (a >= 1e5) s = (a / 1e5).toFixed(2) + " L";
+    else if (a >= 1e3) s = (a / 1e3).toFixed(1) + "K";
+    else s = String(Math.round(a));
+    const sign = v < 0 ? "-" : (withSign && v > 0 ? "+" : "");
+    return sign + RUPEE + s;
+}
+function anFull(v, withSign) {
+    const sign = v < 0 ? "-" : (withSign && v > 0 ? "+" : "");
+    return sign + RUPEE + Math.round(Math.abs(v)).toLocaleString("en-IN");
+}
+function anAlpha(hex, a) {
+    const h = String(hex || "#000000").replace("#", "");
+    const f = h.length === 3 ? h.split("").map(c => c + c).join("") : h;
+    const r = parseInt(f.slice(0, 2), 16) || 0, g = parseInt(f.slice(2, 4), 16) || 0, b = parseInt(f.slice(4, 6), 16) || 0;
+    return `rgba(${r},${g},${b},${a})`;
+}
+function anTicks(min, max, n) {
+    const span = (max - min) || 1;
+    const raw = span / (n || 4);
+    const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+    const norm = raw / mag;
+    const step = (norm < 1.5 ? 1 : norm < 3 ? 2 : norm < 7 ? 5 : 10) * mag;
+    const start = Math.floor(min / step) * step;
+    const out = [];
+    for (let v = start; v <= max + step * 0.001; v += step) out.push(Math.abs(v) < step * 1e-6 ? 0 : v);
+    return out;
+}
+function anMonthLabel(key, withYear) {
+    const [y, m] = key.split("-");
+    return `${AN_MON[(parseInt(m, 10) || 1) - 1]}${withYear ? " \u2019" + y.slice(2) : ""}`;
+}
+function anDateLabel(d) {
+    const [y, m, dd] = String(d).slice(0, 10).split("-");
+    return `${parseInt(dd, 10)} ${AN_MON[(parseInt(m, 10) || 1) - 1]} ${y}`;
+}
+
+function useElWidth(ref, fallback) {
+    const [w, setW] = useState(fallback || 800);
+    useEffect(() => {
+        const el = ref.current;
+        if (!el) return undefined;
+        const update = () => setW(Math.max(280, Math.floor(el.getBoundingClientRect().width)));
+        update();
+        if (typeof ResizeObserver === "undefined") {
+            window.addEventListener("resize", update);
+            return () => window.removeEventListener("resize", update);
+        }
+        const ro = new ResizeObserver(update);
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, [ref]);
+    return w;
+}
+
+function AnPanel({ T, title, subtitle, right, children, style }) {
+    return (
+        <section style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 22, padding: "20px 22px 22px", boxShadow: T.shadowMd, minWidth: 0, ...style }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 14, flexWrap: "wrap", marginBottom: 16 }}>
+                <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: ".14em", textTransform: "uppercase", color: T.muted }}>{title}</div>
+                    {subtitle ? <div style={{ fontSize: 12.5, color: T.subtext, marginTop: 5, lineHeight: 1.5 }}>{subtitle}</div> : null}
+                </div>
+                {right ? <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>{right}</div> : null}
+            </div>
+            {children}
+        </section>
+    );
+}
+
+function AnSeg({ T, options, value, onChange }) {
+    return (
+        <div style={{ display: "inline-flex", flexWrap: "wrap", gap: 2, padding: 3, borderRadius: 999, background: T.mutedFill, border: `1px solid ${T.borderSubtle}` }}>
+            {options.map(o => {
+                const on = o.k === value;
+                return (
+                    <button key={o.k} onClick={() => onChange(o.k)} style={{
+                        border: "none", cursor: "pointer", fontFamily: "inherit", fontSize: 11.5, fontWeight: 700,
+                        padding: "6px 12px", borderRadius: 999, transition: "all .15s ease",
+                        background: on ? T.card : "transparent", color: on ? T.text : T.subtext,
+                        boxShadow: on ? T.shadowSm : "none",
+                    }}>{o.l}</button>
+                );
+            })}
+        </div>
+    );
+}
+
+function AnKpi({ T, label, value, sub, tone }) {
+    const color = tone === "pos" ? T.pos : tone === "neg" ? T.neg : tone === "gold" ? T.gold : T.text;
+    const strip = tone === "pos" ? T.green : tone === "neg" ? T.red : tone === "gold" ? T.gold : T.borderStrong;
+    return (
+        <div style={{ position: "relative", overflow: "hidden", background: T.card, border: `1px solid ${T.border}`, borderRadius: 18, padding: "16px 18px 15px 20px", boxShadow: T.shadowSm, minWidth: 0 }}>
+            <div style={{ position: "absolute", left: 0, top: 14, bottom: 14, width: 3, borderRadius: 3, background: strip }} />
+            <div style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: ".13em", textTransform: "uppercase", color: T.muted, marginBottom: 9 }}>{label}</div>
+            <div style={{ fontFamily: AN_MONO, fontSize: 21, fontWeight: 800, letterSpacing: "-.03em", color, lineHeight: 1.1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{value}</div>
+            {sub ? <div style={{ fontSize: 12, color: T.subtext, marginTop: 7, lineHeight: 1.45 }}>{sub}</div> : null}
+        </div>
+    );
+}
+
+function AnTooltip({ T, left, top, width, children }) {
+    // keeps the tooltip inside the chart box
+    const tw = 188;
+    const x = Math.min(Math.max(left + 14, 4), Math.max(width - tw - 4, 4));
+    return (
+        <div style={{
+            position: "absolute", left: x, top: Math.max(top, 4), width: tw, pointerEvents: "none", zIndex: 6,
+            background: T.chromeBg, color: T.chromeText, border: `1px solid ${T.chromeBorder}`, borderRadius: 12,
+            padding: "10px 12px", fontSize: 12, lineHeight: 1.55, boxShadow: T.shadowLg,
+        }}>{children}</div>
+    );
+}
+function AnTipRow({ T, k, v, color }) {
+    return (
+        <div style={{ display: "flex", justifyContent: "space-between", gap: 10 }}>
+            <span style={{ color: T.chromeTextMuted }}>{k}</span>
+            <span style={{ fontFamily: AN_MONO, fontWeight: 700, color: color || T.chromeText }}>{v}</span>
+        </div>
+    );
+}
+
+// ── Equity curve + underwater (drawdown) panel ────────────────────────────
+function AnEquityChart({ pts, T }) {
+    const boxRef = useRef(null);
+    const w = useElWidth(boxRef, 900);
+    const [hi, setHi] = useState(null);
+    if (!pts || pts.length < 2) {
+        return <div style={{ padding: "36px 0", textAlign: "center", color: T.muted, fontSize: 13 }}>Close trades on at least two different dates to see the equity curve.</div>;
+    }
+    const padL = 66, padR = 16, padT = 12, H1 = 232, gap = 30, H2 = 84, padB = 28;
+    const totalH = padT + H1 + gap + H2 + padB;
+    const t0 = pts[0].t, t1 = pts[pts.length - 1].t;
+    const plotW = Math.max(w - padL - padR, 10);
+    const X = (t) => padL + (t1 === t0 ? plotW / 2 : ((t - t0) / (t1 - t0)) * plotW);
+
+    const cums = pts.map(p => p.cum);
+    const ticks = anTicks(Math.min(0, ...cums), Math.max(0, ...cums), 4);
+    const yMin = ticks[0], yMax = ticks[ticks.length - 1];
+    const Y1 = (v) => padT + H1 - ((v - yMin) / ((yMax - yMin) || 1)) * H1;
+
+    const ddMin = Math.min(0, ...pts.map(p => p.dd));
+    const ddTicks = ddMin < 0 ? anTicks(ddMin, 0, 2) : [0];
+    const ddLo = ddTicks[0] || -1;
+    const y2Top = padT + H1 + gap;
+    const Y2 = (v) => y2Top + (v / (ddLo || -1)) * H2;
+
+    const final = pts[pts.length - 1].cum;
+    const up = final >= 0;
+    const lineC = up ? T.green : T.red;
+    const line = pts.map((p, i) => `${i ? "L" : "M"}${X(p.t).toFixed(1)} ${Y1(p.cum).toFixed(1)}`).join(" ");
+    const zeroY = Y1(0);
+    const area = `${line} L${X(t1).toFixed(1)} ${zeroY.toFixed(1)} L${X(t0).toFixed(1)} ${zeroY.toFixed(1)} Z`;
+    const ddLine = pts.map((p, i) => `${i ? "L" : "M"}${X(p.t).toFixed(1)} ${Y2(p.dd).toFixed(1)}`).join(" ");
+    const ddArea = `${ddLine} L${X(t1).toFixed(1)} ${Y2(0).toFixed(1)} L${X(t0).toFixed(1)} ${Y2(0).toFixed(1)} Z`;
+
+    // x-axis: year boundaries
+    const y0 = new Date(t0).getFullYear(), y1 = new Date(t1).getFullYear();
+    const yearTicks = [];
+    const yStep = Math.max(1, Math.ceil((y1 - y0 + 1) / Math.max(Math.floor(plotW / 70), 1)));
+    for (let y = y0; y <= y1; y += yStep) yearTicks.push({ y, x: Math.min(Math.max(X(new Date(y, 0, 1).getTime()), padL), padL + plotW) });
+
+    const onMove = (e) => {
+        const rect = e.currentTarget.getBoundingClientRect();
+        const cx = (e.touches && e.touches[0] ? e.touches[0].clientX : e.clientX) - rect.left;
+        let best = 0, bd = Infinity;
+        for (let i = 0; i < pts.length; i++) { const d = Math.abs(X(pts[i].t) - cx); if (d < bd) { bd = d; best = i; } }
+        setHi(best);
+    };
+    const hp = hi != null ? pts[hi] : null;
+
+    return (
+        <div ref={boxRef} style={{ position: "relative", width: "100%" }}>
+            <svg width={w} height={totalH} style={{ display: "block", touchAction: "pan-y" }}
+                onMouseMove={onMove} onMouseLeave={() => setHi(null)} onTouchStart={onMove} onTouchMove={onMove} onTouchEnd={() => setHi(null)}>
+                <defs>
+                    <linearGradient id="anEqFill" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor={lineC} stopOpacity={up ? 0.26 : 0.02} />
+                        <stop offset="100%" stopColor={lineC} stopOpacity={up ? 0.02 : 0.26} />
+                    </linearGradient>
+                </defs>
+                {ticks.map(v => (
+                    <g key={v}>
+                        <line x1={padL} x2={padL + plotW} y1={Y1(v)} y2={Y1(v)} stroke={T.borderSubtle} strokeWidth="1" />
+                        <text x={padL - 10} y={Y1(v) + 3.5} textAnchor="end" fontSize="10.5" fill={T.muted} fontFamily={AN_MONO}>{anCompact(v)}</text>
+                    </g>
+                ))}
+                <line x1={padL} x2={padL + plotW} y1={zeroY} y2={zeroY} stroke={T.borderStrong} strokeWidth="1" strokeDasharray="4 4" />
+                <path d={area} fill="url(#anEqFill)" />
+                <path d={line} fill="none" stroke={lineC} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+
+                <text x={padL - 10} y={y2Top - 9} textAnchor="end" fontSize="9.5" fontWeight="800" fill={T.muted} letterSpacing="1.2">DRAWDOWN</text>
+                <line x1={padL} x2={padL + plotW} y1={Y2(0)} y2={Y2(0)} stroke={T.borderStrong} strokeWidth="1" />
+                {ddTicks.filter(v => v !== 0).map(v => (
+                    <g key={v}>
+                        <line x1={padL} x2={padL + plotW} y1={Y2(v)} y2={Y2(v)} stroke={T.borderSubtle} strokeWidth="1" />
+                        <text x={padL - 10} y={Y2(v) + 3.5} textAnchor="end" fontSize="10" fill={T.muted} fontFamily={AN_MONO}>{anCompact(v)}</text>
+                    </g>
+                ))}
+                <path d={ddArea} fill={anAlpha(T.red, 0.16)} />
+                <path d={ddLine} fill="none" stroke={T.red} strokeWidth="1.3" strokeLinejoin="round" />
+
+                {yearTicks.map(t => (
+                    <text key={t.y} x={t.x} y={totalH - 8} textAnchor="middle" fontSize="10.5" fill={T.muted} fontFamily={AN_MONO}>{t.y}</text>
+                ))}
+
+                {hp && (
+                    <g>
+                        <line x1={X(hp.t)} x2={X(hp.t)} y1={padT} y2={y2Top + H2} stroke={T.borderStrong} strokeWidth="1" />
+                        <circle cx={X(hp.t)} cy={Y1(hp.cum)} r="5" fill={T.card} stroke={lineC} strokeWidth="2.5" />
+                        <circle cx={X(hp.t)} cy={Y2(hp.dd)} r="3.5" fill={T.red} />
+                    </g>
+                )}
+            </svg>
+            {hp && (
+                <AnTooltip T={T} left={X(hp.t)} top={Y1(hp.cum) - 70} width={w}>
+                    <div style={{ fontWeight: 800, marginBottom: 4 }}>{anDateLabel(hp.date)}</div>
+                    <AnTipRow T={T} k="Cumulative" v={anFull(hp.cum, true)} color={hp.cum >= 0 ? "#34d399" : "#fb7185"} />
+                    <AnTipRow T={T} k="That day" v={anFull(hp.day, true)} color={hp.day >= 0 ? "#34d399" : "#fb7185"} />
+                    <AnTipRow T={T} k="Drawdown" v={hp.dd < 0 ? anFull(hp.dd) : "At peak"} />
+                    <AnTipRow T={T} k="Trades closed" v={hp.n} />
+                </AnTooltip>
+            )}
+        </div>
+    );
+}
+
+// ── Monthly P&L columns ───────────────────────────────────────────────────
+function AnMonthlyChart({ months, T }) {
+    const boxRef = useRef(null);
+    const w = useElWidth(boxRef, 900);
+    const [hi, setHi] = useState(null);
+    if (!months.length) return <div style={{ padding: "36px 0", textAlign: "center", color: T.muted, fontSize: 13 }}>No data yet</div>;
+
+    const padL = 66, padR = 14, padT = 22, padB = 34, H = 300;
+    const n = months.length;
+    const slot = Math.max((w - padL - padR) / n, 15);
+    const svgW = Math.max(w, padL + padR + slot * n);
+    const bw = Math.max(4, Math.min(slot * 0.66, 40));
+    const vals = months.map(m => m.pnl);
+    const ticks = anTicks(Math.min(0, ...vals), Math.max(0, ...vals), 5);
+    const yMin = ticks[0], yMax = ticks[ticks.length - 1];
+    const Y = (v) => padT + (H - padT - padB) - ((v - yMin) / ((yMax - yMin) || 1)) * (H - padT - padB);
+    const zeroY = Y(0);
+    const avg = vals.reduce((s, v) => s + v, 0) / n;
+    const step = Math.max(1, Math.ceil(56 / slot));
+    const showVals = slot >= 48;
+
+    return (
+        <div ref={boxRef} style={{ width: "100%", position: "relative" }}>
+            <div style={{ overflowX: "auto", overflowY: "hidden", WebkitOverflowScrolling: "touch", position: "relative" }}>
+                <div style={{ position: "relative", width: svgW }}>
+                    <svg width={svgW} height={H} style={{ display: "block" }} onMouseLeave={() => setHi(null)}>
+                        {ticks.map(v => (
+                            <g key={v}>
+                                <line x1={padL} x2={svgW - padR} y1={Y(v)} y2={Y(v)} stroke={T.borderSubtle} strokeWidth="1" />
+                                <text x={padL - 10} y={Y(v) + 3.5} textAnchor="end" fontSize="10.5" fill={T.muted} fontFamily={AN_MONO}>{anCompact(v)}</text>
+                            </g>
+                        ))}
+                        <line x1={padL} x2={svgW - padR} y1={zeroY} y2={zeroY} stroke={T.borderStrong} strokeWidth="1" />
+                        {months.map((m, i) => {
+                            const x = padL + slot * i + (slot - bw) / 2;
+                            const yv = Y(m.pnl);
+                            const top = Math.min(yv, zeroY), h = Math.max(Math.abs(yv - zeroY), 1.5);
+                            const pos = m.pnl >= 0;
+                            const on = hi === i;
+                            return (
+                                <g key={m.key} onMouseEnter={() => setHi(i)} onTouchStart={() => setHi(i)}>
+                                    <rect x={padL + slot * i} y={padT - 8} width={slot} height={H - padT - padB + 8} fill={on ? anAlpha(T.text, 0.045) : "transparent"} />
+                                    <rect x={x} y={top} width={bw} height={h} rx={Math.min(4, bw / 2)} fill={pos ? T.green : T.red} opacity={on || hi == null ? 1 : 0.55} />
+                                    {showVals && (
+                                        <text x={x + bw / 2} y={pos ? top - 6 : top + h + 13} textAnchor="middle" fontSize="9.5" fontWeight="700" fill={pos ? T.pos : T.neg} fontFamily={AN_MONO}>{anCompact(m.pnl)}</text>
+                                    )}
+                                    {i % step === 0 && (
+                                        <text x={padL + slot * i + slot / 2} y={H - 12} textAnchor="middle" fontSize="10" fill={on ? T.text : T.muted} fontFamily={AN_MONO}>{anMonthLabel(m.key, slot * step >= 46 || m.key.endsWith("-01") || i === 0)}</text>
+                                    )}
+                                </g>
+                            );
+                        })}
+                        <line x1={padL} x2={svgW - padR} y1={Y(avg)} y2={Y(avg)} stroke={T.gold} strokeWidth="1.2" strokeDasharray="5 4" />
+                        <text x={svgW - padR - 4} y={Y(avg) - 5} textAnchor="end" fontSize="9.5" fontWeight="800" fill={T.gold} letterSpacing=".8">AVG {anCompact(avg, true)}</text>
+                    </svg>
+                    {hi != null && months[hi] && (
+                        <AnTooltip T={T} left={padL + slot * hi + slot / 2} top={Math.min(Y(months[hi].pnl), zeroY) - 78} width={svgW}>
+                            <div style={{ fontWeight: 800, marginBottom: 4 }}>{anMonthLabel(months[hi].key, false)} {months[hi].key.slice(0, 4)}</div>
+                            <AnTipRow T={T} k="Net P&L" v={anFull(months[hi].pnl, true)} color={months[hi].pnl >= 0 ? "#34d399" : "#fb7185"} />
+                            <AnTipRow T={T} k="Trades" v={months[hi].n} />
+                            <AnTipRow T={T} k="Win rate" v={`${Math.round((months[hi].wins / months[hi].n) * 100)}%`} />
+                        </AnTooltip>
+                    )}
+                </div>
+            </div>
+        </div>
+    );
+}
+
+// ── Year x month heatmap ──────────────────────────────────────────────────
+function AnHeatmap({ months, T }) {
+    const isDark = T === THEMES.dark;
+    const years = [...new Set(months.map(m => m.key.slice(0, 4)))];
+    const grid = {};
+    months.forEach(m => { const [y, mo] = m.key.split("-"); (grid[y] = grid[y] || {})[parseInt(mo, 10) - 1] = m; });
+    const maxAbs = Math.max(1, ...months.map(m => Math.abs(m.pnl)));
+    const colTotals = AN_MON.map((_, i) => months.filter(m => parseInt(m.key.split("-")[1], 10) - 1 === i).reduce((s, m) => s + m.pnl, 0));
+    const cols = "56px repeat(12, minmax(56px, 1fr)) 96px";
+    const cellStyle = (v) => {
+        const k = Math.pow(Math.min(1, Math.abs(v) / maxAbs), 0.55);
+        const a = 0.10 + k * (isDark ? 0.72 : 0.78);
+        const base = v >= 0 ? T.green : T.red;
+        return { background: anAlpha(base, a), color: a > 0.52 ? "#fff" : (v >= 0 ? T.pos : T.neg) };
+    };
+    const cellBase = { height: 38, borderRadius: 9, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: AN_MONO, fontSize: 11, fontWeight: 700, letterSpacing: "-.02em" };
+    const head = { fontSize: 10, fontWeight: 800, letterSpacing: ".1em", color: T.muted, textTransform: "uppercase", textAlign: "center" };
+    return (
+        <div style={{ overflowX: "auto", WebkitOverflowScrolling: "touch", paddingBottom: 4 }}>
+            <div style={{ minWidth: 900, display: "grid", gridTemplateColumns: cols, gap: 5, alignItems: "center" }}>
+                <div />
+                {AN_MON.map(m => <div key={m} style={head}>{m}</div>)}
+                <div style={head}>Year</div>
+                {years.map(y => {
+                    const total = Object.values(grid[y] || {}).reduce((s, m) => s + m.pnl, 0);
+                    return (
+                        <Fragment key={y}>
+                            <div style={{ fontFamily: AN_MONO, fontSize: 12, fontWeight: 800, color: T.subtext }}>{y}</div>
+                            {AN_MON.map((_, i) => {
+                                const m = grid[y] && grid[y][i];
+                                return m
+                                    ? <div key={i} title={`${AN_MON[i]} ${y}: ${anFull(m.pnl, true)} | ${m.n} trades`} style={{ ...cellBase, ...cellStyle(m.pnl) }}>{anCompact(m.pnl)}</div>
+                                    : <div key={i} style={{ ...cellBase, background: T.mutedFill, color: T.muted, fontWeight: 500 }}>{"\u00B7"}</div>;
+                            })}
+                            <div style={{ ...cellBase, background: "transparent", border: `1px solid ${T.border}`, color: total >= 0 ? T.pos : T.neg, fontSize: 11.5 }}>{anCompact(total, true)}</div>
+                        </Fragment>
+                    );
+                })}
+                <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: ".1em", color: T.muted, textTransform: "uppercase" }}>All</div>
+                {colTotals.map((v, i) => (
+                    <div key={i} style={{ ...cellBase, height: 32, background: "transparent", border: `1px dashed ${T.borderStrong}`, color: v >= 0 ? T.pos : T.neg, fontSize: 10.5 }}>{anCompact(v, true)}</div>
+                ))}
+                <div />
+            </div>
+        </div>
+    );
+}
+
+const AN_DIST_BINS = [
+    { l: "Below -20%", lo: -Infinity, hi: -20 }, { l: "-20% to -10%", lo: -20, hi: -10 }, { l: "-10% to -5%", lo: -10, hi: -5 },
+    { l: "-5% to 0%", lo: -5, hi: 0 }, { l: "0% to 5%", lo: 0, hi: 5 }, { l: "5% to 10%", lo: 5, hi: 10 },
+    { l: "10% to 20%", lo: 10, hi: 20 }, { l: "20% to 40%", lo: 20, hi: 40 }, { l: "Above 40%", lo: 40, hi: Infinity },
+];
+const AN_HOLD_BUCKETS = [
+    { l: "0-7 days", lo: -1, hi: 7 }, { l: "8-30 days", lo: 7, hi: 30 }, { l: "31-90 days", lo: 30, hi: 90 },
+    { l: "91-365 days", lo: 90, hi: 365 }, { l: "Over 365 days", lo: 365, hi: Infinity },
+];
+
+function AnTradeList({ T, rows, tone, emptyText }) {
+    if (!rows.length) return <div style={{ padding: "22px 0", color: T.muted, fontSize: 13, textAlign: "center" }}>{emptyText}</div>;
+    return (
+        <div style={{ display: "flex", flexDirection: "column" }}>
+            {rows.map((t, i) => {
+                const ret = t.buyAmt ? (t.pnl / t.buyAmt) * 100 : null;
+                return (
+                    <div key={`${t.id || t.ticker}-${i}`} style={{ display: "flex", alignItems: "center", gap: 12, padding: "11px 0", borderTop: i ? `1px solid ${T.borderSubtle}` : "none" }}>
+                        <div style={{ width: 26, height: 26, flexShrink: 0, borderRadius: 8, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: AN_MONO, fontSize: 11, fontWeight: 800, background: tone === "pos" ? T.posFill : T.negFill, color: tone === "pos" ? T.pos : T.neg }}>{i + 1}</div>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ fontWeight: 800, fontSize: 13.5, color: T.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{t.ticker}</div>
+                            <div style={{ fontSize: 11.5, color: T.muted, fontFamily: AN_MONO }}>{anDateLabel(t.entry_date)} {"\u2192"} {anDateLabel(t.exit_date)} {"\u00B7"} {t.days}d</div>
+                        </div>
+                        <div style={{ textAlign: "right", flexShrink: 0 }}>
+                            <div style={{ fontFamily: AN_MONO, fontWeight: 800, fontSize: 13.5, color: tone === "pos" ? T.pos : T.neg }}>{anFull(t.pnl, true)}</div>
+                            {ret != null && <div style={{ fontFamily: AN_MONO, fontSize: 11.5, color: T.subtext }}>{ret >= 0 ? "+" : ""}{ret.toFixed(1)}%</div>}
+                        </div>
+                    </div>
+                );
+            })}
+        </div>
+    );
+}
+
 function Analytics({ trades, tradeRows, stats: providedStats, T }) {
     const stats = providedStats || calcStatsFromRows(tradeRows || buildTradeRows(trades));
-    const monthly = useMemo(() => {
+    const [basis, setBasis] = useState("exit");
+    const [yearFilter, setYearFilter] = useState("all");
+    const closed = stats.closed;
+
+    // equity curve, aggregated per exit day, with running drawdown from peak
+    const equity = useMemo(() => {
+        const rows = closed.filter(t => t.exit_date).slice().sort((a, b) => String(a.exit_date).localeCompare(String(b.exit_date)));
+        const byDay = new Map();
+        rows.forEach(t => {
+            const d = String(t.exit_date).slice(0, 10);
+            const e = byDay.get(d) || { date: d, day: 0, n: 0 };
+            e.day += t.pnl; e.n += 1; byDay.set(d, e);
+        });
+        let cum = 0, peak = 0;
+        const pts = [];
+        byDay.forEach(e => {
+            cum += e.day; peak = Math.max(peak, cum);
+            pts.push({ date: e.date, t: new Date(e.date).getTime(), cum, dd: cum - peak, day: e.day, n: e.n });
+        });
+        const maxDD = pts.reduce((m, p) => Math.min(m, p.dd), 0);
+        let wStreak = 0, lStreak = 0, wRun = 0, lRun = 0;
+        rows.forEach(t => {
+            if (t.pnl > 0) { wRun += 1; lRun = 0; } else { lRun += 1; wRun = 0; }
+            wStreak = Math.max(wStreak, wRun); lStreak = Math.max(lStreak, lRun);
+        });
+        return { pts, peak, maxDD, curDD: pts.length ? pts[pts.length - 1].dd : 0, wStreak, lStreak };
+    }, [closed]);
+
+    const months = useMemo(() => {
         const m = {};
-        stats.closed.forEach(t => { const k = t.entry_date.slice(0, 7); m[k] = (m[k] || 0) + t.pnl; });
-        return Object.entries(m).sort((a, b) => a[0].localeCompare(b[0]));
-    }, [stats]);
-    const maxM = monthly.length ? Math.max(...monthly.map(([, v]) => Math.abs(v))) : 1;
-    const pf = stats.wins.length && stats.losses.length ? Math.abs(stats.wins.reduce((s, t) => s + t.pnl, 0) / stats.losses.reduce((s, t) => s + t.pnl, 0)).toFixed(2) : "";
+        closed.forEach(t => {
+            const src = basis === "exit" ? t.exit_date : t.entry_date;
+            if (!src) return;
+            const k = String(src).slice(0, 7);
+            const e = m[k] || (m[k] = { key: k, pnl: 0, n: 0, wins: 0 });
+            e.pnl += t.pnl; e.n += 1; if (t.pnl > 0) e.wins += 1;
+        });
+        return Object.values(m).sort((a, b) => a.key.localeCompare(b.key));
+    }, [closed, basis]);
+
+    const years = useMemo(() => [...new Set(months.map(m => m.key.slice(0, 4)))], [months]);
+    const activeYear = years.includes(yearFilter) ? yearFilter : "all";
+    const visibleMonths = activeYear === "all" ? months : months.filter(m => m.key.startsWith(activeYear));
+
+    const derived = useMemo(() => {
+        const grossProfit = stats.wins.reduce((s, t) => s + t.pnl, 0);
+        const grossLoss = stats.losses.reduce((s, t) => s + t.pnl, 0);
+        const n = closed.length;
+        const avgWinAmt = stats.wins.length ? grossProfit / stats.wins.length : 0;
+        const avgLossAmt = stats.losses.length ? Math.abs(grossLoss / stats.losses.length) : 0;
+        const best = stats.wins.length ? stats.wins.reduce((a, b) => (b.pnl > a.pnl ? b : a)) : null;
+        const worst = stats.losses.length ? stats.losses.reduce((a, b) => (b.pnl < a.pnl ? b : a)) : null;
+        const pf = grossProfit > 0 && grossLoss < 0 ? grossProfit / Math.abs(grossLoss) : null;
+        const bestMonth = months.length ? months.reduce((a, b) => (b.pnl > a.pnl ? b : a)) : null;
+        const worstMonth = months.length ? months.reduce((a, b) => (b.pnl < a.pnl ? b : a)) : null;
+        const profMonths = months.filter(m => m.pnl > 0).length;
+
+        const rets = closed.filter(t => t.buyAmt).map(t => (t.pnl / t.buyAmt) * 100);
+        const dist = AN_DIST_BINS.map(b => ({ ...b, count: rets.filter(r => r >= b.lo && r < b.hi).length }));
+        const hold = AN_HOLD_BUCKETS.map(b => {
+            const rows = closed.filter(t => t.days != null && t.days > b.lo && t.days <= b.hi);
+            const net = rows.reduce((s, t) => s + t.pnl, 0);
+            const w = rows.filter(t => t.pnl > 0).length;
+            return { ...b, n: rows.length, net, winRate: rows.length ? (w / rows.length) * 100 : 0, avg: rows.length ? net / rows.length : 0 };
+        });
+        const topWin = closed.filter(t => t.pnl > 0).slice().sort((a, b) => b.pnl - a.pnl).slice(0, 5);
+        const topLoss = closed.filter(t => t.pnl < 0).slice().sort((a, b) => a.pnl - b.pnl).slice(0, 5);
+        return { grossProfit, grossLoss, n, avgWinAmt, avgLossAmt, best, worst, pf, bestMonth, worstMonth, profMonths,
+            expectancy: n ? stats.totalPnl / n : 0, payoff: avgLossAmt ? avgWinAmt / avgLossAmt : null, dist, hold, topWin, topLoss };
+    }, [stats, closed, months]);
+
+    const d = derived;
+    const retOf = (t) => (t && t.buyAmt ? `${t.pnl >= 0 ? "+" : ""}${((t.pnl / t.buyAmt) * 100).toFixed(1)}%` : "");
+    const distMax = Math.max(1, ...d.dist.map(b => b.count));
+    const holdMax = Math.max(1, ...d.hold.map(b => Math.abs(b.net)));
+    const twoCol = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: 16, marginBottom: 16 };
+
+    if (closed.length === 0) {
+        return (
+            <div>
+                <JournalHero T={T} kicker="Journals / Analytics" title="Trade Performance analytics"
+                    metrics={[{ label: "Closed Trades", value: "0", sub: "Record exits to unlock analytics" }]} />
+                <AnPanel T={T} title="No closed trades yet" subtitle="Analytics only count closed trades. Open a trade, switch to the Sell tab and record the exit.">
+                    <div style={{ padding: "26px 0", textAlign: "center", color: T.muted, fontSize: 13 }}>Your equity curve, monthly heatmap and trade statistics will appear here.</div>
+                </AnPanel>
+            </div>
+        );
+    }
+
     return (
         <div>
             <JournalHero
@@ -4361,22 +4832,101 @@ function Analytics({ trades, tradeRows, stats: providedStats, T }) {
                 kicker="Journals / Analytics"
                 title="Trade Performance analytics"
                 metrics={[
-                    { label: "Best Trade", value: stats.wins.length ? `+${Math.max(...stats.wins.map(t => t.pnl)).toFixed(0)}` : "--", tone: "positive", sub: "Largest realized winner" },
-                    { label: "Worst Trade", value: stats.losses.length ? `${Math.min(...stats.losses.map(t => t.pnl)).toFixed(0)}` : "--", tone: "negative", sub: "Largest realized drawdown" },
-                    { label: "Closed Trades", value: `${stats.closed.length}`, sub: "Total closed positions" },
-                    { label: "Profit Factor", value: pf || "--", sub: `${stats.closed.length} closed trades analysed` },
+                    { label: "Net Realised P&L", value: anFull(stats.totalPnl, true), tone: stats.totalPnl >= 0 ? "positive" : "negative", sub: `${d.n} closed trades` },
+                    { label: "Win Rate", value: `${stats.winRate.toFixed(1)}%`, sub: `${stats.wins.length} wins / ${stats.losses.length} losses` },
+                    { label: "Profit Factor", value: d.pf ? d.pf.toFixed(2) : "--", sub: "Gross profit / gross loss" },
+                    { label: "Max Drawdown", value: equity.maxDD < 0 ? anCompact(equity.maxDD) : "--", tone: equity.maxDD < 0 ? "negative" : undefined, sub: "Peak to trough, realised" },
                 ]}
-                asideTitle="Monthly cadence"
-                asideValue={`${monthly.length}`}
-                asideBody={monthly.length ? "Tracked months contributing to the current P&L rhythm." : "Add more closed trades to unlock trend analysis."}
+                asideTitle="Profitable months"
+                asideValue={months.length ? `${Math.round((d.profMonths / months.length) * 100)}%` : "--"}
+                asideBody={months.length ? `${d.profMonths} of ${months.length} tracked months closed in profit.` : "Add more closed trades to unlock trend analysis."}
             />
-            <div className="chart-grid">
-                <div className="chart-card" style={{ gridColumn: "span 2" }}><div className="chart-title">Monthly P&amp;L</div>
-                    <div className="bar-chart">{monthly.length === 0 ? <div className="empty" style={{ padding: 16 }}>No data yet</div> : monthly.map(([month, pnl]) => (
-                        <div className="bar-row" key={month}><div className="bar-label">{month}</div><div className="bar-track"><div className="bar-fill" style={{ width: `${(Math.abs(pnl) / maxM) * 100}%`, background: pnl >= 0 ? T.green : T.red }}><span className="bar-fill-val">{pnl >= 0 ? "+" : ""}{Math.round(pnl).toLocaleString()}</span></div></div></div>
-                    ))}</div>
-                </div>
 
+            {/* KPI strip */}
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(205px, 1fr))", gap: 12, marginBottom: 16 }}>
+                <AnKpi T={T} tone="pos" label="Best trade" value={d.best ? anFull(d.best.pnl, true) : "--"} sub={d.best ? `${d.best.ticker} ${"\u00B7"} ${retOf(d.best)}` : "No winners yet"} />
+                <AnKpi T={T} tone="neg" label="Worst trade" value={d.worst ? anFull(d.worst.pnl) : "--"} sub={d.worst ? `${d.worst.ticker} ${"\u00B7"} ${retOf(d.worst)}` : "No losers yet"} />
+                <AnKpi T={T} tone={d.expectancy >= 0 ? "pos" : "neg"} label="Expectancy / trade" value={anFull(d.expectancy, true)} sub="Average outcome per closed trade" />
+                <AnKpi T={T} tone="gold" label="Payoff ratio" value={d.payoff ? `${d.payoff.toFixed(2)}x` : "--"} sub={`Avg win ${anCompact(d.avgWinAmt)} vs avg loss ${anCompact(d.avgLossAmt)}`} />
+                <AnKpi T={T} tone="neg" label="Max drawdown" value={equity.maxDD < 0 ? anFull(equity.maxDD) : "--"} sub={equity.curDD < 0 ? `Currently ${anCompact(equity.curDD)} below peak` : "Equity is at its peak"} />
+                <AnKpi T={T} label="Longest streaks" value={`${equity.wStreak}W / ${equity.lStreak}L`} sub="Consecutive winners / losers" />
+                <AnKpi T={T} tone="pos" label="Best month" value={d.bestMonth ? anFull(d.bestMonth.pnl, true) : "--"} sub={d.bestMonth ? `${anMonthLabel(d.bestMonth.key, true)} ${"\u00B7"} ${d.bestMonth.n} trades` : ""} />
+                <AnKpi T={T} tone="neg" label="Worst month" value={d.worstMonth ? anFull(d.worstMonth.pnl) : "--"} sub={d.worstMonth ? `${anMonthLabel(d.worstMonth.key, true)} ${"\u00B7"} ${d.worstMonth.n} trades` : ""} />
+                <AnKpi T={T} label="Avg hold (W / L)" value={`${stats.avgHoldWin.toFixed(0)}d / ${stats.avgHoldLoss.toFixed(0)}d`} sub="Capital-weighted holding days" />
+                <AnKpi T={T} tone="pos" label="Gross profit" value={anCompact(d.grossProfit, true)} sub={`Gross loss ${anCompact(d.grossLoss)}`} />
+            </div>
+
+            {/* Equity curve */}
+            <AnPanel T={T} style={{ marginBottom: 16 }} title="Equity curve" subtitle="Cumulative realised P&L by exit date, with the drawdown from the running peak underneath."
+                right={<>
+                    <span style={{ fontSize: 11.5, color: T.subtext }}>Peak <b style={{ fontFamily: AN_MONO, color: T.pos }}>{anCompact(equity.peak, true)}</b></span>
+                    <span style={{ fontSize: 11.5, color: T.subtext }}>Net <b style={{ fontFamily: AN_MONO, color: stats.totalPnl >= 0 ? T.pos : T.neg }}>{anCompact(stats.totalPnl, true)}</b></span>
+                </>}>
+                <AnEquityChart pts={equity.pts} T={T} />
+            </AnPanel>
+
+            {/* Monthly P&L */}
+            <AnPanel T={T} style={{ marginBottom: 16 }} title="Monthly P&L" subtitle={`Net realised P&L by ${basis === "exit" ? "month of exit" : "month of entry"}. Dashed line is the monthly average.`}
+                right={<>
+                    <AnSeg T={T} value={basis} onChange={setBasis} options={[{ k: "exit", l: "Exit month" }, { k: "entry", l: "Entry month" }]} />
+                    <AnSeg T={T} value={activeYear} onChange={setYearFilter} options={[{ k: "all", l: "All" }, ...years.map(y => ({ k: y, l: y }))]} />
+                </>}>
+                <AnMonthlyChart months={visibleMonths} T={T} />
+            </AnPanel>
+
+            {/* Heatmap */}
+            <AnPanel T={T} style={{ marginBottom: 16 }} title="Seasonality heatmap" subtitle="Every month at a glance. Colour intensity scales with the size of the result; the bottom row shows which calendar months have paid you most across years.">
+                <AnHeatmap months={months} T={T} />
+            </AnPanel>
+
+            {/* Distribution + holding period */}
+            <div style={twoCol}>
+                <AnPanel T={T} title="Return distribution" subtitle="Closed trades grouped by return on invested capital.">
+                    <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
+                        {d.dist.map(b => (
+                            <div key={b.l} style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                                <div style={{ width: 104, fontSize: 11.5, color: T.subtext, fontFamily: AN_MONO, textAlign: "right", flexShrink: 0 }}>{b.l}</div>
+                                <div style={{ flex: 1, height: 20, background: T.mutedFill, borderRadius: 7, overflow: "hidden" }}>
+                                    <div style={{ width: `${(b.count / distMax) * 100}%`, minWidth: b.count ? 6 : 0, height: "100%", borderRadius: 7, background: b.hi <= 0 ? T.red : T.green, opacity: b.count ? 0.92 : 0, transition: "width .4s cubic-bezier(.4,0,.2,1)" }} />
+                                </div>
+                                <div style={{ width: 34, fontFamily: AN_MONO, fontSize: 12, fontWeight: 800, color: T.text, textAlign: "right" }}>{b.count}</div>
+                            </div>
+                        ))}
+                    </div>
+                </AnPanel>
+
+                <AnPanel T={T} title="Holding period" subtitle="How results change with how long you stay in a trade.">
+                    <div style={{ overflowX: "auto" }}>
+                        <div style={{ minWidth: 420 }}>
+                            <div style={{ display: "grid", gridTemplateColumns: "1.15fr .6fr .9fr 1.5fr", gap: 10, paddingBottom: 8, borderBottom: `1px solid ${T.border}`, fontSize: 10, fontWeight: 800, letterSpacing: ".1em", textTransform: "uppercase", color: T.muted }}>
+                                <div>Held</div><div style={{ textAlign: "right" }}>Trades</div><div style={{ textAlign: "right" }}>Win rate</div><div style={{ textAlign: "right" }}>Net P&L</div>
+                            </div>
+                            {d.hold.map(b => (
+                                <div key={b.l} style={{ display: "grid", gridTemplateColumns: "1.15fr .6fr .9fr 1.5fr", gap: 10, alignItems: "center", padding: "11px 0", borderBottom: `1px solid ${T.borderSubtle}` }}>
+                                    <div style={{ fontSize: 12.5, fontWeight: 700, color: T.text }}>{b.l}</div>
+                                    <div style={{ textAlign: "right", fontFamily: AN_MONO, fontSize: 12.5, color: T.subtext }}>{b.n}</div>
+                                    <div style={{ textAlign: "right", fontFamily: AN_MONO, fontSize: 12.5, color: T.subtext }}>{b.n ? `${b.winRate.toFixed(0)}%` : "--"}</div>
+                                    <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 4 }}>
+                                        <span style={{ fontFamily: AN_MONO, fontSize: 12.5, fontWeight: 800, color: b.net >= 0 ? T.pos : T.neg }}>{b.n ? anCompact(b.net, true) : "--"}</span>
+                                        <div style={{ width: "100%", height: 4, borderRadius: 4, background: T.mutedFill, overflow: "hidden" }}>
+                                            <div style={{ width: `${(Math.abs(b.net) / holdMax) * 100}%`, height: "100%", background: b.net >= 0 ? T.green : T.red }} />
+                                        </div>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                </AnPanel>
+            </div>
+
+            {/* Top winners / losers */}
+            <div style={twoCol}>
+                <AnPanel T={T} title="Top 5 winners" subtitle="Your biggest realised gains.">
+                    <AnTradeList T={T} rows={d.topWin} tone="pos" emptyText="No winning trades yet" />
+                </AnPanel>
+                <AnPanel T={T} title="Top 5 losers" subtitle="Where the most capital was lost.">
+                    <AnTradeList T={T} rows={d.topLoss} tone="neg" emptyText="No losing trades yet" />
+                </AnPanel>
             </div>
         </div>
     );
@@ -11068,7 +11618,7 @@ function RatiosTab({ data, sharedTtmCol, T }) {
 const SCREENER_COLS = [
     // Valuation
     { key: "market_cap_cr", label: "Mkt Cap Cr", group: "Valuation", fmt: v => v != null ? "" + Number(v).toLocaleString("en-IN", { maximumFractionDigits: 0 }) : "", higher: true, unit: "Cr" },
-    { key: "current_price", label: "Price ", group: "Valuation", fmt: v => v != null ? "" + Number(v).toFixed(2) : "", higher: null, unit: "" },
+    { key: "current_price", label: "Price (\u20B9)", group: "Valuation", fmt: v => v != null ? "\u20B9" + Number(v).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "", higher: null, unit: "" },
     { key: "pe", label: "P/E", group: "Valuation", fmt: v => v != null ? Number(v).toFixed(1) : "", higher: false, unit: "" },
     { key: "ps", label: "P/S", group: "Valuation", fmt: v => v != null ? Number(v).toFixed(2) : "", higher: false, unit: "" },
     { key: "pb", label: "P/B", group: "Valuation", fmt: v => v != null ? Number(v).toFixed(2) : "", higher: false, unit: "" },
@@ -11931,6 +12481,14 @@ function makeDS(T) {
         // Fonts  match portfolio exactly
         mono: "'IBM Plex Mono', monospace",
         sans: "'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+        // Opaque table surfaces. T.hover / T.tableHead are translucent in the dark theme, which let rows
+        // scrolling underneath the sticky header and sticky columns show straight through.
+        headBg: isDark ? "#122034" : (T.tableHead || "#f7f7f4"),
+        rowHover: isDark ? "#152238" : (T.hover || "#f1f0eb"),
+        sortedBg: isDark ? "#112036" : "#f6f9ff",
+        sortedHover: isDark ? "#162843" : "#eef3fd",
+        rowLine: isDark ? "rgba(255,255,255,0.055)" : "rgba(18,22,31,0.07)",
+        rowLineStrong: isDark ? "rgba(255,255,255,0.09)" : "rgba(18,22,31,0.11)",
         isDark,
     };
 }
@@ -11943,6 +12501,10 @@ function FilterPill({ filter, idx, onUpdate, onRemove, DS }) {
     const [editing, setEditing] = useState(false);
     const [localVal, setLocalVal] = useState(filter.val);
     const commit = () => { onUpdate(idx, { val: localVal }); setEditing(false); };
+    // Native <select>s size themselves to their LONGEST option, which made every pill ~340px wide.
+    // Size each one to the label that is actually selected instead.
+    const colLabel = key => String(SCREENER_COLS.find(c => c.key === key)?.label || key || "").trim();
+    const selW = (label, trim = 0) => Math.max(76, Math.min(240, Math.round(String(label).length * 7.4) + 44 - trim));
     const isColMode = filter.valType === "column";
 
     const selBase = {
@@ -11958,14 +12520,14 @@ function FilterPill({ filter, idx, onUpdate, onRemove, DS }) {
     const sep = <div style={{ width: 1, alignSelf: "stretch", margin: "6px 0", background: DS.border, flexShrink: 0 }} />;
 
     return (
-        <div style={{
+        <div className="fs-pill" style={{
             display: "inline-flex", alignItems: "stretch",
-            minHeight: 38, borderRadius: 999,
+            minHeight: 36, borderRadius: 999,
             border: `1px solid ${DS.border}`,
             background: DS.isDark ? "rgba(255,255,255,0.03)" : "rgba(255,255,255,0.92)",
             overflow: "hidden", flexShrink: 0,
             fontSize: 12.5, fontFamily: DS.sans,
-            boxShadow: DS.isDark ? "0 1px 0 rgba(255,255,255,0.03)" : "0 8px 20px rgba(15,23,42,0.05)",
+            boxShadow: DS.isDark ? "0 1px 0 rgba(255,255,255,0.03)" : "0 1px 2px rgba(15,23,42,0.04), 0 6px 16px -10px rgba(15,23,42,0.14)",
             transition: "border-color .13s, box-shadow .13s, transform .13s",
         }}
             onMouseEnter={e => {
@@ -11983,7 +12545,7 @@ function FilterPill({ filter, idx, onUpdate, onRemove, DS }) {
                 background: DS.isDark ? "rgba(255,255,255,0.03)" : "rgba(0,0,0,0.015)"
             }}>
                 <select value={filter.col} onChange={e => onUpdate(idx, { col: e.target.value })}
-                    style={{ ...selBase, fontSize: 12.5, fontWeight: 600, padding: "0 26px 0 14px", height: 38 }}>
+                    style={{ ...selBase, fontSize: 12.5, fontWeight: 600, padding: "0 26px 0 14px", height: 36, width: selW(colLabel(filter.col)), textOverflow: "ellipsis" }}>
                     {SCREENER_GROUPS.map(grp => (
                         <optgroup key={grp} label={grp}>
                             {SCREENER_COLS.filter(c => c.group === grp).map(c => (
@@ -12003,7 +12565,7 @@ function FilterPill({ filter, idx, onUpdate, onRemove, DS }) {
                     style={{
                         ...selBase, fontSize: 12, fontWeight: 700,
                         fontFamily: DS.mono, color: DS.accent,
-                        padding: "0 18px 0 10px", height: 38, letterSpacing: ".03em"
+                        padding: "0 18px 0 10px", height: 36, width: 58, letterSpacing: ".03em"
                     }}>
                     {OPS.map(op => <option key={op} value={op}>{op}</option>)}
                 </select>
@@ -12014,7 +12576,7 @@ function FilterPill({ filter, idx, onUpdate, onRemove, DS }) {
 
             {/* Value */}
             {!isColMode ? (
-                <input type="number"
+                <input type="number" className="fs-num-input"
                     value={editing ? localVal : filter.val}
                     placeholder="value"
                     onFocus={() => { setLocalVal(filter.val); setEditing(true); }}
@@ -12022,7 +12584,7 @@ function FilterPill({ filter, idx, onUpdate, onRemove, DS }) {
                     onBlur={commit}
                     onKeyDown={e => { if (e.key === "Enter") commit(); if (e.key === "Escape") setEditing(false); }}
                     style={{
-                        width: 68, height: 38, border: "none", outline: "none",
+                        width: 68, height: 36, border: "none", outline: "none",
                         background: "transparent", fontFamily: DS.mono,
                         fontSize: 12.5, fontWeight: 600, color: DS.text,
                         padding: "0 10px", textAlign: "right",
@@ -12031,10 +12593,10 @@ function FilterPill({ filter, idx, onUpdate, onRemove, DS }) {
                 />
             ) : (
                 <div style={{ display: "flex", alignItems: "center", padding: "0 8px", gap: 4 }}>
-                    <input type="number" value={filter.rhsMul ?? 1}
+                    <input type="number" className="fs-num-input" value={filter.rhsMul ?? 1}
                         onChange={e => onUpdate(idx, { rhsMul: e.target.value })}
                         style={{
-                            width: 30, height: 38, border: "none", outline: "none",
+                            width: 30, height: 36, border: "none", outline: "none",
                             background: "transparent", fontFamily: DS.mono,
                             fontSize: 12, fontWeight: 700, color: DS.isDark ? "#fb923c" : "#c2410c",
                             padding: "0 2px", textAlign: "right"
@@ -12045,7 +12607,7 @@ function FilterPill({ filter, idx, onUpdate, onRemove, DS }) {
                             style={{
                                 ...selBase, fontSize: 12, fontWeight: 600,
                                 color: DS.isDark ? "#fb923c" : "#c2410c",
-                                padding: "0 18px 0 4px", height: 38
+                                padding: "0 18px 0 4px", height: 36, width: selW(colLabel(filter.rhsCol || "net_block_1y"), 14), textOverflow: "ellipsis"
                             }}>
                             {SCREENER_GROUPS.map(grp => (
                                 <optgroup key={grp} label={grp}>
@@ -12227,6 +12789,14 @@ function ColPickerPanel({ visibleCols, onSave, onClose, colSearch, setColSearch,
 }
 
 //  SCREENER MODULE 
+// Company names arrive ALL-CAPS ("ZOTA HEALTH CARE LTD"); title-case them for display.
+function _fsCompanyName(name) {
+    const n = String(name || "").trim();
+    if (!n) return "";
+    if (/[a-z]/.test(n)) return n;
+    return n.toLowerCase().replace(/(^|[\s(\/&.-])([a-z])/g, (_, p, c) => p + c.toUpperCase());
+}
+
 function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLabel = null, onClearTickerFilter, onBack = null }) {
     const [allRows, setAllRows] = useState(() => _screenerCache || []);
     const [loading, setLoading] = useState(() => !_screenerCache || _screenerCache.length === 0);
@@ -12446,6 +13016,29 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
         ? "0"
         : `${((safePage - 1) * rowsPerPage) + 1}-${Math.min(safePage * rowsPerPage, filtered.length)}`;
 
+    // ── Table + tab-strip scroll helpers ──
+    const tblRef = useRef(null);
+    const tabsRef = useRef(null);
+    const [tblScrolledX, setTblScrolledX] = useState(false);
+    const [tabsFade, setTabsFade] = useState({ l: false, r: false });
+    // New page / page size / sort → start at the top of the table instead of mid-scroll
+    useEffect(() => { tblRef.current?.scrollTo?.({ top: 0 }); }, [safePage, rowsPerPage, sortCol, sortAsc]);
+    // Tab strip: fade the edges only when there is more to scroll, and keep the active tab in view
+    const updateTabsFade = useCallback(() => {
+        const el = tabsRef.current; if (!el) return;
+        const l = el.scrollLeft > 4, r = el.scrollLeft + el.clientWidth < el.scrollWidth - 4;
+        setTabsFade(p => (p.l === l && p.r === r ? p : { l, r }));
+    }, []);
+    useEffect(() => {
+        const el = tabsRef.current; if (!el) return;
+        el.querySelector("[data-tab-active]")?.scrollIntoView?.({ inline: "nearest", block: "nearest" });
+        updateTabsFade();
+    }, [activeScreenId, screens.length, viewMode, updateTabsFade]);
+    useEffect(() => {
+        window.addEventListener("resize", updateTabsFade);
+        return () => window.removeEventListener("resize", updateTabsFade);
+    }, [updateTabsFade]);
+
     // Mutations
     const updateFilter = (idx, patch) => {
         saveScreens(screens.map(s => s.id === activeScreenId ? { ...s, filters: filters.map((f, i) => i === idx ? { ...f, ...patch } : f) } : s));
@@ -12512,7 +13105,7 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                 flex: 1, minHeight: 0, overflow: "auto"
             }}>
                 <div style={{
-                    maxWidth: 1400,
+                    maxWidth: 1560,
                     width: "100%",
                     margin: "0 auto",
                     padding: isScreenerMobile ? "18px 16px 0" : "28px 28px 0",
@@ -12578,7 +13171,7 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                 </div>
 
                 <div style={{
-                    maxWidth: 1400,
+                    maxWidth: 1560,
                     width: "100%",
                     margin: "0 auto",
                     padding: isScreenerMobile ? "16px 16px 36px" : "20px 28px 52px",
@@ -12731,173 +13324,223 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                 ? "linear-gradient(180deg, #0b1120 0%, #101827 100%)"
                 : "linear-gradient(180deg, #f7f9fc 0%, #eef3f8 100%)",
             color: DS.text, fontFamily: DS.sans,
-            flex: 1, minHeight: 0, overflow: "hidden"
+            flex: 1, minHeight: 0, overflow: "hidden",
+            "--fs-card": DS.card, "--fs-head": DS.headBg, "--fs-hover": DS.rowHover,
+            "--fs-sorted": DS.sortedBg, "--fs-sorted-hover": DS.sortedHover,
+            "--fs-line": DS.rowLine, "--fs-line-strong": DS.rowLineStrong,
+            "--fs-text": DS.text, "--fs-muted": DS.textMuted, "--fs-sub": DS.textSub,
+            "--fs-accent": DS.accent, "--fs-accent-dim": DS.accentDim,
         }}>
+            <style>{`
+                .fs-scroll{scrollbar-width:thin;scrollbar-color:${DS.isDark ? "rgba(148,163,184,0.30)" : "rgba(18,22,31,0.24)"} transparent}
+                .fs-scroll::-webkit-scrollbar{width:11px;height:11px}
+                .fs-scroll::-webkit-scrollbar-track{background:transparent}
+                .fs-scroll::-webkit-scrollbar-thumb{background:${DS.isDark ? "rgba(148,163,184,0.30)" : "rgba(18,22,31,0.22)"};border-radius:8px;border:3px solid transparent;background-clip:padding-box}
+                .fs-scroll::-webkit-scrollbar-thumb:hover{background:${DS.isDark ? "rgba(148,163,184,0.5)" : "rgba(18,22,31,0.4)"};background-clip:padding-box}
+                .fs-scroll::-webkit-scrollbar-corner{background:transparent}
+                .fs-tabs::-webkit-scrollbar{display:none}
+                .fs-tab:not([data-tab-active]):hover{background:var(--fs-hover)}
+                .fs-tab .fs-tab-x{opacity:0;transition:opacity .12s,background .12s,color .12s}
+                .fs-tab:hover .fs-tab-x,.fs-tab[data-tab-active] .fs-tab-x{opacity:.65}
+                .fs-tab .fs-tab-x:hover{opacity:1;background:${DS.isDark ? "rgba(244,63,94,0.14)" : "rgba(220,38,38,0.09)"};color:${DS.neg}}
+                .fs-pill:focus-within{border-color:${DS.accent}88!important;box-shadow:0 0 0 3px ${DS.accentDim}!important}
+                .fs-num-input::-webkit-outer-spin-button,.fs-num-input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+                .fs-num-input{-moz-appearance:textfield}
+                .fs-btn{transition:background .13s,border-color .13s,color .13s,box-shadow .13s,transform .13s}
+                .fs-btn:focus-visible,.fs-pg:focus-visible,.fs-th:focus-visible,.fs-seg button:focus-visible{outline:2px solid ${DS.accent};outline-offset:2px}
+                .fs-pg:hover:not(:disabled){background:var(--fs-hover)}
+                .fs-seg button{transition:background .12s,color .12s,box-shadow .12s}
+                .fs-seg button:not(.is-on):hover{color:var(--fs-text)}
+                .fs-table{font-family:${DS.sans}}
+                .fs-th{position:sticky;top:0;z-index:10;height:44px;padding:0 16px;font-size:11px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;white-space:nowrap;user-select:none;color:var(--fs-muted);background:var(--fs-head);border-bottom:1px solid var(--fs-line-strong);text-align:right;transition:color .12s}
+                .fs-sortable{cursor:pointer}
+                .fs-sortable:hover{color:var(--fs-text)}
+                .fs-th.is-sorted{color:var(--fs-accent);box-shadow:inset 0 -2px 0 var(--fs-accent)}
+                .fs-th-in{display:inline-flex;align-items:center;gap:6px}
+                .fs-sort-ico{opacity:0;transition:opacity .12s}
+                .fs-th:hover .fs-sort-ico,.fs-th.is-sorted .fs-sort-ico{opacity:1}
+                .fs-td{background:var(--fs-card);border-bottom:1px solid var(--fs-line);font-size:13px;color:var(--fs-text);transition:background .08s}
+                .fs-num{text-align:right;font-family:${DS.mono};font-variant-numeric:tabular-nums;white-space:nowrap}
+                .fs-td.is-sorted{background:var(--fs-sorted)}
+                .fs-row:hover .fs-td{background:var(--fs-hover)}
+                .fs-row:hover .fs-td.is-sorted{background:var(--fs-sorted-hover)}
+                .fs-row:last-child .fs-td{border-bottom:none}
+                .fs-sticky{position:sticky}
+                .fs-tick{font-family:${DS.mono};font-size:13.5px;font-weight:650;letter-spacing:.02em;color:var(--fs-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+                .fs-name{font-family:${DS.sans};font-size:12px;color:var(--fs-sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+                @keyframes fsShim{0%{background-position:200% 0}100%{background-position:-200% 0}}
+                .fs-shim{border-radius:6px;background:linear-gradient(90deg,${DS.isDark ? "rgba(255,255,255,0.05)" : "rgba(18,22,31,0.055)"} 25%,${DS.isDark ? "rgba(255,255,255,0.11)" : "rgba(18,22,31,0.11)"} 50%,${DS.isDark ? "rgba(255,255,255,0.05)" : "rgba(18,22,31,0.055)"} 75%);background-size:200% 100%;animation:fsShim 1.4s ease-in-out infinite}
+                @media (prefers-reduced-motion: reduce){.fs-shim{animation:none}.fs-btn,.fs-td,.fs-th{transition:none}}
+            `}</style>
             <div style={{
                 width: "100%",
-                maxWidth: 1400,
+                maxWidth: 1560,
                 margin: "0 auto",
-                padding: isScreenerMobile ? "16px 16px 28px" : "24px 28px 36px",
+                padding: isScreenerMobile ? "16px 16px 28px" : "20px clamp(16px, 2.2vw, 36px) 28px",
                 boxSizing: "border-box",
                 display: "flex",
                 flexDirection: "column",
+                flex: "1 1 auto",
                 minHeight: 0,
                 gap: 14
             }}>
 
-                {/*  ROW 1: Screen tabs + toolbar  */}
+                {/* ROW 1: Screen tabs + toolbar */}
                 <div style={{
                     flexShrink: 0, background: DS.card,
-                    border: `1px solid ${DS.border}`,
-                    borderRadius: 24,
-                    boxShadow: DS.isDark ? "0 16px 44px rgba(2,6,23,0.24)" : "0 12px 30px rgba(15,23,42,0.06)",
-                    padding: isScreenerMobile ? "12px 14px" : "10px 14px", display: isScreenerMobile ? "none" : "flex", alignItems: "stretch",
-                    flexDirection: "row",
-                    gap: 0,
-                    minHeight: 54, overflow: "hidden"
+                    border: `1px solid ${DS.border}`, borderRadius: 20,
+                    boxShadow: DS.isDark ? "0 16px 44px rgba(2,6,23,0.24)" : "0 1px 2px rgba(15,23,42,0.04), 0 14px 32px -14px rgba(15,23,42,0.12)",
+                    padding: "8px 10px 8px 12px", display: isScreenerMobile ? "none" : "flex", alignItems: "center", gap: 12,
+                    minHeight: 58, minWidth: 0,
                 }}>
 
-                    {/* Tabs */}
-                    <div style={{ display: "flex", alignItems: "stretch", flex: 1, overflow: isScreenerMobile ? "auto hidden" : "hidden", paddingBottom: isScreenerMobile ? 2 : 0 }}>
-                        {!tickerFilter && (
-                            <button onClick={() => setViewMode("library")}
+                    {!tickerFilter && (
+                        <>
+                            <button className="fs-btn" onClick={() => setViewMode("library")} title="Back to all screens"
                                 style={{
-                                    display: "flex", alignItems: "center", gap: 6, alignSelf: "center",
-                                    marginRight: 10, padding: "5px 10px 5px 6px", border: "none",
-                                    background: "transparent", color: DS.textMuted, cursor: "pointer",
-                                    fontSize: 12.5, fontWeight: 500, fontFamily: DS.sans,
-                                    borderRadius: 7, transition: "color .12s, background .12s", flexShrink: 0
+                                    display: "flex", alignItems: "center", gap: 6, flexShrink: 0, height: 34,
+                                    padding: "0 12px 0 8px", border: "none", background: "transparent", color: DS.textSub,
+                                    cursor: "pointer", fontSize: 12.5, fontWeight: 600, fontFamily: DS.sans, borderRadius: 10,
                                 }}
-                                onMouseEnter={e => { e.currentTarget.style.color = DS.text; e.currentTarget.style.background = DS.isDark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.03)"; }}
-                                onMouseLeave={e => { e.currentTarget.style.color = DS.textMuted; e.currentTarget.style.background = "transparent"; }}>
-                                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M10 3L5 8l5 5" /></svg>
+                                onMouseEnter={e => { e.currentTarget.style.color = DS.text; e.currentTarget.style.background = DS.rowHover; }}
+                                onMouseLeave={e => { e.currentTarget.style.color = DS.textSub; e.currentTarget.style.background = "transparent"; }}>
+                                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M10 3L5 8l5 5" /></svg>
                                 My Screens
                             </button>
-                        )}
-                        {screens.map(sc => {
-                            const isTechno = sc.id === TECHNO_ID;
-                            const isActive = activeScreenId === sc.id;
-                            return (
-                                <div key={sc.id} style={{ display: "flex", alignItems: "stretch", flexShrink: 0 }}>
-                                    {editingName && isActive && !isTechno ? (
-                                        <input autoFocus value={nameInput}
-                                            onChange={e => setNameInput(e.target.value)}
-                                            onBlur={() => { if (nameInput.trim()) renameScreen(sc.id, nameInput); setEditingName(false); }}
-                                            onKeyDown={e => { if (e.key === "Enter" && nameInput.trim()) { renameScreen(sc.id, nameInput); setEditingName(false); } }}
-                                            style={{
-                                                alignSelf: "center", fontSize: 13, fontWeight: 600,
-                                                padding: "4px 9px", border: `1px solid ${DS.accent}`,
-                                                borderRadius: 7, background: DS.accentDim,
-                                                color: DS.accent, fontFamily: DS.sans, outline: "none", width: 130
-                                            }} />
-                                    ) : (
-                                        <button onClick={() => setActiveScreenId(sc.id)}
-                                            onDoubleClick={() => { if (!isTechno) { setNameInput(sc.name); setEditingName(true); } }}
-                                            style={{
-                                                display: "flex", alignItems: "center", gap: isTechno ? 6 : 0,
-                                                padding: isScreenerMobile ? "0 14px" : "0 15px", border: "none",
-                                                borderBottom: isScreenerMobile ? "none" : `2px solid ${isActive ? (isTechno ? "#818cf8" : DS.accent) : "transparent"}`,
-                                                marginBottom: isScreenerMobile ? 0 : -1,
-                                                background: isScreenerMobile
-                                                    ? (isActive ? (isTechno ? "rgba(129,140,248,0.12)" : DS.accentDim) : DS.bg)
-                                                    : "transparent",
-                                                color: isActive ? (isTechno ? "#818cf8" : DS.text) : DS.textSub,
-                                                fontWeight: isActive ? 600 : 400,
-                                                fontSize: 13, cursor: "pointer", fontFamily: DS.sans,
-                                                transition: "color .12s", whiteSpace: "nowrap",
-                                                borderRadius: isScreenerMobile ? 999 : 0,
-                                                height: isScreenerMobile ? 34 : "auto",
-                                                boxShadow: isScreenerMobile && isActive ? `inset 0 0 0 1px ${isTechno ? "rgba(129,140,248,0.28)" : `${DS.accent}33`}` : "none",
-                                            }}
-                                            onMouseEnter={e => { if (!isActive) e.currentTarget.style.color = DS.text; }}
-                                            onMouseLeave={e => { if (!isActive) e.currentTarget.style.color = DS.textSub; }}>
-                                            {isTechno && <svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="6" cy="6" r="4" /><line x1="9.5" y1="9.5" x2="14" y2="14" /></svg>}
-                                            {sc.name}
-                                        </button>
-                                    )}
-                                    {screens.length > 1 && !isTechno && (
-                                        <button onClick={() => deleteScreen(sc.id)}
-                                            style={{
-                                                alignSelf: "center", background: "none", border: "none",
-                                                color: DS.textMuted, cursor: "pointer", fontSize: 15,
-                                                padding: isScreenerMobile ? "0 6px 0 2px" : "0 3px 0 0", opacity: .4, transition: "opacity .12s"
-                                            }}
-                                            onMouseEnter={e => e.currentTarget.style.opacity = "1"}
-                                            onMouseLeave={e => e.currentTarget.style.opacity = "0.4"}>x</button>
-                                    )}
-                                </div>
-                            );
-                        })}
-                        <button onClick={addScreen}
+                            <div aria-hidden="true" style={{ width: 1, height: 20, background: DS.border, flexShrink: 0 }} />
+                        </>
+                    )}
+
+                    {/* Tabs — scrollable, edge-faded, active tab always scrolled into view */}
+                    <div style={{ position: "relative", flex: 1, minWidth: 0 }}>
+                        <div ref={tabsRef} className="fs-tabs" onScroll={updateTabsFade} role="tablist" aria-label="Saved screens"
                             style={{
-                                alignSelf: "center", marginLeft: 8,
-                                display: "flex", alignItems: "center", gap: 5,
-                                height: isScreenerMobile ? 34 : 26, padding: isScreenerMobile ? "0 12px" : "0 10px",
-                                border: `1px dashed ${DS.border}`, borderRadius: isScreenerMobile ? 999 : 7,
-                                background: isScreenerMobile ? DS.bg : "transparent", color: DS.textMuted,
-                                fontSize: 12, fontFamily: DS.sans, cursor: "pointer",
-                                transition: "border-color .12s, color .12s"
-                            }}
-                            onMouseEnter={e => { e.currentTarget.style.borderColor = DS.accent; e.currentTarget.style.color = DS.accent; }}
-                            onMouseLeave={e => { e.currentTarget.style.borderColor = DS.border; e.currentTarget.style.color = DS.textMuted; }}>
-                            <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><line x1="5" y1="1" x2="5" y2="9" /><line x1="1" y1="5" x2="9" y2="5" /></svg>
-                            Screen
-                        </button>
+                                display: "flex", alignItems: "center", gap: 4, overflowX: "auto", overflowY: "hidden",
+                                scrollbarWidth: "none", padding: "2px",
+                                WebkitMaskImage: `linear-gradient(90deg, ${tabsFade.l ? "transparent 0, #000 26px" : "#000 0, #000 26px"}, ${tabsFade.r ? "#000 calc(100% - 34px), transparent 100%" : "#000 calc(100% - 34px), #000 100%"})`,
+                                maskImage: `linear-gradient(90deg, ${tabsFade.l ? "transparent 0, #000 26px" : "#000 0, #000 26px"}, ${tabsFade.r ? "#000 calc(100% - 34px), transparent 100%" : "#000 calc(100% - 34px), #000 100%"})`,
+                            }}>
+                            {screens.map(sc => {
+                                const isTechno = sc.id === TECHNO_ID;
+                                const isActive = activeScreenId === sc.id;
+                                const tone = isTechno ? "#818cf8" : DS.accent;
+                                const canDelete = screens.length > 1 && !isTechno;
+                                return (
+                                    <div key={sc.id} className="fs-tab" data-tab-active={isActive ? "1" : undefined}
+                                        style={{
+                                            display: "inline-flex", alignItems: "center", flexShrink: 0, height: 34, borderRadius: 10,
+                                            background: isActive ? (isTechno ? "rgba(129,140,248,0.12)" : DS.accentDim) : undefined,
+                                            boxShadow: isActive ? `inset 0 0 0 1px ${isTechno ? "rgba(129,140,248,0.30)" : DS.accent + "33"}` : "none",
+                                            transition: "background .12s, box-shadow .12s",
+                                        }}>
+                                        {editingName && isActive && !isTechno ? (
+                                            <input autoFocus value={nameInput}
+                                                onChange={e => setNameInput(e.target.value)}
+                                                onBlur={() => { if (nameInput.trim()) renameScreen(sc.id, nameInput); setEditingName(false); }}
+                                                onKeyDown={e => {
+                                                    if (e.key === "Enter" && nameInput.trim()) { renameScreen(sc.id, nameInput); setEditingName(false); }
+                                                    if (e.key === "Escape") setEditingName(false);
+                                                }}
+                                                style={{
+                                                    fontSize: 13, fontWeight: 600, height: 28, margin: "0 3px", padding: "0 10px",
+                                                    border: `1px solid ${DS.accent}`, borderRadius: 8, background: DS.card,
+                                                    color: DS.accent, fontFamily: DS.sans, outline: "none", width: 150,
+                                                }} />
+                                        ) : (
+                                            <button role="tab" aria-selected={isActive} onClick={() => setActiveScreenId(sc.id)}
+                                                onDoubleClick={() => { if (!isTechno) { setNameInput(sc.name); setEditingName(true); } }}
+                                                title={isTechno ? sc.name : `${sc.name} \u2014 double-click to rename`}
+                                                style={{
+                                                    display: "flex", alignItems: "center", gap: 6, height: "100%",
+                                                    padding: canDelete ? "0 4px 0 14px" : "0 14px", border: "none", background: "transparent",
+                                                    color: isActive ? tone : DS.textSub, fontWeight: isActive ? 650 : 500,
+                                                    fontSize: 13, cursor: "pointer", fontFamily: DS.sans, whiteSpace: "nowrap",
+                                                    transition: "color .12s", borderRadius: 10,
+                                                }}
+                                                onMouseEnter={e => { if (!isActive) e.currentTarget.style.color = DS.text; }}
+                                                onMouseLeave={e => { if (!isActive) e.currentTarget.style.color = DS.textSub; }}>
+                                                {isTechno && <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="7" cy="7" r="4.5" /><line x1="10.5" y1="10.5" x2="14" y2="14" /></svg>}
+                                                {sc.name}
+                                            </button>
+                                        )}
+                                        {canDelete && !(editingName && isActive) && (
+                                            <button className="fs-tab-x" onClick={() => deleteScreen(sc.id)} title="Delete screen" aria-label={`Delete ${sc.name}`}
+                                                style={{
+                                                    width: 20, height: 20, margin: "0 7px 0 1px", padding: 0, border: "none", borderRadius: 6,
+                                                    background: "transparent", color: DS.textMuted, cursor: "pointer",
+                                                    display: "flex", alignItems: "center", justifyContent: "center",
+                                                }}>
+                                                <svg width="8" height="8" viewBox="0 0 8 8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><path d="M1 1l6 6M7 1L1 7" /></svg>
+                                            </button>
+                                        )}
+                                    </div>
+                                );
+                            })}
+                            <button className="fs-btn" onClick={addScreen} title="Create a new screen"
+                                style={{
+                                    flexShrink: 0, display: "flex", alignItems: "center", gap: 6, height: 30, marginLeft: 4, padding: "0 12px",
+                                    border: `1px dashed ${DS.border}`, borderRadius: 10, background: "transparent", color: DS.textMuted,
+                                    fontSize: 12, fontFamily: DS.sans, fontWeight: 500, cursor: "pointer",
+                                }}
+                                onMouseEnter={e => { e.currentTarget.style.borderColor = DS.accent; e.currentTarget.style.color = DS.accent; }}
+                                onMouseLeave={e => { e.currentTarget.style.borderColor = DS.border; e.currentTarget.style.color = DS.textMuted; }}>
+                                <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><line x1="5" y1="1" x2="5" y2="9" /><line x1="1" y1="5" x2="9" y2="5" /></svg>
+                                Screen
+                            </button>
+                        </div>
                     </div>
 
                     {/* Right controls */}
-                    <div style={{
-                        display: "flex", alignItems: isScreenerMobile ? "stretch" : "center", gap: 8, flexShrink: 0,
-                        paddingLeft: isScreenerMobile ? 0 : 14, borderLeft: isScreenerMobile ? "none" : `1px solid ${DS.border}`,
-                        flexWrap: isScreenerMobile ? "wrap" : "nowrap"
-                    }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0, paddingLeft: 14, borderLeft: `1px solid ${DS.border}` }}>
 
                         {!loading && allRows.length > 0 && (
                             <span style={{
-                                fontFamily: DS.mono, fontSize: 12,
-                                color: DS.textSub, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap",
-                                width: isScreenerMobile ? "100%" : "auto"
+                                display: "inline-flex", alignItems: "center", gap: 5, height: 34, padding: "0 12px", borderRadius: 999,
+                                fontFamily: DS.mono, fontSize: 12, color: DS.textSub, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap",
+                                background: DS.isDark ? "rgba(255,255,255,0.04)" : "#f6f5f1", border: `1px solid ${DS.border}`,
                             }}>
-                                <strong style={{ color: DS.text, fontWeight: 600 }}>
-                                    {filtered.length.toLocaleString("en-IN")}
-                                </strong>{" results"}
+                                <strong style={{ color: DS.text, fontWeight: 650 }}>{filtered.length.toLocaleString("en-IN")}</strong>
+                                {filtered.length === 1 ? "result" : "results"}
                             </span>
                         )}
 
-                        {!isScreenerMobile && <div style={{ width: 1, height: 16, background: DS.border }} />}
-
                         {/* Density toggle */}
-                        <div style={{ display: "flex", gap: 1, order: isScreenerMobile ? 2 : 0 }}>
-                            {[["compact", ""], ["comfortable", ""]].map(([d, icon]) => (
-                                <button key={d} onClick={() => setDensity(d)} title={d}
+                        <div className="fs-seg" role="group" aria-label="Row density" style={{
+                            display: "inline-flex", gap: 2, padding: 3, height: 34, alignItems: "center", borderRadius: 11,
+                            background: DS.isDark ? "rgba(255,255,255,0.04)" : "rgba(18,22,31,0.04)", border: `1px solid ${DS.border}`,
+                        }}>
+                            {[
+                                ["compact", "Compact rows", <path key="c" d="M3 3.2h10M3 6.1h10M3 9h10M3 11.9h10" />],
+                                ["comfortable", "Comfortable rows", <path key="m" d="M3 3.8h10M3 8h10M3 12.2h10" />],
+                            ].map(([d, label, icon]) => (
+                                <button key={d} onClick={() => setDensity(d)} title={label} aria-label={label} aria-pressed={density === d}
+                                    className={density === d ? "is-on" : undefined}
                                     style={{
-                                        width: 26, height: 26, border: "none", borderRadius: 6,
-                                        background: density === d ? DS.isDark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.05)" : "transparent",
+                                        width: 28, height: 26, border: "none", borderRadius: 8, padding: 0, cursor: "pointer",
+                                        background: density === d ? DS.card : "transparent",
                                         color: density === d ? DS.accent : DS.textMuted,
-                                        cursor: "pointer", fontSize: 13,
+                                        boxShadow: density === d ? (DS.isDark ? "0 0 0 1px rgba(255,255,255,0.08)" : "0 1px 2px rgba(15,23,42,0.10), 0 0 0 1px rgba(15,23,42,0.04)") : "none",
                                         display: "flex", alignItems: "center", justifyContent: "center",
-                                        transition: "all .12s"
                                     }}>
-                                    {icon}
+                                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">{icon}</svg>
                                 </button>
                             ))}
                         </div>
 
                         {/* Universe */}
-                        <div style={{
-                            display: "flex", gap: 2, background: DS.isDark ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.04)",
-                            borderRadius: 8, padding: 3, border: `1px solid ${DS.border}`, order: isScreenerMobile ? 1 : 0,
-                            width: isScreenerMobile ? "100%" : "auto"
+                        <div className="fs-seg" role="group" aria-label="Universe" style={{
+                            display: "inline-flex", gap: 2, padding: 3, height: 34, alignItems: "center", borderRadius: 11,
+                            background: DS.isDark ? "rgba(255,255,255,0.04)" : "rgba(18,22,31,0.04)", border: `1px solid ${DS.border}`,
                         }}>
-                            {[{ v: "all", l: "All" }, { v: "nifty500", l: "N500" }].map(opt => (
-                                <button key={opt.v} onClick={() => setUniverse(opt.v)}
+                            {[{ v: "all", l: "All", t: "All listed stocks" }, { v: "nifty500", l: "N500", t: "Nifty 500 only" }].map(opt => (
+                                <button key={opt.v} onClick={() => setUniverse(opt.v)} title={opt.t} aria-pressed={universe === opt.v}
+                                    className={universe === opt.v ? "is-on" : undefined}
                                     style={{
-                                        height: 22, padding: "0 10px", border: "none", borderRadius: 6,
+                                        height: 26, padding: "0 12px", border: "none", borderRadius: 8, cursor: "pointer",
                                         background: universe === opt.v ? DS.accent : "transparent",
                                         color: universe === opt.v ? "#fff" : DS.textSub,
-                                        fontWeight: universe === opt.v ? 600 : 400,
-                                        fontSize: 12, fontFamily: DS.sans, cursor: "pointer",
-                                        transition: ".12s", flex: isScreenerMobile ? 1 : "0 0 auto"
+                                        fontWeight: universe === opt.v ? 650 : 500, fontSize: 12, fontFamily: DS.sans,
+                                        boxShadow: universe === opt.v ? `0 4px 10px -4px ${DS.accent}` : "none",
                                     }}>
                                     {opt.l}
                                 </button>
@@ -12905,11 +13548,12 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                         </div>
 
                         {/* Columns */}
-                        <button onClick={() => setShowColPicker(v => !v)}
-                            style={isScreenerMobile ? { ...mobileGhostBtn(showColPicker), flex: "1 1 0" } : ghostBtn(showColPicker)}
+                        <button className="fs-btn" onClick={() => setShowColPicker(v => !v)}
+                            aria-haspopup="dialog" aria-expanded={showColPicker}
+                            style={{ ...ghostBtn(showColPicker), minHeight: 34 }}
                             onMouseEnter={e => { if (!showColPicker) { e.currentTarget.style.borderColor = DS.accent + "55"; e.currentTarget.style.color = DS.text; } }}
                             onMouseLeave={e => { if (!showColPicker) { e.currentTarget.style.borderColor = DS.border; e.currentTarget.style.color = DS.textSub; } }}>
-                            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+                            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
                                 <line x1="1" y1="4" x2="15" y2="4" /><line x1="1" y1="8" x2="15" y2="8" /><line x1="1" y1="12" x2="15" y2="12" />
                                 <line x1="4" y1="2" x2="4" y2="6" /><line x1="10" y1="6" x2="10" y2="10" /><line x1="7" y1="10" x2="7" y2="14" />
                             </svg>
@@ -12917,21 +13561,19 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                         </button>
 
                         {/* Refresh */}
-                        <button onClick={() => loadRatios(true)} disabled={loading}
-                            style={isScreenerMobile
-                                ? { ...mobileGhostBtn(false), flex: "1 1 0", opacity: loading ? .5 : 1, cursor: loading ? "not-allowed" : "pointer" }
-                                : { ...ghostBtn(false), opacity: loading ? .5 : 1, cursor: loading ? "not-allowed" : "pointer" }}
+                        <button className="fs-btn" onClick={() => loadRatios(true)} disabled={loading}
+                            title={lastRefresh ? `Last updated ${lastRefresh} \u2014 click to refresh` : "Refresh data"}
+                            style={{ ...ghostBtn(false), minHeight: 34, opacity: loading ? .55 : 1, cursor: loading ? "not-allowed" : "pointer" }}
                             onMouseEnter={e => { if (!loading) { e.currentTarget.style.borderColor = DS.accent + "55"; e.currentTarget.style.color = DS.text; } }}
                             onMouseLeave={e => { e.currentTarget.style.borderColor = DS.border; e.currentTarget.style.color = DS.textSub; }}>
-                            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"
+                            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"
                                 style={{ animation: loading ? "finspin .8s linear infinite" : "none" }}>
                                 <path d="M13.5 8A5.5 5.5 0 1 1 10.5 3.2" /><path d="M10 1l2.5 2.2L10 5.4" />
                             </svg>
-                            {loading ? "Loading" : lastRefresh || "Refresh"}
+                            {loading ? "Loading\u2026" : lastRefresh ? <span style={{ fontVariantNumeric: "tabular-nums" }}>Updated {String(lastRefresh).replace(/^(\d{1,2}:\d{2}):\d{2}/, "$1")}</span> : "Refresh"}
                         </button>
                     </div>
                 </div>
-
                 {/*  TECHNOFUNDA BANNER  */}
                 {tickerFilter && tickerFilter.size > 0 && (
                     <div style={{
@@ -12988,7 +13630,7 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                                 style={{ marginLeft: isScreenerMobile ? 0 : "auto", ...ghostBtn(false), padding: "4px 10px", fontSize: 12 }}
                                 onMouseEnter={e => { e.currentTarget.style.borderColor = DS.accent + "55"; e.currentTarget.style.color = DS.text; }}
                                 onMouseLeave={e => { e.currentTarget.style.borderColor = DS.border; e.currentTarget.style.color = DS.textSub; }}>
-                                x Clear
+                                Clear
                             </button>
                         )}
                     </div>
@@ -12997,9 +13639,9 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                 {/*  FILTER BAR  */}
                 <div style={{
                     flexShrink: 0, border: `1px solid ${DS.border}`,
-                    padding: "14px 16px", display: "flex", alignItems: "center",
+                    padding: "12px 14px", display: "flex", alignItems: "center",
                     gap: 10, flexWrap: "wrap", minHeight: 60, background: DS.card,
-                    borderRadius: 22, boxShadow: DS.isDark ? "0 12px 34px rgba(2,6,23,0.20)" : "0 10px 26px rgba(15,23,42,0.05)"
+                    borderRadius: 20, boxShadow: DS.isDark ? "0 12px 34px rgba(2,6,23,0.20)" : "0 1px 2px rgba(15,23,42,0.04), 0 12px 28px -14px rgba(15,23,42,0.10)"
                 }}>
 
                     {isScreenerMobile && (
@@ -13088,9 +13730,11 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                                     width: isScreenerMobile ? "100%" : "auto",
                                     marginTop: isScreenerMobile ? 4 : 0,
                                     marginLeft: isScreenerMobile ? 0 : "auto",
-                                    padding: isScreenerMobile ? "11px 16px" : "6px 16px",
+                                    minHeight: isScreenerMobile ? 44 : 36,
+                                    padding: isScreenerMobile ? "11px 16px" : "0 18px",
                                     background: isApplied ? DS.accentDim : DS.accent,
-                                    border: `1px solid ${DS.accent}`, borderRadius: isScreenerMobile ? 9 : 7,
+                                    border: `1px solid ${isApplied ? DS.accent + "55" : DS.accent}`, borderRadius: isScreenerMobile ? 12 : 999,
+                                    boxShadow: isApplied ? "none" : `0 8px 18px -8px ${DS.accent}`,
                                     color: isApplied ? DS.accent : "#fff",
                                     fontSize: isScreenerMobile ? 13.5 : 12.5, fontWeight: 650, fontFamily: DS.sans, cursor: "pointer",
                                     display: "flex", alignItems: "center", justifyContent: "center", gap: 7, flexShrink: 0
@@ -13143,19 +13787,28 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
 
                     {/* Loading */}
                     {isApplied && loading && allRows.length === 0 && (
-                        <div style={{
-                            display: "flex", flexDirection: "column", alignItems: "center",
-                            justifyContent: "center", height: "100%", gap: 12, color: DS.textSub
-                        }}>
-                            <div style={{
-                                width: 20, height: 20, border: `2px solid ${DS.border}`,
-                                borderTopColor: DS.accent, borderRadius: "50%",
-                                animation: "finspin .7s linear infinite"
-                            }} />
-                            <span style={{ fontSize: 13 }}>Loading</span>
+                        <div aria-busy="true" aria-label="Loading screen results" style={{ flex: 1, overflow: "hidden" }}>
+                            <div style={{ height: 44, background: DS.headBg, borderBottom: `1px solid ${DS.rowLineStrong}` }} />
+                            {Array.from({ length: 10 }).map((_, i) => (
+                                <div key={i} style={{
+                                    display: "flex", alignItems: "center", gap: 18, padding: "0 18px",
+                                    height: compactRow ? 36 : 58, borderBottom: `1px solid ${DS.rowLine}`, opacity: 1 - i * 0.07,
+                                }}>
+                                    <div className="fs-shim" style={{ width: 20, height: 10, flexShrink: 0 }} />
+                                    <div style={{ display: "flex", alignItems: "center", gap: 11, width: isScreenerMobile ? 130 : 240, flexShrink: 0 }}>
+                                        {!compactRow && <div className="fs-shim" style={{ width: 32, height: 32, borderRadius: 9, flexShrink: 0 }} />}
+                                        <div style={{ flex: 1 }}>
+                                            <div className="fs-shim" style={{ width: "50%", height: 11, marginBottom: compactRow ? 0 : 7 }} />
+                                            {!compactRow && <div className="fs-shim" style={{ width: "80%", height: 9 }} />}
+                                        </div>
+                                    </div>
+                                    {Array.from({ length: isScreenerMobile ? 2 : 6 }).map((_, j) => (
+                                        <div key={j} className="fs-shim" style={{ flex: 1, height: 11, maxWidth: 84, marginLeft: j === 0 ? "auto" : 0 }} />
+                                    ))}
+                                </div>
+                            ))}
                         </div>
                     )}
-
                     {/* Error */}
                     {isApplied && loadErr && (
                         <div style={{ padding: "40px 24px", textAlign: "center" }}>
@@ -13164,7 +13817,7 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                                 border: `1px solid ${DS.neg}33`, borderRadius: 10,
                                 padding: "16px 24px", maxWidth: 480
                             }}>
-                                <div style={{ color: DS.neg, fontSize: 13, fontWeight: 600, marginBottom: 8 }}> {loadErr}</div>
+                                <div style={{ color: DS.neg, fontSize: 13, fontWeight: 600, marginBottom: 12 }}>{loadErr}</div>
                                 <button onClick={() => loadRatios(true)}
                                     style={{
                                         padding: "7px 16px", border: `1px solid ${DS.accent}`,
@@ -13199,60 +13852,48 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                         </div>
                     )}
 
-                    {/*  TABLE  matches portfolio table-wrap + thead th + td styles  */}
-                    {isApplied && !loading && !loadErr && filtered.length > 0 && (
-                        isScreenerMobile ? (
-                            <div style={{
-                                flex: 1, overflow: "auto", WebkitOverflowScrolling: "touch",
-                                scrollbarWidth: "thin", scrollbarColor: `${DS.border} transparent`
-                            }}>
-                                <table style={{
-                                    width: "max-content", minWidth: "100%",
-                                    borderCollapse: "collapse", fontFamily: DS.sans
-                                }}>
+                    {/* TABLE */}
+                    {isApplied && !loading && !loadErr && filtered.length > 0 && (() => {
+                        const tCols = isScreenerMobile ? mobileCardCols : activeCols;
+                        const RANK_W = isScreenerMobile ? 46 : 60;
+                        const CO_W = isScreenerMobile ? 150 : 250;
+                        // Fixed, label-based column widths: numbers never jump around when you change page or sort.
+                        const colW = col => Math.min(210, Math.max(isScreenerMobile ? 100 : 114, Math.round(String(col.label).trim().length * 8.2) + 52));
+                        const widths = tCols.map(colW);
+                        const minW = RANK_W + CO_W + widths.reduce((a, b) => a + b, 0);
+                        const padY = compactRow ? 7 : (isScreenerMobile ? 11 : 12);
+                        const stickyShadow = tblScrolledX
+                            ? `10px 0 14px -10px ${DS.isDark ? "rgba(0,0,0,0.6)" : "rgba(15,23,42,0.20)"}, 1px 0 0 ${DS.rowLineStrong}`
+                            : "none";
+                        return (
+                            <div ref={tblRef} className="fs-scroll"
+                                onScroll={e => { const x = e.currentTarget.scrollLeft > 2; setTblScrolledX(p => (p === x ? p : x)); }}
+                                style={{ flex: 1, minHeight: 0, overflow: "auto", WebkitOverflowScrolling: "touch", overscrollBehavior: "contain" }}>
+                                <table className="fs-table" style={{ width: "100%", minWidth: minW, tableLayout: "fixed", borderCollapse: "separate", borderSpacing: 0 }}>
+                                    <colgroup>
+                                        <col style={{ width: RANK_W }} />
+                                        <col />
+                                        {widths.map((w, i) => <col key={tCols[i].key} style={{ width: w }} />)}
+                                    </colgroup>
                                     <thead>
-                                        <tr style={{
-                                            position: "sticky", top: 0, zIndex: 10,
-                                            background: DS.tableHead,
-                                            borderBottom: `1px solid ${DS.border}`
-                                        }}>
-
-                                            {/* # */}
-                                            <th style={{
-                                                padding: "9px 0 9px 16px", textAlign: "left",
-                                                fontSize: 10.5, fontWeight: 700, textTransform: "uppercase",
-                                                letterSpacing: ".07em", color: DS.textMuted,
-                                                position: "sticky", left: 0, zIndex: 11,
-                                                background: DS.tableHead, borderRight: `1px solid ${DS.border}`,
-                                                width: 40, whiteSpace: "nowrap",
-                                            }}>#</th>
-
-                                            {/* Company */}
-                                            <th style={{
-                                                padding: "9px 16px 9px 10px", textAlign: "left",
-                                                fontSize: 10.5, fontWeight: 700, textTransform: "uppercase",
-                                                letterSpacing: ".07em", color: DS.textMuted,
-                                                position: "sticky", left: 40, zIndex: 11,
-                                                background: DS.tableHead, borderRight: `1px solid ${DS.border}`,
-                                                minWidth: 140, whiteSpace: "nowrap",
-                                            }}>Company</th>
-
-                                            {/* Metrics */}
-                                            {mobileCardCols.map(col => {
+                                        <tr>
+                                            <th className="fs-th fs-sticky" style={{ left: 0, zIndex: 13, textAlign: "left", padding: "0 0 0 18px" }}>#</th>
+                                            <th className="fs-th fs-sticky" style={{ left: RANK_W, zIndex: 13, textAlign: "left", padding: "0 14px 0 12px", boxShadow: stickyShadow }}>Company</th>
+                                            {tCols.map(col => {
                                                 const isSort = sortCol === col.key;
+                                                const label = String(col.label).trim();
                                                 return (
-                                                    <th key={col.key} onClick={() => handleSort(col.key)}
-                                                        style={{
-                                                            padding: "10px 14px", textAlign: "right",
-                                                            fontSize: 10.5, fontWeight: 700,
-                                                            textTransform: "uppercase", letterSpacing: ".07em",
-                                                            color: isSort ? DS.accent : DS.textMuted,
-                                                            background: isSort ? DS.accentDim : DS.tableHead,
-                                                            borderBottom: isSort ? `2px solid ${DS.accent}` : "none",
-                                                            whiteSpace: "nowrap", cursor: "pointer", userSelect: "none",
-                                                        }}>
-                                                        {col.label}
-                                                        {isSort && <span style={{ marginLeft: 3, fontSize: 9 }}>{sortAsc ? "" : ""}</span>}
+                                                    <th key={col.key} className={`fs-th fs-sortable${isSort ? " is-sorted" : ""}`}
+                                                        onClick={() => handleSort(col.key)}
+                                                        aria-sort={isSort ? (sortAsc ? "ascending" : "descending") : "none"}
+                                                        title={`Sort by ${label}`}>
+                                                        <span className="fs-th-in">
+                                                            {label}
+                                                            <svg className="fs-sort-ico" width="8" height="11" viewBox="0 0 8 11" fill="currentColor" aria-hidden="true">
+                                                                <path d="M4 .8L7.2 4.4H.8z" opacity={isSort ? (sortAsc ? 1 : 0.28) : 0.5} />
+                                                                <path d="M4 10.2L.8 6.6h6.4z" opacity={isSort ? (sortAsc ? 0.28 : 1) : 0.5} />
+                                                            </svg>
+                                                        </span>
                                                     </th>
                                                 );
                                             })}
@@ -13263,192 +13904,44 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                                             const rowNum = (safePage - 1) * rowsPerPage + ri + 1;
                                             const ticker = row.ticker || row.symbol || "";
                                             const displayTicker = row.displayTicker || ticker;
-                                            return (
-                                                <tr key={ri} style={{ borderTop: `1px solid ${DS.border}` }}>
-
-                                                    {/* # */}
-                                                    <td data-sticky="1" style={{
-                                                        padding: "10px 0 10px 16px",
-                                                        fontSize: 13.5, color: DS.textMuted,
-                                                        fontFamily: DS.mono, fontVariantNumeric: "tabular-nums",
-                                                        position: "sticky", left: 0,
-                                                        background: DS.isDark ? DS.bg : DS.card, zIndex: 2,
-                                                        borderRight: `1px solid ${DS.border}`,
-                                                        width: 40, textAlign: "left",
-                                                    }}>{rowNum}</td>
-
-                                                    {/* Company */}
-                                                    <td data-sticky="1" style={{
-                                                        padding: "10px 16px 10px 10px",
-                                                        position: "sticky", left: 40,
-                                                        background: DS.isDark ? DS.bg : DS.card, zIndex: 2,
-                                                        borderRight: `1px solid ${DS.border}`,
-                                                        minWidth: 140,
-                                                    }}>
-                                                        <div style={{
-                                                            fontSize: 13.5, fontWeight: 600,
-                                                            color: DS.text, whiteSpace: "nowrap",
-                                                            overflow: "hidden", textOverflow: "ellipsis",
-                                                            fontFamily: DS.mono, letterSpacing: ".02em",
-                                                            maxWidth: 180
-                                                        }}>
-                                                            {displayTicker}
-                                                        </div>
-                                                    </td>
-
-                                                    {/* Metric cells */}
-                                                    {mobileCardCols.map(col => {
-                                                        const raw = row[col.key];
-                                                        const formatted = col.fmt(raw);
-                                                        const color = cellColor(col, raw);
-                                                        return (
-                                                            <td key={col.key} style={{
-                                                                padding: "10px 14px",
-                                                                textAlign: "right", fontSize: 13.5,
-                                                                fontFamily: DS.mono, fontVariantNumeric: "tabular-nums",
-                                                                color: formatted === "" ? DS.textMuted : color,
-                                                                whiteSpace: "nowrap",
-                                                            }}>
-                                                                {formatted || "-"}
-                                                            </td>
-                                                        );
-                                                    })}
-                                                </tr>
-                                            );
-                                        })}
-                                    </tbody>
-                                </table>
-                            </div>
-                        ) : (
-                            <div style={{
-                                flex: 1, overflow: "auto",
-                                scrollbarWidth: "thin", scrollbarColor: `${DS.border} transparent`
-                            }}>
-                                <table style={{
-                                    width: "max-content", minWidth: "100%",
-                                    borderCollapse: "collapse", fontFamily: DS.sans
-                                }}>
-                                    <thead>
-                                        <tr style={{
-                                            position: "sticky", top: 0, zIndex: 10,
-                                            background: DS.tableHead,
-                                            borderBottom: `1px solid ${DS.border}`
-                                        }}>
-
-                                            {/* # */}
-                                            <th style={{
-                                                padding: "9px 0 9px 16px", textAlign: "left",
-                                                fontSize: 10.5, fontWeight: 700, textTransform: "uppercase",
-                                                letterSpacing: ".07em", color: DS.textMuted,
-                                                position: "sticky", left: 0, zIndex: 11,
-                                                background: DS.tableHead, borderRight: `1px solid ${DS.border}`,
-                                                width: 40, whiteSpace: "nowrap",
-                                            }}>#</th>
-
-                                            {/* Company */}
-                                            <th style={{
-                                                padding: "9px 16px 9px 10px", textAlign: "left",
-                                                fontSize: 10.5, fontWeight: 700, textTransform: "uppercase",
-                                                letterSpacing: ".07em", color: DS.textMuted,
-                                                position: "sticky", left: 40, zIndex: 11,
-                                                background: DS.tableHead, borderRight: `1px solid ${DS.border}`,
-                                                minWidth: 200, whiteSpace: "nowrap",
-                                            }}>Company</th>
-
-                                            {/* Metrics */}
-                                            {activeCols.map(col => {
-                                                const isSort = sortCol === col.key;
-                                                return (
-                                                    <th key={col.key} onClick={() => handleSort(col.key)}
-                                                        style={{
-                                                            padding: "10px 14px", textAlign: "right",
-                                                            fontSize: 10.5, fontWeight: 700,
-                                                            textTransform: "uppercase", letterSpacing: ".07em",
-                                                            color: isSort ? DS.accent : DS.textMuted,
-                                                            background: isSort ? DS.accentDim : DS.tableHead,
-                                                            borderBottom: isSort ? `2px solid ${DS.accent}` : "none",
-                                                            whiteSpace: "nowrap", cursor: "pointer",
-                                                            userSelect: "none", transition: "background .1s, color .1s",
-                                                        }}
-                                                        onMouseEnter={e => { if (!isSort) { e.currentTarget.style.color = DS.text; e.currentTarget.style.background = DS.hover; } }}
-                                                        onMouseLeave={e => { if (!isSort) { e.currentTarget.style.color = DS.textMuted; e.currentTarget.style.background = DS.tableHead; } }}>
-                                                        {col.label}
-                                                        {isSort && <span style={{ marginLeft: 3, fontSize: 9 }}>{sortAsc ? "" : ""}</span>}
-                                                    </th>
-                                                );
-                                            })}
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {pageRows.map((row, ri) => {
-                                            const rowNum = (safePage - 1) * rowsPerPage + ri + 1;
-                                            const ticker = row.ticker || row.symbol || "";
-                                            const name = row.name || "";
-                                            const displayTicker = row.displayTicker || ticker;
-                                            // Muted deterministic badge color
+                                            const name = _fsCompanyName(row.name);
                                             const hue = displayTicker.split("").reduce((h, c) => h + c.charCodeAt(0) * 37, 0) % 360;
-                                            const badgeBg = DS.isDark ? `hsl(${hue},18%,18%)` : `hsl(${hue},28%,90%)`;
-                                            const badgeColor = DS.isDark ? `hsl(${hue},40%,60%)` : `hsl(${hue},35%,32%)`;
-
+                                            const badgeBg = DS.isDark ? `hsl(${hue},22%,17%)` : `hsl(${hue},32%,92%)`;
+                                            const badgeColor = DS.isDark ? `hsl(${hue},45%,68%)` : `hsl(${hue},40%,30%)`;
                                             return (
-                                                <tr key={ri}
-                                                    style={{
-                                                        borderTop: `1px solid ${DS.border}`,
-                                                        transition: "background .07s", cursor: "default"
-                                                    }}
-                                                    onMouseEnter={e => {
-                                                        e.currentTarget.style.background = DS.hover;
-                                                        e.currentTarget.querySelectorAll("[data-sticky]").forEach(td => td.style.background = DS.hover);
-                                                    }}
-                                                    onMouseLeave={e => {
-                                                        e.currentTarget.style.background = "";
-                                                        e.currentTarget.querySelectorAll("[data-sticky]").forEach(td => td.style.background = DS.isDark ? DS.bg : DS.card);
-                                                    }}>
-
-                                                    {/* # */}
-                                                    <td data-sticky="1" style={{
-                                                        padding: compactRow ? "6px 0 6px 16px" : "10px 0 10px 16px",
-                                                        fontSize: 13.5, color: DS.textMuted,
-                                                        fontFamily: DS.mono, fontVariantNumeric: "tabular-nums",
-                                                        position: "sticky", left: 0,
-                                                        background: DS.isDark ? DS.bg : DS.card, zIndex: 2,
-                                                        borderRight: `1px solid ${DS.border}`,
-                                                        width: 40, textAlign: "left",
+                                                <tr key={ticker || ri} className="fs-row">
+                                                    <td className="fs-td fs-sticky" style={{
+                                                        left: 0, zIndex: 2, padding: `${padY}px 0 ${padY}px 18px`, textAlign: "left",
+                                                        fontFamily: DS.mono, fontSize: 12, color: DS.textMuted, fontVariantNumeric: "tabular-nums",
                                                     }}>{rowNum}</td>
-
-                                                    {/* Company */}
-                                                    <td data-sticky="1" style={{
-                                                        padding: compactRow ? "6px 13px 6px 10px" : "10px 13px 10px 10px",
-                                                        position: "sticky", left: 40,
-                                                        background: DS.isDark ? DS.bg : DS.card, zIndex: 2,
-                                                        borderRight: `1px solid ${DS.border}`,
-                                                        minWidth: 140,
-                                                    }}>
-                                                        <div style={{
-                                                            fontSize: 13.5, fontWeight: 600,
-                                                            color: DS.text, whiteSpace: "nowrap",
-                                                            overflow: "hidden", textOverflow: "ellipsis",
-                                                            fontFamily: DS.mono, letterSpacing: ".02em",
-                                                            maxWidth: 180
-                                                        }}>
-                                                            {displayTicker}
+                                                    <td className="fs-td fs-sticky" style={{ left: RANK_W, zIndex: 2, padding: `${padY}px 14px ${padY}px 12px`, boxShadow: stickyShadow }}>
+                                                        <div style={{ display: "flex", alignItems: "center", gap: 11, minWidth: 0 }}>
+                                                            {!compactRow && !isScreenerMobile && (
+                                                                <span aria-hidden="true" style={{
+                                                                    width: 32, height: 32, borderRadius: 9, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center",
+                                                                    background: badgeBg, color: badgeColor, fontFamily: DS.mono, fontSize: 11, fontWeight: 700, letterSpacing: ".02em",
+                                                                }}>{displayTicker.slice(0, 2).toUpperCase()}</span>
+                                                            )}
+                                                            <div style={{
+                                                                minWidth: 0, flex: 1, display: "flex",
+                                                                flexDirection: compactRow || isScreenerMobile ? "row" : "column",
+                                                                alignItems: compactRow || isScreenerMobile ? "baseline" : "stretch",
+                                                                gap: compactRow ? 10 : 2,
+                                                            }}>
+                                                                <span className="fs-tick" title={displayTicker}>{displayTicker}</span>
+                                                                {name && !isScreenerMobile && <span className="fs-name" title={name}>{name}</span>}
+                                                            </div>
                                                         </div>
                                                     </td>
-
-                                                    {/* Metric cells */}
-                                                    {activeCols.map(col => {
+                                                    {tCols.map(col => {
                                                         const raw = row[col.key];
                                                         const formatted = col.fmt(raw);
-                                                        const color = cellColor(col, raw);
+                                                        const empty = formatted === "" || formatted == null;
+                                                        const isSort = sortCol === col.key;
                                                         return (
-                                                            <td key={col.key} style={{
-                                                                padding: compactRow ? "6px 13px" : "10px 14px",
-                                                                textAlign: "right", fontSize: 13.5,
-                                                                fontFamily: DS.mono, fontVariantNumeric: "tabular-nums",
-                                                                color: formatted === "" ? DS.textMuted : color,
-                                                                whiteSpace: "nowrap", position: "relative",
-                                                            }}>
-                                                                {formatted}
+                                                            <td key={col.key} className={`fs-td fs-num${isSort ? " is-sorted" : ""}`}
+                                                                style={{ padding: `${padY}px 16px`, fontWeight: isSort ? 650 : 500, color: empty ? DS.textMuted : cellColor(col, raw) }}>
+                                                                {empty ? <span style={{ opacity: 0.55 }}>{"\u2013"}</span> : formatted}
                                                             </td>
                                                         );
                                                     })}
@@ -13458,70 +13951,90 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                                     </tbody>
                                 </table>
                             </div>
-                        )
-                    )}
-
-                    {/*  PAGINATION  */}
-                    {isApplied && !loading && !loadErr && filtered.length > 0 && (
-                        <div style={{
-                            flexShrink: 0, padding: isScreenerMobile ? "8px 14px" : "9px 16px",
-                            borderTop: `1px solid ${DS.border}`, background: DS.card,
-                            display: "flex", alignItems: "center",
-                            justifyContent: "space-between", gap: 8,
-                            flexDirection: "row",
-                            fontFamily: DS.sans
-                        }}>
-
-                            <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                                <button onClick={() => setCurrentPage(p => Math.max(1, p - 1))} disabled={safePage === 1}
-                                    style={{ ...ghostBtn(false), padding: isScreenerMobile ? "5px 14px" : "6px 12px", opacity: safePage === 1 ? .4 : 1, cursor: safePage === 1 ? "not-allowed" : "pointer" }}>
-                                    Prev
-                                </button>
-                                {!isScreenerMobile && (() => {
-                                    const pages = []; let s = Math.max(1, safePage - 3); let e = Math.min(totalPages, s + 6); s = Math.max(1, e - 6);
-                                    for (let p = s; p <= e; p++) pages.push(p);
-                                    return pages.map(page => (
-                                        <button key={page} onClick={() => setCurrentPage(page)}
-                                            style={{
-                                                ...ghostBtn(page === safePage),
-                                                padding: "6px 10px", minWidth: 34
-                                            }}>
-                                            {page}
-                                        </button>
-                                    ));
-                                })()}
-                                <button onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))} disabled={safePage === totalPages}
-                                    style={{ ...ghostBtn(false), padding: isScreenerMobile ? "5px 14px" : "6px 12px", opacity: safePage === totalPages ? .4 : 1, cursor: safePage === totalPages ? "not-allowed" : "pointer" }}>
-                                    Next
-                                </button>
-                            </div>
-
-                            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                                {!isScreenerMobile && <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                                    <span style={{ fontSize: 12, color: DS.textMuted }}>Per page</span>
-                                    {[10, 25, 50].map(n => (
-                                        <button key={n} onClick={() => { setRowsPerPage(n); setCurrentPage(1); }}
-                                            style={{ ...ghostBtn(n === rowsPerPage), padding: "5px 9px" }}>
-                                            {n}
-                                        </button>
+                        );
+                    })()}
+                    {/* PAGINATION */}
+                    {isApplied && !loading && !loadErr && filtered.length > 0 && (() => {
+                        const pgBtn = (active, disabled) => ({
+                            minWidth: 32, height: 32, padding: "0 10px", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6,
+                            borderRadius: 10, border: `1px solid ${active ? DS.accent + "55" : "transparent"}`,
+                            background: active ? DS.accentDim : "transparent", color: active ? DS.accent : DS.textSub,
+                            fontFamily: DS.mono, fontSize: 12.5, fontWeight: active ? 700 : 500, fontVariantNumeric: "tabular-nums",
+                            cursor: disabled ? "not-allowed" : "pointer", opacity: disabled ? 0.4 : 1,
+                            transition: "background .12s, color .12s, border-color .12s",
+                        });
+                        // 1 … 4 5 6 … 113  — first/last always reachable, window follows the current page
+                        const pages = [];
+                        if (totalPages <= 7) { for (let p = 1; p <= totalPages; p++) pages.push(p); }
+                        else {
+                            let a = Math.max(2, safePage - 1), b = Math.min(totalPages - 1, safePage + 1);
+                            if (safePage <= 3) { a = 2; b = 4; }
+                            if (safePage >= totalPages - 2) { a = totalPages - 3; b = totalPages - 1; }
+                            pages.push(1);
+                            if (a > 2) pages.push("l");
+                            for (let p = a; p <= b; p++) pages.push(p);
+                            if (b < totalPages - 1) pages.push("r");
+                            pages.push(totalPages);
+                        }
+                        const chev = d => <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>;
+                        return (
+                            <div style={{
+                                flexShrink: 0, padding: isScreenerMobile ? "8px 14px" : "10px 16px",
+                                borderTop: `1px solid ${DS.rowLineStrong}`, background: DS.card,
+                                display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, fontFamily: DS.sans,
+                            }}>
+                                <nav aria-label="Pagination" style={{ display: "flex", alignItems: "center", gap: 3 }}>
+                                    <button className="fs-pg" onClick={() => setCurrentPage(p => Math.max(1, p - 1))} disabled={safePage === 1}
+                                        style={{ ...pgBtn(false, safePage === 1), fontFamily: DS.sans, fontWeight: 600, padding: "0 12px 0 9px" }}>
+                                        {chev("M10 3L5 8l5 5")} Prev
+                                    </button>
+                                    {!isScreenerMobile && pages.map((p, i) => (
+                                        typeof p === "string"
+                                            ? <span key={p + i} aria-hidden="true" style={{ minWidth: 22, textAlign: "center", color: DS.textMuted, fontSize: 12 }}>{"\u2026"}</span>
+                                            : <button key={p} className="fs-pg" onClick={() => setCurrentPage(p)} aria-current={p === safePage ? "page" : undefined}
+                                                style={pgBtn(p === safePage, false)}>{p}</button>
                                     ))}
-                                </div>}
-                                <span style={{
-                                    fontSize: 12, color: DS.textMuted, fontFamily: DS.mono,
-                                    fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap"
-                                }}>
-                                    {isScreenerMobile ? mobileResultsLabel : `${(safePage - 1) * rowsPerPage + 1}-${Math.min(safePage * rowsPerPage, filtered.length)}`}
-                                    {" / "}<strong style={{ color: DS.textSub }}>{filtered.length.toLocaleString("en-IN")}</strong>
-                                </span>
-                            </div>
-                        </div>
-                    )}
+                                    <button className="fs-pg" onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))} disabled={safePage === totalPages}
+                                        style={{ ...pgBtn(false, safePage === totalPages), fontFamily: DS.sans, fontWeight: 600, padding: "0 9px 0 12px" }}>
+                                        Next {chev("M6 3l5 5-5 5")}
+                                    </button>
+                                </nav>
 
+                                <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+                                    {!isScreenerMobile && (
+                                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                                            <span style={{ fontSize: 12, color: DS.textMuted }}>Rows</span>
+                                            <div className="fs-seg" role="group" aria-label="Rows per page" style={{
+                                                display: "inline-flex", gap: 2, padding: 3, borderRadius: 11,
+                                                background: DS.isDark ? "rgba(255,255,255,0.04)" : "rgba(18,22,31,0.04)", border: `1px solid ${DS.border}`,
+                                            }}>
+                                                {[10, 25, 50].map(n => (
+                                                    <button key={n} onClick={() => { setRowsPerPage(n); setCurrentPage(1); }}
+                                                        aria-pressed={n === rowsPerPage} className={n === rowsPerPage ? "is-on" : undefined}
+                                                        style={{
+                                                            minWidth: 34, height: 26, padding: "0 8px", border: "none", borderRadius: 8, cursor: "pointer",
+                                                            background: n === rowsPerPage ? DS.card : "transparent",
+                                                            color: n === rowsPerPage ? DS.accent : DS.textSub,
+                                                            fontFamily: DS.mono, fontSize: 12, fontWeight: n === rowsPerPage ? 700 : 500, fontVariantNumeric: "tabular-nums",
+                                                            boxShadow: n === rowsPerPage ? (DS.isDark ? "0 0 0 1px rgba(255,255,255,0.08)" : "0 1px 2px rgba(15,23,42,0.10), 0 0 0 1px rgba(15,23,42,0.04)") : "none",
+                                                        }}>{n}</button>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    )}
+                                    <span style={{ fontSize: 12, color: DS.textMuted, fontFamily: DS.mono, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
+                                        {isScreenerMobile ? mobileResultsLabel : `${(safePage - 1) * rowsPerPage + 1}\u2013${Math.min(safePage * rowsPerPage, filtered.length)}`}
+                                        {" of "}<strong style={{ color: DS.textSub, fontWeight: 650 }}>{filtered.length.toLocaleString("en-IN")}</strong>
+                                    </span>
+                                </div>
+                            </div>
+                        );
+                    })()}
                     {/*  FOOTER  */}
                     {allRows.length > 0 && !isScreenerMobile && (
                         <div style={{
-                            padding: isScreenerMobile ? "10px 14px 14px" : "5px 16px", borderTop: `1px solid ${DS.border}`,
-                            fontSize: 11, color: DS.textMuted, flexShrink: 0, background: DS.card,
+                            padding: isScreenerMobile ? "10px 14px 14px" : "9px 18px", borderTop: `1px solid ${DS.rowLine}`,
+                            fontSize: 11.5, color: DS.textMuted, flexShrink: 0, background: DS.card,
                             display: "flex", justifyContent: "space-between",
                             alignItems: isScreenerMobile ? "flex-start" : "center", gap: 12, fontFamily: DS.sans,
                             flexDirection: isScreenerMobile ? "column" : "row"
@@ -13529,7 +14042,7 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                             <span style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
                                 {!tickerFilter && <span>Double-click a screen tab to rename it</span>}
                                 <span style={{
-                                    padding: "1px 7px", borderRadius: 4,
+                                    padding: "2px 10px", borderRadius: 999,
                                     background: "rgba(245,158,11,0.07)",
                                     border: "1px solid rgba(245,158,11,0.18)",
                                     color: "#d97706", whiteSpace: "nowrap"
