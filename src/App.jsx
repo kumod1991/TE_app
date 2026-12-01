@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef, useCallback, Fragment, createContext, useContext, Component, memo, lazy, Suspense } from "react";
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, Fragment, createContext, useContext, Component, memo, lazy, Suspense } from "react";
 import { createPortal } from "react-dom";
 import ForumModule from "./ForumModule";
 import FuturesJournal, { useFutData, FutDashboardSection, FutPortfolio, SegmentedTabs, FutTaxTable, calcFutFYRows } from "./FuturesJournal";
@@ -790,13 +790,19 @@ a:hover { text-decoration: underline; }
 .top-nav-logo-text .logo-edge { font-weight: 700; color: #22C55E; }
 .top-nav-logo-sub { display: none; }
 .top-nav-center {
-  display: flex; align-items: center; min-width: 0; flex: 1; gap: 14px;
+  display: flex; align-items: center; align-self: stretch;
+  min-width: 0; flex: 1; gap: 14px;
 }
+/* Search flexes into whatever room the tabs leave (220px floor, 420px cap).
+   The tabs are measured in JS (see TopNavTabs) so they always get first claim
+   on space and never get clipped. */
 .top-nav-search-wrap {
   position: relative;
-  flex: 0 1 460px;
-  min-width: 280px;
-  max-width: 460px;
+  flex: 1 1 0;
+  min-width: 220px;
+  max-width: 420px;
+  container-type: inline-size;
+  container-name: navsearch;
 }
 .top-nav-panel {
   display: flex; align-items: center; gap: 10px;
@@ -832,7 +838,7 @@ a:hover { text-decoration: underline; }
 .top-nav-search-input {
   flex: 1; min-width: 0; border: 0; outline: none; background: transparent;
   color: #e8f4ff; font-size: 13px; font-weight: 500; font-family: 'Inter', sans-serif;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.03em; text-overflow: ellipsis;
 }
 .top-nav-search-input::placeholder {
   color: rgba(160,195,255,0.42);
@@ -979,48 +985,138 @@ a:hover { text-decoration: underline; }
   background: rgba(56,211,159,0.07);
   color: rgba(56,211,159,0.9);
 }
+/* ── Primary tabs ────────────────────────────────────────────────────────────
+   Priority+ layout: TopNavTabs measures the room available and picks
+   full -> compact -> compact + "More" overflow, so no tab is ever clipped. */
 .top-nav-items {
-  display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex: 1;
-  min-width: 0; overflow-x: auto; overflow-y: visible;
+  position: relative;
+  display: flex; align-items: stretch; align-self: stretch;
+  flex: 0 0 auto; margin-left: auto; min-width: 0;
 }
-.top-nav-items::-webkit-scrollbar { height: 0; }
-.top-nav-group {
-  display: flex; align-items: center; gap: 6px; flex-shrink: 0;
+.top-nav-tabs-row {
+  --nav-pad: 14px;
+  display: flex; align-items: stretch; gap: 2px;
 }
+.top-nav-tabs-row.is-compact { --nav-pad: 11px; gap: 0; }
+.top-nav-group { display: contents; }
 .top-nav-section-chip { display: none; }
-.top-nav-sep { display: none; }
+.top-nav-sep {
+  display: block; align-self: center; flex-shrink: 0;
+  width: 1px; height: 18px; margin: 0 8px;
+  background: linear-gradient(180deg, transparent, rgba(160,195,255,0.24), transparent);
+}
 .top-nav-item {
+  position: relative; isolation: isolate;
   display: flex; align-items: center; gap: 8px;
-  height: 38px; padding: 0 12px; cursor: pointer;
-  color: rgba(233,242,255,0.92); font-size: 13px; font-weight: 600;
-  font-family: 'Inter', sans-serif;
-  transition: color .15s, background .15s, border-color .15s, box-shadow .15s, transform .15s;
-  user-select: none; position: relative; white-space: nowrap; flex-shrink: 0;
-  letter-spacing: .01em; border-radius: 10px;
-  border: 1px solid transparent;
+  height: 100%; padding: 0 var(--nav-pad, 14px);
+  margin: 0; border: 0; border-radius: 0; background: transparent;
+  color: rgba(205,220,245,0.80);
+  font-size: 13px; font-weight: 600; font-family: 'Inter', sans-serif;
+  letter-spacing: .01em; line-height: 1;
+  white-space: nowrap; flex-shrink: 0;
+  cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent;
+  transition: color .18s ease;
 }
-.top-nav-item:hover {
-  color: #ffffff;
-  background: rgba(255,255,255,0.06);
-  border-color: rgba(255,255,255,0.08);
+.top-nav-tabs-row.is-compact .top-nav-item { font-size: 12.5px; gap: 7px; }
+/* hover / active plate */
+.top-nav-item::before {
+  content: ""; position: absolute; inset: 10px 1px; z-index: -1;
+  border-radius: 10px; background: transparent;
+  transition: background .18s ease, box-shadow .18s ease;
 }
-.top-nav-item.active {
-  color: #ffffff; font-weight: 700;
+/* active underline (sits on the nav's bottom edge) */
+.top-nav-item::after {
+  content: ""; position: absolute; left: var(--nav-pad, 14px); right: var(--nav-pad, 14px);
+  bottom: 0; height: 2px; border-radius: 2px 2px 0 0;
+  background: linear-gradient(90deg, #22C55E, #38d39f);
+  box-shadow: 0 0 14px rgba(56,211,159,0.6);
+  transform: scaleX(0); opacity: 0;
+  transition: transform .24s cubic-bezier(.2,.8,.2,1), opacity .18s ease;
+}
+.top-nav-item:hover { color: #ffffff; }
+.top-nav-item:hover::before { background: rgba(255,255,255,0.06); }
+.top-nav-item.open { color: #ffffff; }
+.top-nav-item.open::before { background: rgba(255,255,255,0.08); }
+.top-nav-item.active { color: #ffffff; }
+.top-nav-item.active::before {
+  background: linear-gradient(180deg, rgba(56,211,159,0.11), rgba(56,211,159,0.03));
+}
+.top-nav-item.active::after { transform: scaleX(1); opacity: 1; }
+.top-nav-item:focus-visible { outline: none; }
+.top-nav-item:focus-visible::before {
   background: rgba(255,255,255,0.08);
-  border-color: rgba(255,255,255,0.1);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,0.06);
+  box-shadow: inset 0 0 0 2px rgba(56,211,159,0.65);
 }
 .top-nav-item-icon {
   width: 16px; height: 16px; flex-shrink: 0; display: flex;
   align-items: center; justify-content: center;
-  opacity: 0.82; transition: opacity .15s, color .15s;
+  opacity: 0.8; transition: opacity .18s, color .18s;
 }
-.top-nav-item.active .top-nav-item-icon { opacity: 1; color: #ffffff; }
-.top-nav-item:hover .top-nav-item-icon { opacity: 0.92; }
+.top-nav-item:hover .top-nav-item-icon,
+.top-nav-item.open .top-nav-item-icon { opacity: 1; }
+.top-nav-item.active .top-nav-item-icon { opacity: 1; color: #3ddc97; }
 .top-nav-item-badge {
   font-size: 9px; font-weight: 700; padding: 1px 6px; border-radius: 999px;
   background: rgba(56,211,159,0.16); color: #7ce6c1; flex-shrink: 0; letter-spacing: .06em;
   text-transform: uppercase;
+}
+/* Off-screen ghost rows used only to measure natural tab widths */
+.top-nav-measure {
+  position: absolute; left: 0; top: 0; height: 0; overflow: hidden;
+  visibility: hidden; pointer-events: none;
+}
+.top-nav-measure .top-nav-tabs-row { width: max-content; height: 40px; }
+
+/* "More" overflow menu */
+.top-nav-more-row {
+  display: flex; align-items: center; gap: 12px;
+  padding: 11px 12px; cursor: pointer; border-radius: 12px;
+  border: 1px solid transparent;
+  color: rgba(222,234,252,0.92); font-size: 13px; font-weight: 600;
+  font-family: 'Inter', sans-serif;
+  transition: background .12s, color .12s, border-color .12s;
+}
+.top-nav-more-row:hover { background: rgba(255,255,255,0.06); color: #ffffff; border-color: rgba(255,255,255,0.08); }
+.top-nav-more-row:focus-visible { outline: none; background: rgba(255,255,255,0.08); border-color: rgba(56,211,159,0.5); }
+.top-nav-more-row.active { background: rgba(56,211,159,0.12); border-color: rgba(56,211,159,0.22); color: #ffffff; }
+.top-nav-more-row-icon { width: 18px; height: 18px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; opacity: .85; }
+.top-nav-more-row.active .top-nav-more-row-icon { opacity: 1; color: #3ddc97; }
+.top-nav-more-row-label { flex: 1; min-width: 0; }
+.top-nav-more-row-chevron { flex-shrink: 0; opacity: .5; transition: transform .16s ease, opacity .16s ease; }
+.top-nav-more-row-chevron.open { transform: rotate(180deg); opacity: .9; }
+.top-nav-more-sub {
+  display: flex; align-items: center; gap: 10px;
+  margin: 2px 0 2px 21px; padding: 9px 12px 9px 18px; cursor: pointer;
+  border-left: 1px solid rgba(255,255,255,0.10); border-radius: 0 10px 10px 0;
+  color: rgba(183,204,237,0.82); font-size: 12.5px; font-weight: 500;
+  font-family: 'Inter', sans-serif;
+  transition: background .12s, color .12s;
+}
+.top-nav-more-sub:hover { background: rgba(255,255,255,0.06); color: #ffffff; }
+.top-nav-more-sub:focus-visible { outline: none; background: rgba(255,255,255,0.08); color: #ffffff; }
+.top-nav-more-sub.active { color: #ffffff; font-weight: 600; background: rgba(56,211,159,0.10); border-left-color: #38d39f; }
+
+/* ── Desktop-only nav sizing ── */
+@media (min-width: 769px) {
+  .top-nav { height: 60px; padding: 0 20px; }
+  /* wider suggestion list than the (possibly narrow) search box */
+  .top-nav-search-sugg { right: auto; width: max(100%, 340px); }
+}
+/* Search box too narrow for the GO button -> hide it (Enter still submits) */
+@media (min-width: 769px) {
+  @container navsearch (max-width: 300px) {
+    .top-nav-search-action { display: none; }
+    .top-nav-panel { padding-right: 14px; }
+  }
+}
+/* Tablets / small laptops: logo mark only, tighter chrome */
+@media (min-width: 769px) and (max-width: 1023px) {
+  .top-nav { gap: 14px; padding: 0 14px; }
+  .top-nav-logo-copy { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .top-nav-item, .top-nav-item::before, .top-nav-item::after,
+  .top-nav-more-row, .top-nav-more-row-chevron { transition: none !important; }
 }
 
 /* Sub-nav dropdown */
@@ -1033,7 +1129,10 @@ a:hover { text-decoration: underline; }
   border: 1px solid rgba(97,136,201,0.22);
   border-radius: 14px; min-width: 320px; width: min(360px, calc(100vw - 24px));
   box-shadow: 0 18px 40px rgba(2,8,23,0.45), 0 0 0 1px rgba(255,255,255,0.03);
-  overflow: hidden; z-index: 9999;
+  overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
+  max-height: calc(100vh - 84px);
+  scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.18) transparent;
+  z-index: 9999;
   animation: popupIn .14s cubic-bezier(.2,.8,.4,1);
   padding: 10px;
 }
@@ -1061,6 +1160,7 @@ a:hover { text-decoration: underline; }
   border: 1px solid transparent;
 }
 .top-nav-dropdown-item:hover { background: rgba(255,255,255,0.06); color: #ffffff; border-color: rgba(255,255,255,0.08); }
+.top-nav-dropdown-item:focus-visible { outline: none; background: rgba(255,255,255,0.08); color: #ffffff; border-color: rgba(56,211,159,0.5); }
 .top-nav-dropdown-item.active { 
   color: #ffffff; 
   font-weight: 600; 
@@ -22781,15 +22881,30 @@ function TopNavItem({
             setOpenDropdown(null);
         };
         const handleKeyDown = (event) => {
-            if (event.key === "Escape") setOpenDropdown(null);
+            if (event.key === "Escape") {
+                setOpenDropdown(null);
+                wrapRef.current?.querySelector(".top-nav-item")?.focus();
+            }
         };
+        const handleResize = () => setOpenDropdown(null);   // anchor position goes stale on resize
         window.addEventListener("mousedown", handlePointerDown);
         window.addEventListener("keydown", handleKeyDown);
+        window.addEventListener("resize", handleResize);
         return () => {
             window.removeEventListener("mousedown", handlePointerDown);
             window.removeEventListener("keydown", handleKeyDown);
+            window.removeEventListener("resize", handleResize);
         };
     }, [isDropdownOpen, setOpenDropdown]);
+
+    // When opened with the keyboard, move focus into the menu
+    const openedByKeyRef = useRef(false);
+    useEffect(() => {
+        if (dropPos && openedByKeyRef.current) {
+            openedByKeyRef.current = false;
+            dropdownRef.current?.querySelector('[role="menuitem"]')?.focus();
+        }
+    }, [dropPos]);
 
     useEffect(() => () => clearCloseTimer(), []);
 
@@ -22801,10 +22916,29 @@ function TopNavItem({
             onMouseLeave={scheduleCloseDropdown}
         >
             <div
-                className={`top-nav-item${isActive ? " active" : ""}`}
+                className={`top-nav-item${isActive ? " active" : ""}${isDropdownOpen ? " open" : ""}`}
+                role="button"
+                tabIndex={item.soon ? -1 : 0}
+                aria-current={isActive ? "page" : undefined}
+                aria-haspopup={item.subItems ? "menu" : undefined}
+                aria-expanded={item.subItems ? isDropdownOpen : undefined}
+                aria-disabled={item.soon ? true : undefined}
                 onClick={() => {
                     if (item.soon) return;
                     activateTopLevelTab();
+                }}
+                onKeyDown={(event) => {
+                    if (item.soon) return;
+                    if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        activateTopLevelTab();
+                    } else if (event.key === "ArrowDown" && item.subItems) {
+                        event.preventDefault();
+                        clearCloseTimer();
+                        openedByKeyRef.current = true;
+                        if (item.id === "financial") prefetchFinancialTabs?.();
+                        setOpenDropdown(item.id);
+                    }
                 }}
                 style={item.soon ? { opacity: 0.38, cursor: "default" } : {}}
             >
@@ -22833,9 +22967,12 @@ function TopNavItem({
                 <div
                     ref={dropdownRef}
                     className="top-nav-dropdown"
+                    role="menu"
+                    aria-label={item.label}
                     style={{ top: dropPos.top, left: dropPos.left }}
                     onMouseEnter={clearCloseTimer}
                     onMouseLeave={scheduleCloseDropdown}
+                    onKeyDown={handleNavMenuKeys}
                 >
                     <div className="top-nav-dropdown-header">
                         <div>
@@ -22853,6 +22990,15 @@ function TopNavItem({
                             <div
                                 key={sub.id}
                                 className={`top-nav-dropdown-item${subActive ? " active" : ""}`}
+                                role="menuitem"
+                                tabIndex={0}
+                                aria-current={subActive ? "page" : undefined}
+                                onKeyDown={(event) => {
+                                    if (event.key === "Enter" || event.key === " ") {
+                                        event.preventDefault();
+                                        event.currentTarget.click();
+                                    }
+                                }}
                                 onMouseEnter={() => {
                                     if (item.id !== "financial") return;
                                     if (sub.id === "fiidii") prefetchFiiDii?.();
@@ -22894,6 +23040,355 @@ function TopNavItem({
         </div>
     );
 }
+/*  Priority+ primary tabs
+    Measures the room the centre row has left after reserving a minimum search width,
+    then picks the richest layout that fits:
+      1. "full"    - icons + labels + section dividers
+      2. "compact" - tighter padding / type, still every tab
+      3. "compact" + overflow - as many tabs as fit, the rest go into a "More" menu
+    Nothing is ever clipped or scrolled out of reach, at any width, zoom level or font.  */
+const NAV_MIN_SEARCH_WIDTH = 220;
+const NAV_MORE_ID = "__more__";
+
+// Pure layout decision (kept separate from the DOM so it is easy to reason about / test).
+function computeNavFit({ available, fullWidth, compactWidths, compactGap, moreWidth }) {
+    const n = compactWidths.length;
+    if (fullWidth > 0 && fullWidth <= available) return { mode: "full", visible: n };
+    const total = compactWidths.reduce((sum, w) => sum + w, 0) + compactGap * Math.max(0, n - 1);
+    if (total <= available) return { mode: "compact", visible: n };
+    let used = 0;
+    let count = 0;
+    for (let i = 0; i < n; i++) {
+        const next = used + (count > 0 ? compactGap : 0) + compactWidths[i];
+        if (next + compactGap + moreWidth <= available) { used = next; count++; } else break;
+    }
+    return { mode: "compact", visible: count };
+}
+
+// Up / Down arrow roving focus inside a nav menu
+function handleNavMenuKeys(event) {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const entries = Array.from(event.currentTarget.querySelectorAll('[role="menuitem"]'));
+    if (!entries.length) return;
+    event.preventDefault();
+    const idx = entries.indexOf(document.activeElement);
+    const next = event.key === "ArrowDown" ? (idx + 1) % entries.length : (idx - 1 + entries.length) % entries.length;
+    entries[next].focus();
+}
+
+const NAV_CHEVRON = (size = 10) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+        <polyline points="6 9 12 15 18 9" />
+    </svg>
+);
+const NAV_MORE_ICON = (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" stroke="none">
+        <circle cx="5" cy="12" r="1.9" /><circle cx="12" cy="12" r="1.9" /><circle cx="19" cy="12" r="1.9" />
+    </svg>
+);
+
+// Invisible twin of a tab, used only to read its natural width
+function TopNavGhost({ item, indexed }) {
+    return (
+        <div className="top-nav-item" {...(indexed ? { "data-nav-i": "" } : {})}>
+            <span className="top-nav-item-icon">{item.icon}</span>
+            {item.label}
+            {item.soon && <span className="top-nav-item-badge">SOON</span>}
+            {item.subItems && <span className="top-nav-item-caret">{NAV_CHEVRON()}</span>}
+        </div>
+    );
+}
+
+/*  TopNavMore  overflow menu holding the tabs that do not fit  */
+function TopNavMore({ items, active, shared }) {
+    const {
+        productTab, financialSubPage, technicalSubPage, page,
+        setProductTab, setFinancialSubPage, setTechnicalSubPage, setPage,
+        setTechnoFundaFilter, setTechnoFundaSource, clearTickerRoute,
+        prefetchFinancialTabs, prefetchFiiDii, prefetchOwnership,
+        openDropdown, setOpenDropdown, onAuthRequired, isAuthenticated,
+    } = shared;
+    const btnRef = useRef(null);
+    const menuRef = useRef(null);
+    const openedByKeyRef = useRef(false);
+    const [pos, setPos] = useState(null);
+    const [expanded, setExpanded] = useState(null);
+    const open = openDropdown === NAV_MORE_ID;
+
+    const close = useCallback(() => setOpenDropdown(null), [setOpenDropdown]);
+
+    // Position under the button, right-aligned, always inside the viewport
+    useLayoutEffect(() => {
+        if (!open || !btnRef.current) { setPos(null); return; }
+        const rect = btnRef.current.getBoundingClientRect();
+        const vw = window.innerWidth;
+        const width = Math.min(340, vw - 24);
+        const left = Math.min(Math.max(12, rect.right - width), Math.max(12, vw - width - 12));
+        setPos({ top: rect.bottom + 4, left });
+        const current = items.find(i => i.id === productTab && i.subItems);
+        setExpanded(current ? current.id : null);
+    }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    useEffect(() => {
+        if (pos && openedByKeyRef.current) {
+            openedByKeyRef.current = false;
+            menuRef.current?.querySelector('[role="menuitem"]')?.focus();
+        }
+    }, [pos]);
+
+    useEffect(() => {
+        if (!open) return;
+        const onPointerDown = (event) => {
+            const target = event.target;
+            if (btnRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+            close();
+        };
+        const onKeyDown = (event) => {
+            if (event.key === "Escape") { close(); btnRef.current?.focus(); }
+        };
+        window.addEventListener("mousedown", onPointerDown);
+        window.addEventListener("keydown", onKeyDown);
+        window.addEventListener("resize", close);
+        return () => {
+            window.removeEventListener("mousedown", onPointerDown);
+            window.removeEventListener("keydown", onKeyDown);
+            window.removeEventListener("resize", close);
+        };
+    }, [open, close]);
+
+    const goItem = (item) => {
+        if (!isAuthenticated && PROTECTED_TABS.has(item.id)) { onAuthRequired?.(); return false; }
+        clearTickerRoute?.();
+        setProductTab(item.id);
+        if (item.id === "financial") {
+            prefetchFinancialTabs?.();
+            if (financialSubPage === "search") setFinancialSubPage(item.subItems?.[0]?.id || "screener");
+        }
+        return true;
+    };
+    const goSub = (item, sub) => {
+        clearTickerRoute?.();
+        setProductTab(item.id);
+        if (item.id === "financial") {
+            setFinancialSubPage(sub.id);
+            if (sub.id === "fiidii") prefetchFiiDii?.();
+            if (sub.id === "ownership") prefetchOwnership?.();
+            if (sub.id !== "screener") { setTechnoFundaFilter(null); setTechnoFundaSource(null); }
+        } else if (item.id === "technical") {
+            setTechnicalSubPage(sub.id);
+        } else {
+            setPage(sub.id);
+        }
+        close();
+    };
+    const keyActivate = (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            event.currentTarget.click();
+        }
+    };
+
+    return (
+        <>
+            <button
+                type="button"
+                ref={btnRef}
+                className={`top-nav-item top-nav-more${active ? " active" : ""}${open ? " open" : ""}`}
+                aria-haspopup="menu"
+                aria-expanded={open}
+                aria-label="More navigation"
+                onClick={() => setOpenDropdown(open ? null : NAV_MORE_ID)}
+                onKeyDown={(event) => {
+                    if (event.key === "ArrowDown") {
+                        event.preventDefault();
+                        openedByKeyRef.current = true;
+                        setOpenDropdown(NAV_MORE_ID);
+                    }
+                }}
+            >
+                <span className="top-nav-item-icon">{NAV_MORE_ICON}</span>
+                More
+                <span className={`top-nav-item-caret${open ? " open" : ""}`}>{NAV_CHEVRON()}</span>
+            </button>
+            {open && pos && createPortal(
+                <div
+                    ref={menuRef}
+                    className="top-nav-dropdown"
+                    role="menu"
+                    aria-label="More navigation"
+                    style={{ top: pos.top, left: pos.left, minWidth: 0, width: `min(340px, calc(100vw - 24px))` }}
+                    onKeyDown={handleNavMenuKeys}
+                >
+                    <div className="top-nav-dropdown-header">
+                        <div>
+                            <div className="top-nav-dropdown-eyebrow">Navigate</div>
+                            <div className="top-nav-dropdown-title">More</div>
+                        </div>
+                    </div>
+                    {items.map(item => {
+                        const isActive = productTab === item.id;
+                        const hasSub = !!item.subItems;
+                        const isExpanded = expanded === item.id;
+                        return (
+                            <Fragment key={item.id}>
+                                <div
+                                    className={`top-nav-more-row${isActive ? " active" : ""}`}
+                                    role="menuitem"
+                                    tabIndex={0}
+                                    aria-current={isActive ? "page" : undefined}
+                                    aria-expanded={hasSub ? isExpanded : undefined}
+                                    onKeyDown={keyActivate}
+                                    onClick={() => {
+                                        if (item.soon) return;
+                                        if (!goItem(item)) { close(); return; }
+                                        if (hasSub) setExpanded(isExpanded ? null : item.id);
+                                        else close();
+                                    }}
+                                    style={item.soon ? { opacity: 0.4, cursor: "default" } : undefined}
+                                >
+                                    <span className="top-nav-more-row-icon">{item.icon}</span>
+                                    <span className="top-nav-more-row-label">{item.label}</span>
+                                    {item.soon && <span className="top-nav-item-badge">SOON</span>}
+                                    {hasSub && <span className={`top-nav-more-row-chevron${isExpanded ? " open" : ""}`}>{NAV_CHEVRON(12)}</span>}
+                                </div>
+                                {hasSub && isExpanded && item.subItems.map(sub => {
+                                    const subActive = isActive && (
+                                        item.id === "financial" ? financialSubPage === sub.id
+                                            : item.id === "technical" ? technicalSubPage === sub.id
+                                                : page === sub.id
+                                    );
+                                    return (
+                                        <div
+                                            key={sub.id}
+                                            className={`top-nav-more-sub${subActive ? " active" : ""}`}
+                                            role="menuitem"
+                                            tabIndex={0}
+                                            aria-current={subActive ? "page" : undefined}
+                                            onKeyDown={keyActivate}
+                                            onMouseEnter={() => {
+                                                if (item.id !== "financial") return;
+                                                if (sub.id === "fiidii") prefetchFiiDii?.();
+                                                if (sub.id === "ownership") prefetchOwnership?.();
+                                            }}
+                                            onClick={() => goSub(item, sub)}
+                                        >
+                                            {sub.label}
+                                        </div>
+                                    );
+                                })}
+                            </Fragment>
+                        );
+                    })}
+                </div>,
+                document.body
+            )}
+        </>
+    );
+}
+
+/*  TopNavTabs  the responsive tab strip  */
+function TopNavTabs({ sections, ...shared }) {
+    const flat = sections.flatMap(s => s.items);
+    const itemsKey = flat.map(i => `${i.id}:${i.label}`).join("|");
+    const rootRef = useRef(null);
+    const measureRef = useRef(null);
+    const [layout, setLayout] = useState({ mode: "full", visible: flat.length });
+
+    const recompute = useCallback(() => {
+        const root = rootRef.current;
+        const ghost = measureRef.current;
+        const center = root?.parentElement;                  // .top-nav-center
+        if (!root || !ghost || !center) return;
+        const fullRow = ghost.querySelector('[data-nav-row="full"]');
+        const compactRow = ghost.querySelector('[data-nav-row="compact"]');
+        const moreEl = ghost.querySelector("[data-nav-more]");
+        if (!fullRow || !compactRow || !moreEl) return;
+        const fullWidth = Math.ceil(fullRow.getBoundingClientRect().width);
+        if (!fullWidth) return;                              // hidden (phone layout uses the drawer)
+        const centerGap = parseFloat(getComputedStyle(center).columnGap) || 0;
+        // 2px safety margin absorbs sub-pixel rounding across browsers / zoom levels
+        const available = Math.floor(center.clientWidth - NAV_MIN_SEARCH_WIDTH - centerGap) - 2;
+        const compactWidths = Array.from(compactRow.querySelectorAll("[data-nav-i]"))
+            .map(el => Math.ceil(el.getBoundingClientRect().width));
+        const compactGap = parseFloat(getComputedStyle(compactRow).columnGap) || 0;
+        const moreWidth = Math.ceil(moreEl.getBoundingClientRect().width);
+        const next = computeNavFit({ available, fullWidth, compactWidths, compactGap, moreWidth });
+        setLayout(prev => (prev.mode === next.mode && prev.visible === next.visible ? prev : next));
+    }, []);
+
+    // Measure before paint so there is never a frame with clipped tabs
+    useLayoutEffect(() => { recompute(); }, [recompute, itemsKey]);
+
+    useEffect(() => {
+        const center = rootRef.current?.parentElement;
+        let raf = 0;
+        const schedule = () => {
+            cancelAnimationFrame(raf);
+            raf = requestAnimationFrame(recompute);
+        };
+        let observer = null;
+        if (typeof ResizeObserver !== "undefined" && center) {
+            observer = new ResizeObserver(schedule);
+            observer.observe(center);                        // also fires when actions area changes width
+        }
+        window.addEventListener("resize", schedule);
+        window.addEventListener("orientationchange", schedule);
+        // Web fonts change text widths once they finish loading
+        if (document.fonts?.ready) document.fonts.ready.then(schedule).catch(() => { });
+        return () => {
+            cancelAnimationFrame(raf);
+            observer?.disconnect();
+            window.removeEventListener("resize", schedule);
+            window.removeEventListener("orientationchange", schedule);
+        };
+    }, [recompute]);
+
+    const compact = layout.mode === "compact";
+    const overflowItems = flat.slice(layout.visible);
+    const moreActive = overflowItems.some(i => i.id === shared.productTab);
+    const renderItem = (item) => <TopNavItem key={item.id} item={item} {...shared} />;
+
+    return (
+        <div className="top-nav-items" ref={rootRef}>
+            <div className={`top-nav-tabs-row${compact ? " is-compact" : ""}`}>
+                {compact
+                    ? flat.slice(0, layout.visible).map(renderItem)
+                    : sections.map((section, si) => (
+                        <Fragment key={section.label}>
+                            {si > 0 && <span className="top-nav-sep" aria-hidden="true" />}
+                            {section.items.map(renderItem)}
+                        </Fragment>
+                    ))}
+                {overflowItems.length > 0 && (
+                    <TopNavMore items={overflowItems} active={moreActive} shared={shared} />
+                )}
+            </div>
+
+            {/* Off-screen twins: natural widths for each layout */}
+            <div className="top-nav-measure" ref={measureRef} aria-hidden="true">
+                <div className="top-nav-tabs-row" data-nav-row="full">
+                    {sections.map((section, si) => (
+                        <Fragment key={section.label}>
+                            {si > 0 && <span className="top-nav-sep" />}
+                            {section.items.map(item => <TopNavGhost key={item.id} item={item} />)}
+                        </Fragment>
+                    ))}
+                </div>
+                <div className="top-nav-tabs-row is-compact" data-nav-row="compact">
+                    {flat.map(item => <TopNavGhost key={item.id} item={item} indexed />)}
+                </div>
+                <div className="top-nav-tabs-row is-compact">
+                    <div className="top-nav-item" data-nav-more>
+                        <span className="top-nav-item-icon">{NAV_MORE_ICON}</span>
+                        More
+                        <span className="top-nav-item-caret">{NAV_CHEVRON()}</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    );
+}
+
 /*  TopNavProfilePopup  fixed-position profile popup  */
 function TopNavProfilePopup({ emailDisplay, isDemo, isLight, toggleTheme, handleLogout, setShowProfileMenu, onDeleteAccount }) {
     return createPortal(
@@ -24335,7 +24830,7 @@ export default function App() {
             icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><polyline points="9 22 9 12 15 12 15 22" /></svg>,
         },
         {
-            id: "financial", label: "FinSight", section: "Markets",
+            id: "financial", label: "FinEdge", section: "Markets",
             icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="3" width="5" height="18" /><rect x="9.5" y="8" width="5" height="13" /><rect x="17" y="13" width="5" height="8" /></svg>,
             subItems: [
                 { id: "screener", label: "Screener", description: "Filter the market with structured factor and quality rules." },
@@ -24345,7 +24840,7 @@ export default function App() {
             ],
         },
         {
-            id: "technical", label: "TechLens", section: "Markets",
+            id: "technical", label: "TechEdge", section: "Markets",
             icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17" /><polyline points="16 7 22 7 22 13" /></svg>,
             subItems: [
                 { id: "breadth", label: "Market Breadth", description: "Read trend participation and internal market strength." },
@@ -24367,7 +24862,7 @@ export default function App() {
             ]
         },
         {
-            id: "forum", label: "Community", section: "Community",
+            id: "forum", label: "Forum", section: "Forum",
             icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" /></svg>,
         },
         {
@@ -24644,39 +25139,30 @@ export default function App() {
                                 </div>
                             )}
                         </div>
-                        <div className="top-nav-items">
-                            {sections.map(section => (
-                                <div className="top-nav-group" key={section.label}>
-                                    {section.items.map(item => (
-                                        <TopNavItem
-                                            key={item.id}
-                                            item={item}
-                                            productTab={productTab}
-                                            financialSubPage={financialSubPage}
-                                            technicalSubPage={technicalSubPage}
-                                            page={page}
-                                            setProductTab={setProductTab}
-                                            setFinancialSubPage={setFinancialSubPage}
-                                            setTechnicalSubPage={setTechnicalSubPage}
-                                            setPage={setPage}
-                                            setTechnoFundaFilter={setTechnoFundaFilter}
-                                            setTechnoFundaSource={setTechnoFundaSource}
-                                            clearTickerRoute={clearTickerRoute}
-                                            prefetchFinancialTabs={() => {
-                                                prefetchFiiDiiData();
-                                                prefetchOwnershipData();
-                                            }}
-                                            prefetchFiiDii={prefetchFiiDiiData}
-                                            prefetchOwnership={prefetchOwnershipData}
-                                            openDropdown={openDropdown}
-                                            setOpenDropdown={setOpenDropdown}
-                                            onAuthRequired={() => setShowLoginModal(true)}
-                                            isAuthenticated={!!(session || isDemo)}
-                                        />
-                                    ))}
-                                </div>
-                            ))}
-                        </div>
+                        <TopNavTabs
+                            sections={sections}
+                            productTab={productTab}
+                            financialSubPage={financialSubPage}
+                            technicalSubPage={technicalSubPage}
+                            page={page}
+                            setProductTab={setProductTab}
+                            setFinancialSubPage={setFinancialSubPage}
+                            setTechnicalSubPage={setTechnicalSubPage}
+                            setPage={setPage}
+                            setTechnoFundaFilter={setTechnoFundaFilter}
+                            setTechnoFundaSource={setTechnoFundaSource}
+                            clearTickerRoute={clearTickerRoute}
+                            prefetchFinancialTabs={() => {
+                                prefetchFiiDiiData();
+                                prefetchOwnershipData();
+                            }}
+                            prefetchFiiDii={prefetchFiiDiiData}
+                            prefetchOwnership={prefetchOwnershipData}
+                            openDropdown={openDropdown}
+                            setOpenDropdown={setOpenDropdown}
+                            onAuthRequired={() => setShowLoginModal(true)}
+                            isAuthenticated={!!(session || isDemo)}
+                        />
                     </div>
 
                     <div className="top-nav-actions">

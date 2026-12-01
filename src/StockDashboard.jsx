@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
+﻿import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from "react";
 
 import { ensureAllowedTickerSet, getAllowedTickerSetSync, isAllowedTicker } from "./marketUniverse";
 import { useChartRowPreview, prefetchWeeklyCharts } from "./ChartPreviewPopover";
@@ -2316,26 +2316,235 @@ const HeroDarkCarousel = React.memo(function HeroDarkCarousel({ D, DD, isCompact
     );
 });
 
+// ─── DESKTOP HERO CAROUSEL (light, swipeable, premium) ──────────────────────
+// Replaces the old "View more" expander: all nine Market Snapshot cards live in
+// one horizontally scrolling, snap-aligned track. Three cards are fully visible
+// with a sliver of the next one peeking in (the swipe affordance). Navigation:
+// trackpad / touch swipe, mouse drag, edge arrows, keyboard, or the progress rail.
+const HERO_DESK_CSS = `
+.sd-dc{position:relative}
+.sd-dc-track{display:flex;gap:var(--sd-dc-gap,16px);overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;scroll-padding-inline:4px;-webkit-overflow-scrolling:touch;scrollbar-width:none;overscroll-behavior-x:contain;padding:6px 4px 22px;margin:-6px -4px -10px;cursor:grab;outline:none}
+.sd-dc-track::-webkit-scrollbar{display:none}
+.sd-dc-track.dragging{scroll-snap-type:none;cursor:grabbing;user-select:none}
+.sd-dc-track.dragging *{pointer-events:none}
+.sd-dc-item{flex:0 0 var(--sd-dc-w,320px);min-width:0;scroll-snap-align:start;display:flex;flex-direction:column}
+.sd-dc-item>*{flex:1 1 auto;min-width:0}
+.sd-dc-ph{min-height:420px;border-radius:14px;background:rgba(148,163,184,0.10);border:1px solid rgba(148,163,184,0.18);animation:sdPulse 1.5s ease-in-out infinite}
+.sd-dc-fade{position:absolute;top:0;bottom:12px;width:64px;pointer-events:none;z-index:2;transition:opacity .25s ease}
+.sd-dc-arrow{position:absolute;top:calc(50% - 22px);z-index:3;width:38px;height:38px;border-radius:50%;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;transition:opacity .2s ease,transform .2s cubic-bezier(.2,.8,.2,1),box-shadow .2s ease}
+.sd-dc-arrow:hover{transform:scale(1.07)}
+.sd-dc-arrow:active{transform:scale(.96)}
+.sd-dc-arrow:focus-visible,.sd-dc-track:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+@media (hover:none){.sd-dc-arrow{display:none}}
+.sd-dc-rail{position:relative;height:4px;width:132px;border-radius:999px;cursor:pointer}
+.sd-dc-rail::before{content:"";position:absolute;inset:-9px 0}
+.sd-dc-thumb{position:absolute;top:0;bottom:0;border-radius:999px;transition:left .12s linear,width .2s ease}
+@media (prefers-reduced-motion:reduce){.sd-dc-arrow,.sd-dc-thumb,.sd-dc-fade{transition:none}}
+`;
+
+const HeroDesktopCarousel = React.memo(function HeroDesktopCarousel({ D, items, cardMin = 340, maxPerView = 3, gap = 16, peek = 0.2, lazy = false, fadeBg, ariaLabel = "Market snapshot cards" }) {
+    const trackRef = useRef(null);
+    const rafRef = useRef(0);
+    const drag = useRef({ down: false, moved: false, startX: 0, startLeft: 0, swallow: false });
+    const reachRef = useRef(0);
+    const count = items.length;
+    const [st, setSt] = useState({ canPrev: false, canNext: count > maxPerView, first: 1, last: Math.min(maxPerView, count), thumbW: 100, thumbL: 0, k: maxPerView, reach: Math.min(maxPerView, Math.max(count - 1, 0)) });
+
+    const metrics = () => {
+        const el = trackRef.current;
+        const first = el && el.children[0];
+        if (!el || !first) return null;
+        const g = parseFloat(getComputedStyle(el).columnGap) || gap;
+        return { el, step: first.getBoundingClientRect().width + g };
+    };
+
+    const measure = useCallback(() => {
+        const m = metrics();
+        if (!m) return;
+        const { el, step } = m;
+        // how many cards fit fully at this width (the next one then peeks in)
+        const inner = el.clientWidth - 8;
+        const k = Math.max(1, Math.min(maxPerView, Math.floor((inner + gap) / (cardMin + gap))));
+        const max = Math.max(el.scrollWidth - el.clientWidth, 0);
+        const left = el.scrollLeft;
+        const visible = Math.max(1, Math.floor((el.clientWidth + 4) / step));
+        const first = Math.max(0, Math.min(count - 1, Math.round(left / step)));
+        const last = Math.min(count - 1, first + visible - 1);
+        const thumbW = max > 0 ? Math.max(18, Math.min(100, (el.clientWidth / el.scrollWidth) * 100)) : 100;
+        const thumbL = max > 0 ? (left / max) * (100 - thumbW) : 0;
+        reachRef.current = Math.max(reachRef.current, Math.min(count - 1, last + 1));
+        const next = {
+            reach: Math.max(reachRef.current, Math.min(maxPerView, count - 1)),
+            canPrev: left > 4,
+            canNext: left < max - 4,
+            first: first + 1,
+            last: last + 1,
+            thumbW: Math.round(thumbW * 10) / 10,
+            thumbL: Math.round(thumbL * 10) / 10,
+            k,
+        };
+        setSt(prev => (Object.keys(next).every(k => prev[k] === next[k]) ? prev : next));
+    }, [count, cardMin, maxPerView, gap]);
+
+    const schedule = useCallback(() => {
+        if (rafRef.current) return;
+        rafRef.current = requestAnimationFrame(() => { rafRef.current = 0; measure(); });
+    }, [measure]);
+
+    useLayoutEffect(() => { measure(); }, [measure]);
+    useEffect(() => {
+        const el = trackRef.current;
+        if (!el || typeof ResizeObserver === "undefined") return undefined;
+        const ro = new ResizeObserver(schedule);
+        ro.observe(el);
+        return () => { ro.disconnect(); if (rafRef.current) cancelAnimationFrame(rafRef.current); };
+    }, [measure, schedule]);
+
+    const scrollToIndex = i => {
+        const m = metrics();
+        if (!m) return;
+        const idx = Math.max(0, Math.min(count - 1, i));
+        m.el.scrollTo({ left: idx * m.step, behavior: "smooth" });
+    };
+    const page = dir => {
+        const m = metrics();
+        if (!m) return;
+        const visible = Math.max(1, Math.floor((m.el.clientWidth + 4) / m.step));
+        scrollToIndex(Math.round(m.el.scrollLeft / m.step) + dir * visible);
+    };
+
+    // Mouse drag-to-scroll (touch and trackpads already scroll natively)
+    const onPointerDown = e => {
+        if (e.pointerType !== "mouse" || e.button !== 0) return;
+        const el = trackRef.current;
+        if (!el) return;
+        drag.current = { down: true, moved: false, startX: e.clientX, startLeft: el.scrollLeft, swallow: false };
+    };
+    const onPointerMove = e => {
+        const d = drag.current;
+        const el = trackRef.current;
+        if (!d.down || !el) return;
+        const dx = e.clientX - d.startX;
+        if (!d.moved && Math.abs(dx) > 6) {
+            d.moved = true;
+            el.classList.add("dragging");
+            try { el.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+        }
+        if (d.moved) el.scrollLeft = d.startLeft - dx;
+    };
+    const endDrag = e => {
+        const d = drag.current;
+        const el = trackRef.current;
+        if (!d.down) return;
+        d.down = false;
+        if (d.moved && el) {
+            d.swallow = true;
+            el.classList.remove("dragging");
+            try { el.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+            const m = metrics();
+            if (m) {
+                const target = Math.round(el.scrollLeft / m.step);
+                scrollToIndex(target);
+            }
+        }
+    };
+    const onKeyDown = e => {
+        if (e.key === "ArrowRight") { e.preventDefault(); page(1); }
+        else if (e.key === "ArrowLeft") { e.preventDefault(); page(-1); }
+    };
+    const onRailClick = e => {
+        const el = trackRef.current;
+        if (!el) return;
+        const r = e.currentTarget.getBoundingClientRect();
+        const ratio = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+        el.scrollTo({ left: ratio * (el.scrollWidth - el.clientWidth), behavior: "smooth" });
+    };
+
+    const bg = fadeBg || (D.isDark ? D.panelBg : "#f6f8fa");
+    const accent = D.accent || "#1e3a5f";
+    const arrow = (dir, enabled) => (
+        <button
+            type="button"
+            className="sd-dc-arrow"
+            aria-label={dir < 0 ? "Previous cards" : "Next cards"}
+            tabIndex={enabled ? 0 : -1}
+            onClick={() => page(dir)}
+            style={{
+                [dir < 0 ? "left" : "right"]: -19,
+                color: accent,
+                background: D.panelBg,
+                border: `1px solid ${D.panelBorder}`,
+                boxShadow: D.isDark ? "0 6px 18px rgba(0,0,0,0.4)" : "0 1px 2px rgba(15,23,42,0.06), 0 8px 20px -6px rgba(15,23,42,0.22)",
+                opacity: enabled ? 1 : 0,
+                pointerEvents: enabled ? "auto" : "none",
+            }}
+        >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d={dir < 0 ? "M15 6l-6 6 6 6" : "M9 6l6 6-6 6"} />
+            </svg>
+        </button>
+    );
+    const pad = n => String(n).padStart(2, "0");
+
+    return (
+        <div className="sd-dc">
+            <style>{HERO_DESK_CSS}</style>
+            <div
+                ref={trackRef}
+                className="sd-dc-track"
+                role="region"
+                aria-roledescription="carousel"
+                aria-label={ariaLabel}
+                tabIndex={0}
+                style={{ "--sd-dc-gap": `${gap}px`, "--sd-dc-w": `calc((100% - ${(count > st.k ? st.k : Math.max(count, 1) - 1) * gap}px) / ${count > st.k ? st.k + peek : Math.max(Math.min(count, st.k), 1)})` }}
+                onScroll={schedule}
+                onKeyDown={onKeyDown}
+                onPointerDown={onPointerDown}
+                onPointerMove={onPointerMove}
+                onPointerUp={endDrag}
+                onPointerCancel={endDrag}
+                onClickCapture={e => { if (drag.current.swallow) { e.preventDefault(); e.stopPropagation(); drag.current.swallow = false; } }}
+            >
+                {items.map((it, i) => (
+                    <div key={it.key} className="sd-dc-item" role="group" aria-roledescription="slide" aria-label={`${i + 1} of ${count}: ${it.label}`}>
+                        {!lazy || i <= st.reach ? it.node : <div className="sd-dc-ph" aria-hidden="true" />}
+                    </div>
+                ))}
+            </div>
+
+            <div aria-hidden="true" className="sd-dc-fade" style={{ left: -4, opacity: st.canPrev ? 1 : 0, background: `linear-gradient(90deg, ${bg} 0%, ${withAlpha(bg, 0)} 100%)` }} />
+            <div aria-hidden="true" className="sd-dc-fade" style={{ right: -4, opacity: st.canNext ? 1 : 0, background: `linear-gradient(270deg, ${bg} 0%, ${withAlpha(bg, 0)} 100%)` }} />
+            {arrow(-1, st.canPrev)}
+            {arrow(1, st.canNext)}
+
+            {(st.canPrev || st.canNext) && (
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 14, marginTop: 14 }}>
+                <span style={{ fontFamily: HERO_MONO, fontSize: 11.5, fontWeight: 600, letterSpacing: "0.04em", color: D.muted, fontVariantNumeric: "tabular-nums", minWidth: 64, textAlign: "right" }}>
+                    {pad(st.first)}{st.last > st.first ? `–${pad(st.last)}` : ""}
+                </span>
+                <div
+                    className="sd-dc-rail"
+                    role="presentation"
+                    onClick={onRailClick}
+                    style={{ background: D.isDark ? withAlpha("#e2e8f0", 0.12) : withAlpha("#0f172a", 0.09) }}
+                >
+                    <div className="sd-dc-thumb" style={{ left: `${st.thumbL}%`, width: `${st.thumbW}%`, background: accent }} />
+                </div>
+                <span style={{ fontFamily: HERO_MONO, fontSize: 11.5, fontWeight: 600, letterSpacing: "0.04em", color: D.muted, fontVariantNumeric: "tabular-nums", minWidth: 64 }}>
+                    / {pad(count)}
+                </span>
+            </div>
+            )}
+        </div>
+    );
+});
+
 const PremiumDashboardHero = React.memo(function PremiumDashboardHero({ D, isCompact, breadthSnapshot, gainers, losers, allHighRsStocks, fiiDiiData, niftyPeData, macroSeries, macroExtras, onNavigate, userToken, onLogin }) {
     const highPct = Number(breadthSnapshot?.near_52w_high);
     const lowPct = Number(breadthSnapshot?.near_52w_low);
     const sma50Pct = Number(breadthSnapshot?.above_sma50);
     const sma200Pct = Number(breadthSnapshot?.above_sma200);
-    const heroMetrics = [
-        {
-            label: "Breadth",
-            breadth: [
-                { label: "52W High", value: Number.isFinite(highPct) ? `${highPct.toFixed(1)}%` : EMPTY_VALUE, color: highPct >= lowPct ? D.pos : D.text },
-                { label: "52W Low", value: Number.isFinite(lowPct) ? `${lowPct.toFixed(1)}%` : EMPTY_VALUE, color: lowPct > highPct ? D.neg : D.text },
-                { label: "Above 50D", value: Number.isFinite(sma50Pct) ? `${sma50Pct.toFixed(1)}%` : EMPTY_VALUE, color: sma50Pct >= 50 ? D.pos : D.neg },
-                { label: "Above 200D", value: Number.isFinite(sma200Pct) ? `${sma200Pct.toFixed(1)}%` : EMPTY_VALUE, color: sma200Pct >= 50 ? D.pos : D.neg },
-            ],
-        },
-        { label: "FII / DII Daily Flow", fiiDii: true },
-    ];
     const DD = useMemo(() => buildDashboardTheme(HERO_DARK_THEME_INPUT), []);
-    // Desktop shows the first row (P/E · Breadth · FII/DII); the six macro/metal/yield cards sit behind "View all".
-    const [showAllCards, setShowAllCards] = useState(false);
     const lenses = [
         { type: "screens", title: "Breadth", meta: `Market Participation`, action: "Market Breadth", onClick: () => onNavigate?.("technical", "breadth") },
         { type: "momentum", title: "TechLens", meta: `Identify leaders`, action: "Technical Screens", locked: true, onClick: () => (userToken ? onNavigate?.("technical", "screens") : onLogin?.()) },
@@ -2461,83 +2670,19 @@ const PremiumDashboardHero = React.memo(function PremiumDashboardHero({ D, isCom
                         })()}
                     </div>
                 )}
-                <div style={{
-                    display: "grid",
-                    gridTemplateColumns: isCompact
-                        ? "minmax(0, 1fr)"
-                        : "repeat(3, minmax(0, 1fr))",
-                    gap: isCompact ? 18 : 16,
-                    alignItems: "stretch",
-                }}>
-                    <NiftyPePanel D={D} isCompact={isCompact} data={niftyPeData} card={!isCompact} />
-
-                    {/* display: contents -> Breadth and FII/DII become direct grid items,
-                        so they sit in the same 3 equal columns as the macro cards below */}
-                    <div style={{ display: "contents" }}>
-                        {heroMetrics.map(metric => metric.breadth ? (
-                            <BreadthPanel key={metric.label} D={D} isCompact={isCompact} snapshot={breadthSnapshot} />
-                        ) : metric.fiiDii ? (
-                            <FiiDiiPanel key={metric.label} D={D} isCompact={isCompact} data={fiiDiiData} />
-                        ) : (
-                            <div key={metric.label} style={{
-                                minWidth: 0,
-                                width: "100%",
-                                maxWidth: "100%",
-                                boxSizing: "border-box",
-                                overflow: "hidden",
-                                borderRadius: 10,
-                                padding: isCompact ? "12px 12px" : "14px 14px",
-                                background: D.softFill,
-                                border: `1px solid ${D.panelBorder}`,
-                            }}>
-                                <div style={{ fontSize: 12, color: D.muted, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.11em", marginBottom: 7, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif" }}>{metric.label}</div>
-                                {(
-                                    <>
-                                        <div style={{
-                                            color: metric.color,
-                                            fontFamily: "'IBM Plex Mono', monospace",
-                                            fontSize: isCompact ? 16.5 : 18,
-                                            fontWeight: 800,
-                                            lineHeight: 1.2,
-                                            overflow: "hidden",
-                                            textOverflow: "ellipsis",
-                                            whiteSpace: "nowrap",
-                                        }}>{metric.value}</div>
-                                        <div style={{ color: D.subtext, fontSize: 13, marginTop: 6, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{metric.sub}</div>
-                                    </>
-                                )}
-                            </div>
-                        ))}
-                    </div>
-
-                    {/* USD/INR · Brent · DXY, then Gold · Silver · US 10Y: extra rows of the same 3-column grid (collapsed by default) */}
-                    {showAllCards && MACRO_CARDS.map(card => (
-                        <MacroPanel key={card.key} D={D} isCompact={isCompact} card={card} series={macroSeries?.[card.symbol]} extras={macroExtras?.[card.key]} gid={`${card.key}-d`} />
-                    ))}
-                </div>
-
-                <div style={{ display: "flex", justifyContent: "center", margin: "16px 0 4px" }}>
-                    <button
-                        type="button"
-                        aria-expanded={showAllCards}
-                        onClick={() => setShowAllCards(v => !v)}
-                        style={{
-                            display: "inline-flex", alignItems: "center", gap: 7, padding: "8px 16px", borderRadius: 999,
-                            border: `1px solid ${withAlpha(D.accent || "#2563eb", 0.32)}`,
-                            background: withAlpha(D.accent || "#2563eb", D.isDark ? 0.14 : 0.08),
-                            color: D.accent || "#2563eb", fontFamily: HERO_SANS, fontSize: 14, fontWeight: 700,
-                            cursor: "pointer", transition: "opacity 0.15s ease",
-                        }}
-                        onMouseEnter={e => { e.currentTarget.style.opacity = "0.85"; }}
-                        onMouseLeave={e => { e.currentTarget.style.opacity = "1"; }}
-                    >
-                        {showAllCards ? "Show less" : `View more`}
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"
-                            style={{ transform: showAllCards ? "rotate(180deg)" : "none", transition: "transform .2s ease" }}>
-                            <path d="M6 9l6 6 6-6" />
-                        </svg>
-                    </button>
-                </div>
+                <HeroDesktopCarousel
+                    D={D}
+                    items={[
+                        { key: "pe", label: "Nifty 50 P/E", node: <NiftyPePanel D={D} isCompact={false} data={niftyPeData} card /> },
+                        { key: "breadth", label: "Market Breadth", node: <BreadthPanel D={D} isCompact={false} snapshot={breadthSnapshot} /> },
+                        { key: "fiidii", label: "Institutional Flows", node: <FiiDiiPanel D={D} isCompact={false} data={fiiDiiData} /> },
+                        ...MACRO_CARDS.map(card => ({
+                            key: card.key,
+                            label: card.label,
+                            node: <MacroPanel D={D} isCompact={false} card={card} series={macroSeries?.[card.symbol]} extras={macroExtras?.[card.key]} gid={`${card.key}-d`} />,
+                        })),
+                    ]}
+                />
 
                 {lensGrid}
             </div>
@@ -2611,106 +2756,143 @@ const CORE_INDEX_KEYS = [
     "nifty_smallcap_250",
 ];
 
-function MiniSparkline({ values, positive, width = 120, height = 48 }) {
-    if (!values || values.length < 2) return <div style={{ width, height }} />;
+const IX_CSS = `
+.sd-ix-card{transition:transform .22s cubic-bezier(.2,.8,.2,1),box-shadow .22s ease,border-color .22s ease}
+.sd-ix-card:hover{transform:translateY(-2px)}
+@media (prefers-reduced-motion:reduce){.sd-ix-card{transition:none}.sd-ix-card:hover{transform:none}}
+`;
+
+// Premium sparkline: smooth stroke, soft area, dashed session-open reference,
+// and a glowing "now" dot. Path is stretched (non-scaling stroke) while the dot
+// is an HTML element so it stays perfectly round at any card width.
+function MiniSparkline({ values, tone, width = 216, height = 56, gid = "ix", D }) {
+    if (!values || values.length < 2) return <div style={{ width: "100%", height }} />;
     const min = Math.min(...values);
     const max = Math.max(...values);
-    const range = max - min || 1;
-    const pad = 4;
+    const flat = !(max - min > 0);
+    const padX = 3, padT = 7, padB = 6;
     const W = width, H = height;
-    const pts = values.map((v, i) => {
-        const x = pad + (i / (values.length - 1)) * (W - pad * 2);
-        const y = pad + (1 - (v - min) / range) * (H - pad * 2);
-        return `${x},${y}`;
-    });
-    const polyline = pts.join(" ");
-    // build fill area path
-    const firstX = pad;
-    const lastX = pad + (W - pad * 2);
-    const fillPath = `M${firstX},${H} L${pts[0]} L${polyline.split(" ").slice(1).join(" L")} L${lastX},${H} Z`;
-    const color = positive ? "#0ea67a" : "#ef4444";
-    const fillColor = positive ? "rgba(14,166,122,0.12)" : "rgba(239,68,68,0.10)";
+    const xOf = i => padX + (i / (values.length - 1)) * (W - padX * 2);
+    const yOf = v => (flat ? H / 2 : padT + (1 - (v - min) / (max - min)) * (H - padT - padB));
+    const pts = values.map((v, i) => [xOf(i), yOf(v)]);
+    const line = macroSmoothPath(pts);
+    const area = `${line} L${pts[pts.length - 1][0].toFixed(1)},${H} L${pts[0][0].toFixed(1)},${H} Z`;
+    const last = pts[pts.length - 1];
+    const baseY = yOf(values[0]);
+    const surface = D.panelBg;
+    const id = `ixg-${gid}`;
     return (
-        <svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" style={{ display: "block" }}>
-            <defs>
-                <linearGradient id={`sg-${positive ? "p" : "n"}`} x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor={color} stopOpacity="0.25" />
-                    <stop offset="100%" stopColor={color} stopOpacity="0.02" />
-                </linearGradient>
-            </defs>
-            <path d={fillPath} fill={`url(#sg-${positive ? "p" : "n"})`} />
-            <polyline
-                points={polyline}
-                fill="none"
-                stroke={color}
-                strokeWidth="1.5"
-                strokeLinejoin="round"
-                strokeLinecap="round"
-            />
-        </svg>
+        <div style={{ position: "relative", width: "100%", height: H }}>
+            <svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" style={{ display: "block", overflow: "visible" }} aria-hidden="true">
+                <defs>
+                    <linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor={tone} stopOpacity={D.isDark ? 0.30 : 0.22} />
+                        <stop offset="100%" stopColor={tone} stopOpacity="0" />
+                    </linearGradient>
+                </defs>
+                {!flat && <line x1={padX} x2={W - padX} y1={baseY} y2={baseY} stroke={D.isDark ? "rgba(226,232,240,0.16)" : "rgba(15,23,42,0.13)"} strokeWidth="1" strokeDasharray="3 4" vectorEffect="non-scaling-stroke" />}
+                <path d={area} fill={`url(#${id})`} />
+                <path d={line} fill="none" stroke={tone} strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+            </svg>
+            <span aria-hidden="true" style={{
+                position: "absolute",
+                left: `${(last[0] / W) * 100}%`,
+                top: last[1],
+                width: 9, height: 9, marginLeft: -4.5, marginTop: -4.5, borderRadius: "50%",
+                background: tone,
+                border: `2px solid ${surface}`,
+                boxShadow: `0 0 0 3px ${withAlpha(tone, 0.20)}`,
+            }} />
+        </div>
     );
 }
 
-function IndexCard({ T, label, value, changePct, sparkData, compact = false }) {
-    const isPos = changePct >= 0;
-    const color = isPos ? (T.pos || "#0ea67a") : (T.neg || "#ef4444");
+function IndexCard({ T, label, value, prevValue, changePct, sparkData, compact = false, gid }) {
+    const has = changePct != null && Number.isFinite(changePct);
+    const isPos = has ? changePct >= 0 : true;
+    const posC = T.pos || "#0e7a53";
+    const negC = T.neg || "#c23b3b";
+    const tone = !has ? T.muted : isPos ? posC : negC;
+    const cur = Number(value);
+    const prev = Number(prevValue);
+    const pts = has && Number.isFinite(cur) && Number.isFinite(prev) ? cur - prev : null;
+    const fmt2 = n => Number(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const sp = Array.isArray(sparkData) && sparkData.length > 1 ? sparkData : null;
+    const periodPct = sp && sp[0] ? ((sp[sp.length - 1] - sp[0]) / sp[0]) * 100 : null;
+    const periodTone = periodPct == null ? T.muted : periodPct >= 0 ? posC : negC;
+    const arrow = (
+        <svg width="9" height="9" viewBox="0 0 10 10" aria-hidden="true" style={{ transform: isPos ? "none" : "rotate(180deg)", flex: "none" }}>
+            <path d="M5 1.5L9 8H1L5 1.5Z" fill="currentColor" />
+        </svg>
+    );
     return (
-        <div style={{
+        <div className="sd-ix-card" style={{
+            position: "relative",
             display: "flex",
             flexDirection: "column",
-            padding: compact ? "12px 0" : "14px 0",
             gap: compact ? 10 : 12,
-        }}>
-            <div style={{ minWidth: 0 }}>
-                <div style={{
-                    fontSize: 12.5,
-                    color: T.muted,
-                    marginBottom: 5,
-                    whiteSpace: "nowrap",
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    textTransform: "uppercase",
-                    letterSpacing: "0.10em",
-                    fontWeight: 800,
-                    fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
+            minWidth: 0,
+            height: "100%",
+            boxSizing: "border-box",
+            overflow: "hidden",
+            padding: compact ? "16px 16px 14px" : "18px 18px 15px",
+            borderRadius: 14,
+            border: `1px solid ${T.panelBorder}`,
+            background: `linear-gradient(180deg, ${withAlpha(tone, T.isDark ? 0.10 : 0.055)} 0%, ${T.panelBg} 58%)`,
+            boxShadow: T.isDark
+                ? "0 8px 20px rgba(0,0,0,0.28)"
+                : "0 1px 2px rgba(15,23,42,0.04), 0 10px 24px -14px rgba(15,23,42,0.22)",
+        }}
+            onMouseEnter={e => { e.currentTarget.style.boxShadow = T.isDark ? "0 14px 28px rgba(0,0,0,0.40)" : "0 2px 4px rgba(15,23,42,0.05), 0 18px 32px -14px rgba(15,23,42,0.30)"; e.currentTarget.style.borderColor = withAlpha(tone, 0.34); }}
+            onMouseLeave={e => { e.currentTarget.style.boxShadow = T.isDark ? "0 8px 20px rgba(0,0,0,0.28)" : "0 1px 2px rgba(15,23,42,0.04), 0 10px 24px -14px rgba(15,23,42,0.22)"; e.currentTarget.style.borderColor = T.panelBorder; }}
+        >
+            <div aria-hidden="true" style={{ position: "absolute", top: 0, left: 18, right: 18, height: 2, borderRadius: "0 0 2px 2px", background: withAlpha(tone, T.isDark ? 0.75 : 0.6) }} />
+
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, minHeight: 24 }}>
+                <span title={label} style={{
+                    minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+                    fontSize: 14, fontWeight: 700, letterSpacing: "-0.01em", color: T.text, fontFamily: HERO_SANS,
+                }}>{label}</span>
+                <span style={{
+                    flex: "none", display: "inline-flex", alignItems: "center", gap: 5,
+                    padding: "3px 8px", borderRadius: 999,
+                    fontSize: 12, fontWeight: 700, color: tone, fontFamily: HERO_MONO, fontVariantNumeric: "tabular-nums",
+                    background: withAlpha(tone, T.isDark ? 0.16 : 0.09),
+                    border: `1px solid ${withAlpha(tone, 0.18)}`,
                 }}>
-                    {label}
+                    {has && arrow}
+                    {has ? `${Math.abs(changePct).toFixed(2)}%` : EMPTY_VALUE}
+                </span>
+            </div>
+
+            <div>
+                <div style={{
+                    fontSize: compact ? 23 : 26, fontWeight: 700, lineHeight: 1.1, color: T.text,
+                    fontFamily: HERO_MONO, letterSpacing: "-0.035em", fontVariantNumeric: "tabular-nums",
+                    whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
+                }}>
+                    {Number.isFinite(cur) ? fmt2(cur) : EMPTY_VALUE}
                 </div>
-                <div style={{
-                    fontSize: compact ? 18 : 20,
-                    fontWeight: 700,
-                    color: T.text,
-                    fontFamily: "'IBM Plex Mono', monospace",
-                    letterSpacing: "-0.03em",
-                    fontVariantNumeric: "tabular-nums",
-                }}>
-                    {value != null ? Number(value).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : EMPTY_VALUE}
-                </div>
-                <div style={{
-                    fontSize: compact ? 13 : 13.5,
-                    fontWeight: 700,
-                    color,
-                    marginTop: 7,
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 5,
-                    padding: "4px 8px",
-                    borderRadius: 999,
-                    background: isPos ? T.posSoft : T.negSoft,
-                    border: `1px solid ${withAlpha(color, 0.16)}`,
-                }}>
-                    <span>{isPos ? "+" : "-"}</span>
-                    <span>{changePct != null ? `${Math.abs(changePct).toFixed(2)}%` : EMPTY_VALUE}</span>
+                <div style={{ marginTop: 6, display: "flex", alignItems: "baseline", gap: 6, fontFamily: HERO_MONO, fontSize: 12, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
+                    <span style={{ color: tone, fontWeight: 700 }}>{pts == null ? EMPTY_VALUE : `${pts >= 0 ? "+" : "\u2212"}${fmt2(Math.abs(pts))}`}</span>
+                    <span style={{ color: T.muted, fontWeight: 600, letterSpacing: "0.06em", fontSize: 10.5 }}>1D</span>
                 </div>
             </div>
-            <div style={{
-                width: "100%",
-                padding: compact ? "7px 7px 5px" : "8px 8px 6px",
-                borderRadius: 16,
-                background: T.softFill,
-                border: `1px solid ${T.panelBorder}`,
-            }}>
-                <MiniSparkline values={sparkData} positive={isPos} width={compact ? 190 : 216} height={compact ? 42 : 48} />
+
+            <div style={{ marginTop: "auto" }}>
+                <MiniSparkline values={sp} tone={tone} height={compact ? 48 : 56} gid={gid} D={T} />
+                <div style={{
+                    marginTop: 10, paddingTop: 9, display: "flex", alignItems: "center", justifyContent: "space-between",
+                    borderTop: `1px solid ${T.isDark ? "rgba(226,232,240,0.08)" : "rgba(15,23,42,0.06)"}`,
+                    fontFamily: HERO_MONO, fontSize: 11, fontVariantNumeric: "tabular-nums",
+                }}>
+                    <span style={{ color: T.muted, fontWeight: 700, letterSpacing: "0.10em", textTransform: "uppercase", fontFamily: HERO_SANS, fontSize: 10.5 }}>
+                        {sp ? `${sp.length}D trend` : "Trend"}
+                    </span>
+                    <span style={{ color: periodTone, fontWeight: 700 }}>
+                        {periodPct == null ? EMPTY_VALUE : `${periodPct >= 0 ? "+" : "\u2212"}${Math.abs(periodPct).toFixed(2)}%`}
+                    </span>
+                </div>
             </div>
         </div>
     );
@@ -2791,102 +2973,90 @@ function MarketOverview({ T, userToken, isCompact, isTablet, isSideBySide = fals
 
     const activeIndices = activeIndexTab === "core" ? coreIndices : sectoralIndices;
 
+    const asOfLabel = (() => {
+        const raw = latest?.date ? String(latest.date).slice(0, 10) : "";
+        if (!raw) return "";
+        try {
+            const d = new Date(`${raw}T00:00:00`);
+            if (!Number.isNaN(d.getTime())) return `${d.toLocaleDateString("en-IN", { weekday: "short" })}, ${macroDateLabel(raw)}`;
+        } catch { /* fall through */ }
+        return macroDateLabel(raw);
+    })();
+
+    const items = useMemo(() => activeIndices.map(idx => ({
+        key: idx.key,
+        label: idx.label,
+        node: (
+            <IndexCard
+                T={T}
+                gid={idx.key}
+                label={idx.label}
+                value={latest?.[idx.key]}
+                prevValue={prev?.[idx.key]}
+                changePct={changePct(idx.key)}
+                sparkData={sparkFor(idx.key)}
+                compact={isCompact}
+            />
+        ),
+    })), [activeIndices, latest, prev, chrono, isCompact, T]); // eslint-disable-line react-hooks/exhaustive-deps
+
     return (
-        <SectionCard T={T} style={{ padding: isCompact ? 18 : 22, marginBottom: isSideBySide ? 0 : undefined, ...style }}>
+        <SectionCard T={T} style={{ padding: isCompact ? 18 : 24, marginBottom: isSideBySide ? 0 : undefined, ...style }}>
+            <style>{IX_CSS}</style>
             <div style={{
                 display: "flex",
-                alignItems: isCompact ? "flex-start" : "center",
+                alignItems: isCompact ? "flex-start" : "flex-end",
                 justifyContent: "space-between",
-                marginBottom: 10,
+                marginBottom: 16,
                 gap: 12,
                 flexWrap: "wrap",
             }}>
                 <div>
-                    <div style={{
-                        fontSize: 16.5,
-                        fontWeight: 700,
-                        letterSpacing: "-0.01em",
-                        color: T.text,
-                        fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
-                    }}>Indices</div>
-                    <div style={{
-                        fontSize: isCompact ? 19 : 23,
-                        fontWeight: 700,
-                        color: T.text,
-                        marginTop: 6,
-                        letterSpacing: "-0.04em",
-                    }}>
-                    </div>
+                    <div style={{ fontSize: 16.5, fontWeight: 700, letterSpacing: "-0.01em", color: T.text, fontFamily: HERO_SANS }}>Indices</div>
+                    <div style={{ fontSize: 13, color: T.subtext || T.muted, marginTop: 3, fontFamily: HERO_SANS }}>1-day move with 15-session trend</div>
                 </div>
-                {/*<span style={{*/}
-                {/*    fontSize: 15.5,*/}
-                {/*    color: T.muted,*/}
-                {/*    padding: "8px 12px",*/}
-                {/*    borderRadius: 999,*/}
-                {/*    background: T.pillBg,*/}
-                {/*    border: `1px solid ${T.pillBorder}`,*/}
-                {/*    fontFamily: "'IBM Plex Mono', monospace",*/}
-                {/*}}>1D returns with 15-session trend</span>*/}
+                {asOfLabel && (
+                    <span style={{
+                        display: "inline-flex", alignItems: "center", gap: 8, padding: "6px 12px", borderRadius: 999,
+                        border: `1px solid ${T.panelBorder}`, background: T.panelBg, boxShadow: T.shadowMd,
+                        fontSize: 12, fontWeight: 600, color: T.text, fontFamily: HERO_SANS, whiteSpace: "nowrap",
+                    }}>
+                        <span aria-hidden="true" style={{ width: 6, height: 6, borderRadius: "50%", background: T.accent }} />
+                        <span style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase", color: T.muted }}>As of</span>
+                        {asOfLabel}
+                    </span>
+                )}
             </div>
 
-            <TabBar T={T} style={{ marginBottom: 16, flexWrap: "wrap" }}>
+            <TabBar T={T} style={{ marginBottom: 20, flexWrap: "wrap" }}>
                 <TabButton T={T} active={activeIndexTab === "core"} label="Core Indices" count={coreIndices.length} onClick={() => setActiveIndexTab("core")} />
                 <TabButton T={T} active={activeIndexTab === "sectoral"} label="Sectoral Indices" count={sectoralIndices.length} onClick={() => setActiveIndexTab("sectoral")} />
             </TabBar>
 
             {loading ? (
-                <div style={{ display: "flex", gap: 14, marginTop: 8, overflow: "hidden" }}>
-                    {[...Array(isCompact ? 3 : 5)].map((_, i) => (
-                        <Skeleton key={i} T={T} h={112} style={{ borderRadius: 18, flex: `0 0 ${isCompact ? 220 : 250}px` }} />
+                <div style={{ display: "flex", gap: 16, overflow: "hidden" }}>
+                    {[...Array(isCompact ? 2 : 5)].map((_, i) => (
+                        <Skeleton key={i} T={T} h={isCompact ? 214 : 232} style={{ borderRadius: 14, flex: `0 0 ${isCompact ? 226 : 244}px` }} />
                     ))}
                 </div>
             ) : visibleMeta.length === 0 ? (
                 <div style={{ padding: "24px 0", textAlign: "center", color: T.muted, fontSize: 17 }}>
                     No index data available
                 </div>
-            ) : (
-                <div style={{
-                    border: `1px solid ${T.panelBorder}`,
-                    borderRadius: 22,
-                    background: T.pillBg,
-                    padding: 16,
-                }}>
-                    <div style={{
-                        display: "flex",
-                        gap: 14,
-                        overflowX: "auto",
-                        overflowY: "hidden",
-                        scrollSnapType: "x proximity",
-                        WebkitOverflowScrolling: "touch",
-                        paddingBottom: 4,
-                        marginBottom: -4,
-                    }}>
-                        {activeIndices.map(idx => (
-                            <div key={idx.key} style={{
-                                border: `1px solid ${T.panelBorder}`,
-                                borderRadius: 14,
-                                background: withAlpha(T.surface, T.isDark ? 0.72 : 0.82),
-                                padding: "0 16px",
-                                flex: `0 0 ${isCompact ? 226 : 254}px`,
-                                scrollSnapAlign: "start",
-                            }}>
-                                <IndexCard
-                                    T={T}
-                                    label={idx.label}
-                                    value={latest[idx.key]}
-                                    changePct={changePct(idx.key)}
-                                    sparkData={sparkFor(idx.key)}
-                                    compact={isCompact}
-                                />
-                            </div>
-                        ))}
-                    </div>
-                    {!activeIndices.length && (
-                        <div style={{ padding: "20px 4px 4px", textAlign: "center", color: T.muted, fontSize: 15.5 }}>
-                            No indices available in this group
-                        </div>
-                    )}
+            ) : items.length === 0 ? (
+                <div style={{ padding: "20px 4px 4px", textAlign: "center", color: T.muted, fontSize: 15.5 }}>
+                    No indices available in this group
                 </div>
+            ) : (
+                <HeroDesktopCarousel
+                    key={activeIndexTab}
+                    D={T}
+                    items={items}
+                    cardMin={isCompact ? 200 : 236}
+                    maxPerView={5}
+                    fadeBg={T.panelBg}
+                    ariaLabel={activeIndexTab === "core" ? "Core indices" : "Sectoral indices"}
+                />
             )}
         </SectionCard>
     );
@@ -4467,52 +4637,34 @@ function LeadershipScreenCard({ T, userToken, isCompact, onNavigate, config, onL
     );
 }
 
-// Screens up to and including High Tight Flag are always visible; everything
-// after it sits behind a "View more" toggle. Collapsed cards are not mounted,
-// so their Supabase fetches only fire once the user expands the section.
-const LEADERSHIP_VISIBLE_COUNT = 1; // High Tight Flag is the last always-visible screen
-
-function LeadershipScreenCards({ T, userToken, isCompact, onNavigate, onLogin }) {
-    const [expanded, setExpanded] = useState(false);
-    const accent = T.accent || "#2563eb";
-    const visibleConfigs = LEADERSHIP_SCREEN_CONFIGS.slice(0, LEADERSHIP_VISIBLE_COUNT);
-    const extraConfigs = LEADERSHIP_SCREEN_CONFIGS.slice(LEADERSHIP_VISIBLE_COUNT);
-    const renderCard = config => (
-        <LeadershipScreenCard key={config.key} T={T} userToken={userToken} isCompact={isCompact} onNavigate={onNavigate} config={config} onLogin={onLogin} />
-    );
+// Trend Template Filter + every pattern screen (High Tight Flag, VCP, Weekly
+// Tight Base, Pullback to 50DMA, ...) sit in one swipeable row, two cards per
+// view on desktop with the next one peeking in. Cards are mounted lazily: a
+// screen only fetches its data once it is visible or next in line, so the old
+// "View more" gate's saving on Supabase calls is kept.
+function LeadershipCarousel({ T, userToken, isCompact, onNavigate, onLogin }) {
+    const items = useMemo(() => [
+        {
+            key: "trend-template",
+            label: "Trend Template Filter",
+            node: <TrendTemplateCard T={T} userToken={userToken} isCompact={isCompact} onNavigate={onNavigate} onLogin={onLogin} />,
+        },
+        ...LEADERSHIP_SCREEN_CONFIGS.map(config => ({
+            key: config.key,
+            label: config.title,
+            node: <LeadershipScreenCard T={T} userToken={userToken} isCompact={isCompact} onNavigate={onNavigate} config={config} onLogin={onLogin} />,
+        })),
+    ], [T, userToken, isCompact, onNavigate, onLogin]);
     return (
-        <>
-            {visibleConfigs.map(renderCard)}
-            {expanded && extraConfigs.map(renderCard)}
-            {extraConfigs.length > 0 && (
-                <div style={{ gridColumn: "1 / -1", display: "flex", justifyContent: "center" }}>
-                    <button
-                        type="button"
-                        aria-expanded={expanded}
-                        onClick={() => setExpanded(v => !v)}
-                        style={{
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: 6,
-                            padding: "8px 18px",
-                            borderRadius: 999,
-                            border: `1px solid ${withAlpha(accent, 0.32)}`,
-                            background: withAlpha(accent, T.isDark ? 0.14 : 0.08),
-                            color: accent,
-                            fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
-                            fontSize: 14,
-                            fontWeight: 700,
-                            cursor: "pointer",
-                            transition: "opacity 0.15s ease",
-                        }}
-                        onMouseEnter={e => (e.currentTarget.style.opacity = "0.85")}
-                        onMouseLeave={e => (e.currentTarget.style.opacity = "1")}
-                    >
-                        {expanded ? "View less \u2191" : "View more \u2193"}
-                    </button>
-                </div>
-            )}
-        </>
+        <HeroDesktopCarousel
+            D={T}
+            items={items}
+            lazy
+            cardMin={isCompact ? 300 : 500}
+            maxPerView={isCompact ? 1 : 2}
+            peek={isCompact ? 0.1 : 0.2}
+            ariaLabel="Trend template and pattern screens"
+        />
     );
 }
 
@@ -6300,26 +6452,10 @@ export default function StockDashboard({ T, userToken, onLogin, onNavigate }) {
                     Weekly Tight Base, and Pullback to 50DMA — shown regardless of
                     which mobile tab (pulse/movers/leaders) is active, since these
                     aren't part of the tabbed panels above. Now that each card's
-                    table is down to a handful of columns, pair two cards per row
-                    on desktop instead of stacking every card full-width. */}
-                <div style={{
-                    minWidth: 0,
-                    display: isCompact ? "flex" : "grid",
-                    flexDirection: isCompact ? "column" : undefined,
-                    gridTemplateColumns: isCompact ? undefined : "minmax(0, 1fr) minmax(0, 1fr)",
-                    gap: isCompact ? 14 : 18,
-                    // On mobile this is a column flex container, where align-items
-                    // governs the CROSS axis (width) — "start" there means "shrink
-                    // each card to its content width" instead of stretching to fill
-                    // the row, which let wide tables push their card past the
-                    // viewport instead of scrolling internally. On desktop this is a
-                    // CSS grid, where align-items only affects the row's vertical
-                    // axis (items already stretch to fill their column via the grid
-                    // default justify-items: stretch), so "start" is safe there.
-                    alignItems: isCompact ? "stretch" : "start",
-                }}>
-                    <TrendTemplateCard T={D} userToken={userToken} isCompact={isCompact} onNavigate={onNavigate} onLogin={onLogin} />
-                    <LeadershipScreenCards T={D} userToken={userToken} isCompact={isCompact} onNavigate={onNavigate} onLogin={onLogin} />
+                    table is down to a handful of columns, scroll them horizontally,
+                    two per view on desktop, instead of stacking or a View more toggle. */}
+                <div style={{ minWidth: 0 }}>
+                    <LeadershipCarousel T={D} userToken={userToken} isCompact={isCompact} onNavigate={onNavigate} onLogin={onLogin} />
                 </div>
                 </LeadershipPanel>
 
