@@ -2422,6 +2422,19 @@ td { padding:9px 13px; font-size:13px; white-space:nowrap; color:${T.text}; }
   .jd-m:nth-last-child(-n+2) { border-bottom: 0; }
 }
 
+.pf-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 1px; background: ${T.border}; }
+.pf-cell { background: ${T.card}; padding: 18px 22px; min-width: 0; }
+.pf-val { font-size: 20px; font-weight: 700; letter-spacing: -.02em; white-space: nowrap; }
+.pf-table th { text-transform: none !important; letter-spacing: 0 !important; font-size: 12px !important; font-weight: 600 !important; }
+.pf-table td { font-size: 13px; }
+.pf-table tfoot td { font-size: 12.5px !important; }
+@media (max-width: 640px) {
+  .pf-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pf-cell { padding: 14px 14px; }
+  .pf-val { font-size: 16px; }
+  .pf-cell:last-child:nth-child(odd) { grid-column: 1 / -1; }
+}
+
 .form-row { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px; }
 .form-divider { font-size:10px; text-transform:uppercase; letter-spacing:.07em; color:${T.muted}; margin:16px 0 10px; font-weight:700; display:flex; align-items:center; gap:8px; }
 .form-divider::after { content:''; flex:1; height:1px; background:${T.border}; }
@@ -5980,14 +5993,15 @@ function Portfolio({ trades, T, session, embedded = false }) {
                     squeezed on narrow/mobile viewports, matching the table's
                     own overflow-x pattern below. */}
                 {rows.length > 0 && (() => {
-                    const sg = v => `${v >= 0 ? "+" : "\u2212"}\u20B9${inr(Math.abs(v))}`;
+                    const f0 = v => Math.abs(v).toLocaleString("en-IN", { maximumFractionDigits: 0 });
+                    const sg = v => `${v >= 0 ? "+" : "\u2212"}\u20B9${f0(v)}`;
                     const top = rows.reduce((m, x) => (x.alloc ?? 0) > (m?.alloc ?? -1) ? x : m, null);
                     const palette = [T.accent, "#3b6ea5", "#6f93bd", "#9db6d3", "#c3d1e2", T.muted];
                     const segs = [...rows].filter(x => (x.alloc ?? 0) > 0).sort((x, y) => y.alloc - x.alloc);
                     const shown = segs.slice(0, 5), rest = segs.slice(5).reduce((a, x) => a + x.alloc, 0);
                     const cards = [
-                        { label: "Portfolio value", value: "\u20B9" + inr(totalCurrent), color: T.text },
-                        { label: "Invested", value: "\u20B9" + inr(totalInvested), color: T.text },
+                        { label: "Portfolio value", value: "\u20B9" + f0(totalCurrent), color: T.text },
+                        { label: "Invested", value: "\u20B9" + f0(totalInvested), color: T.text },
                         ...(hasDayData ? [{
                             label: "Today's P&L",
                             value: sg(totalDayPnl),
@@ -6011,17 +6025,11 @@ function Portfolio({ trades, T, session, embedded = false }) {
                             marginBottom: 16,
                             boxShadow: `0 1px 2px ${T.shadow}`,
                         }}>
-                            <div style={{ display: "flex", overflowX: "auto", overflowY: "hidden", WebkitOverflowScrolling: "touch", touchAction: "pan-x" }}>
+                            <div className="pf-strip">
                                 {cards.map((c, idx) => (
-                                    <div key={c.label} style={{
-                                        padding: "18px 22px",
-                                        borderRight: idx < cards.length - 1 ? `1px solid ${T.border}` : "none",
-                                        flex: "1 0 170px",
-                                        minWidth: 170,
-                                        whiteSpace: "nowrap",
-                                    }}>
-                                        <div style={{ fontSize: 12, fontWeight: 500, color: T.subtext, marginBottom: 6 }}>{c.label}</div>
-                                        <div style={{ ...mono, fontSize: 20, fontWeight: 700, letterSpacing: "-.02em", color: c.color }}>{c.value}</div>
+                                    <div key={c.label} className="pf-cell">
+                                        <div style={{ fontSize: 12, fontWeight: 500, color: T.subtext, marginBottom: 6, whiteSpace: "nowrap" }}>{c.label}</div>
+                                        <div style={{ ...mono, color: c.color }} className="pf-val">{c.value}</div>
                                         {c.sub && (
                                             <div style={{ fontSize: 12, fontWeight: 600, color: c.subNeutral ? T.subtext : c.color, marginTop: 3 }}>{c.sub}</div>
                                         )}
@@ -6065,7 +6073,7 @@ function Portfolio({ trades, T, session, embedded = false }) {
                         boxShadow: `0 1px 2px ${T.shadow}`,
                     }}>
                         <div style={{ overflowX: "auto", overflowY: "hidden", WebkitOverflowScrolling: "touch", touchAction: "pan-x" }}>
-                            <table style={{ width: "100%", borderCollapse: "separate", borderSpacing: 0, minWidth: 920 }}>
+                            <table className="pf-table" style={{ width: "100%", borderCollapse: "separate", borderSpacing: 0, minWidth: 920 }}>
                                 <thead>
                                     <tr>
                                         {["Symbol", "Company", "LTP", "Avg cost", "Qty", "Market value", "Unrealised P&L", "Weight"].map((label, idx) => (
