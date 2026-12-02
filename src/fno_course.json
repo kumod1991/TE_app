@@ -1,0 +1,4558 @@
+{
+ "catalog_add": {
+  "section": {
+   "id": "fno",
+   "title": "Learn Futures & Options",
+   "subtitle": "From your first futures contract to hedged, risk-managed option strategies, in {n} lessons across four levels.",
+   "footer": "Educational content only, not investment advice. TradeEdge is not SEBI registered. Derivatives carry a high risk of loss. Verify lot sizes, expiries and rules on NSE before trading."
+  },
+  "groups": [
+   {
+    "id": "fno-l1",
+    "sectionId": "fno",
+    "title": "Level 1 · Foundations",
+    "color": "#0891b2",
+    "unit": [
+     "track",
+     "tracks"
+    ]
+   },
+   {
+    "id": "fno-l2",
+    "sectionId": "fno",
+    "title": "Level 2 · Options core",
+    "color": "#7c3aed",
+    "unit": [
+     "track",
+     "tracks"
+    ]
+   },
+   {
+    "id": "fno-l3",
+    "sectionId": "fno",
+    "title": "Level 3 · Strategies",
+    "color": "#059669",
+    "unit": [
+     "track",
+     "tracks"
+    ]
+   },
+   {
+    "id": "fno-l4",
+    "sectionId": "fno",
+    "title": "Level 4 · Advanced",
+    "color": "#ea580c",
+    "unit": [
+     "track",
+     "tracks"
+    ]
+   }
+  ],
+  "tracks": [
+   {
+    "id": "fno-a",
+    "groupId": "fno-l1",
+    "title": "Derivatives from Zero",
+    "sectionId": "fno",
+    "lessons": [
+     {
+      "id": "fno-a1",
+      "title": "What is a derivative?",
+      "summary": "A derivative is a contract whose value comes from something else. You already use the idea in everyday life.",
+      "minutes": 7
+     },
+     {
+      "id": "fno-a2",
+      "title": "Why F&O exists: hedge, speculate, arbitrage",
+      "summary": "Every F&O trade serves one of three purposes. Knowing which one you are doing keeps you honest.",
+      "minutes": 8
+     },
+     {
+      "id": "fno-a3",
+      "title": "How the F&O market works in India",
+      "summary": "Exchanges, clearing corporations, brokers, expiry cycles and trading hours, explained in one place.",
+      "minutes": 9
+     },
+     {
+      "id": "fno-a4",
+      "title": "Reading a contract: names, lots and notional value",
+      "summary": "Learn to decode a contract name, calculate what one lot really controls and avoid the beginner’s “it’s only ₹7,000” trap.",
+      "minutes": 8
+     }
+    ]
+   },
+   {
+    "id": "fno-b",
+    "groupId": "fno-l1",
+    "title": "Futures",
+    "sectionId": "fno",
+    "lessons": [
+     {
+      "id": "fno-b1",
+      "title": "What is a futures contract?",
+      "summary": "A standardised agreement to buy or sell at a fixed price on a fixed date, and how its profit and loss work.",
+      "minutes": 8
+     },
+     {
+      "id": "fno-b2",
+      "title": "Margin and leverage",
+      "summary": "Margin is a deposit, not a fee. Leverage multiplies both outcomes, and the arithmetic is unforgiving.",
+      "minutes": 9
+     },
+     {
+      "id": "fno-b3",
+      "title": "Mark-to-market, settlement and rollover",
+      "summary": "Your futures profit or loss is settled in cash every day. Here is what happens daily and at expiry, including physical delivery.",
+      "minutes": 9
+     },
+     {
+      "id": "fno-b4",
+      "title": "Futures pricing: cost of carry",
+      "summary": "Why futures trade at a premium to spot, what that premium means and why it vanishes at expiry.",
+      "minutes": 8
+     }
+    ]
+   },
+   {
+    "id": "fno-c",
+    "groupId": "fno-l2",
+    "title": "Options Basics",
+    "sectionId": "fno",
+    "lessons": [
+     {
+      "id": "fno-c1",
+      "title": "Calls and puts in plain English",
+      "summary": "An option gives the buyer a right, not a duty. Four positions cover everything you will ever trade.",
+      "minutes": 8
+     },
+     {
+      "id": "fno-c2",
+      "title": "Strike, expiry, premium and moneyness",
+      "summary": "ITM, ATM and OTM decide how much of the premium is real value and how much is hope.",
+      "minutes": 8
+     },
+     {
+      "id": "fno-c3",
+      "title": "Payoff at expiry: option buyers",
+      "summary": "Learn to draw the profit and loss of a long call and a long put at expiry and find the breakeven.",
+      "minutes": 9
+     },
+     {
+      "id": "fno-c4",
+      "title": "Selling options: the other side of the trade",
+      "summary": "Sellers collect premium and win often, but the losses can be much larger than the gains. Understand why before you ever sell.",
+      "minutes": 9
+     }
+    ]
+   },
+   {
+    "id": "fno-d",
+    "groupId": "fno-l2",
+    "title": "How Options Are Priced",
+    "sectionId": "fno",
+    "lessons": [
+     {
+      "id": "fno-d1",
+      "title": "Intrinsic value and time value",
+      "summary": "Every option premium is two things added together. Learn to split them and you will stop overpaying.",
+      "minutes": 7
+     },
+     {
+      "id": "fno-d2",
+      "title": "What moves an option’s price",
+      "summary": "Five inputs drive the premium. Two of them are ignored by most beginners and cause most surprises.",
+      "minutes": 9
+     },
+     {
+      "id": "fno-d3",
+      "title": "Implied volatility and India VIX",
+      "summary": "Volatility is the single most important number in options. Learn what IV and the VIX tell you, and what they do not.",
+      "minutes": 9
+     }
+    ]
+   },
+   {
+    "id": "fno-e",
+    "groupId": "fno-l2",
+    "title": "The Greeks",
+    "sectionId": "fno",
+    "lessons": [
+     {
+      "id": "fno-e1",
+      "title": "Delta: how much the option moves",
+      "summary": "Delta converts an index move into an option move, and tells you how directional a position really is.",
+      "minutes": 8
+     },
+     {
+      "id": "fno-e2",
+      "title": "Gamma and theta: acceleration and decay",
+      "summary": "Gamma changes your delta, theta charges rent. Together they explain why expiry-day options behave so wildly.",
+      "minutes": 9
+     },
+     {
+      "id": "fno-e3",
+      "title": "Vega and rho: volatility and interest rates",
+      "summary": "Vega is how much the premium changes when IV changes by one point. It explains why options lose value after events.",
+      "minutes": 8
+     },
+     {
+      "id": "fno-e4",
+      "title": "Reading the Greeks together",
+      "summary": "Greeks add up across legs. A short list of numbers tells you what any position is really betting on.",
+      "minutes": 8
+     }
+    ]
+   },
+   {
+    "id": "fno-f",
+    "groupId": "fno-l3",
+    "title": "Directional Strategies",
+    "sectionId": "fno",
+    "lessons": [
+     {
+      "id": "fno-f1",
+      "title": "Buying options: when it works and the odds",
+      "summary": "Option buying needs direction, magnitude and timing to all line up. Here is a framework that respects that.",
+      "minutes": 9
+     },
+     {
+      "id": "fno-f2",
+      "title": "Debit spreads: bull call and bear put",
+      "summary": "Cut the cost and the time decay of buying options by selling a further strike against it.",
+      "minutes": 9
+     },
+     {
+      "id": "fno-f3",
+      "title": "Credit spreads: bull put and bear call",
+      "summary": "Earn premium with a hard limit on the loss. The maths of the required win rate is the key insight.",
+      "minutes": 10
+     }
+    ]
+   },
+   {
+    "id": "fno-g",
+    "groupId": "fno-l3",
+    "title": "Volatility and Range Strategies",
+    "sectionId": "fno",
+    "lessons": [
+     {
+      "id": "fno-g1",
+      "title": "Straddles and strangles",
+      "summary": "Trade the size of the move instead of its direction, and learn why the implied move is the bar you must beat.",
+      "minutes": 9
+     },
+     {
+      "id": "fno-g2",
+      "title": "Iron condor and iron butterfly",
+      "summary": "A range-bound strategy with defined risk on both sides, plus a clear set of rules for managing it.",
+      "minutes": 10
+     },
+     {
+      "id": "fno-g3",
+      "title": "Calendar, diagonal and ratio spreads",
+      "summary": "Spreads across expiries and uneven quantities offer subtle edges and subtle traps. Know the rules before using them.",
+      "minutes": 9
+     }
+    ]
+   },
+   {
+    "id": "fno-h",
+    "groupId": "fno-l3",
+    "title": "Hedging, Income and Arbitrage",
+    "sectionId": "fno",
+    "lessons": [
+     {
+      "id": "fno-h1",
+      "title": "Hedging a portfolio with index futures",
+      "summary": "Protect a stock portfolio from a market fall without selling your holdings. Includes the lots calculation.",
+      "minutes": 10
+     },
+     {
+      "id": "fno-h2",
+      "title": "Protective puts, collars and covered calls",
+      "summary": "Insurance, cheaper insurance and income on shares you already own.",
+      "minutes": 10
+     },
+     {
+      "id": "fno-h3",
+      "title": "Arbitrage and event trading",
+      "summary": "Locking in small spreads and handling results and policy days with discipline.",
+      "minutes": 9
+     }
+    ]
+   },
+   {
+    "id": "fno-i",
+    "groupId": "fno-l4",
+    "title": "Reading F&O Market Data",
+    "sectionId": "fno",
+    "lessons": [
+     {
+      "id": "fno-i1",
+      "title": "Open interest and the price–OI matrix",
+      "summary": "Volume says how much traded today. Open interest says how many contracts are still alive. Together with price they tell a story.",
+      "minutes": 9
+     },
+     {
+      "id": "fno-i2",
+      "title": "The option chain, PCR and max pain",
+      "summary": "How to read an option chain properly, and why popular indicators like PCR and max pain deserve caution.",
+      "minutes": 10
+     },
+     {
+      "id": "fno-i3",
+      "title": "Participant data, rollovers and ban periods",
+      "summary": "Learn what FII positioning, rollover data and the stock F&O ban actually tell you.",
+      "minutes": 9
+     }
+    ]
+   },
+   {
+    "id": "fno-j",
+    "groupId": "fno-l4",
+    "title": "Advanced Option Mechanics",
+    "sectionId": "fno",
+    "lessons": [
+     {
+      "id": "fno-j1",
+      "title": "Volatility skew, term structure and IV rank",
+      "summary": "Not all strikes or expiries carry the same IV. Knowing the shape tells you what is expensive and what is cheap.",
+      "minutes": 10
+     },
+     {
+      "id": "fno-j2",
+      "title": "Delta-neutral trading, gamma and expiry-day risk",
+      "summary": "How professionals neutralise direction, and why the last hours of expiry day are the most dangerous of all.",
+      "minutes": 10
+     },
+     {
+      "id": "fno-j3",
+      "title": "Scenario analysis, stress tests and margin",
+      "summary": "Stop asking “what is my P&L?” and start asking “what is my worst plausible P&L?”",
+      "minutes": 10
+     }
+    ]
+   },
+   {
+    "id": "fno-k",
+    "groupId": "fno-l4",
+    "title": "Risk, Rules, Costs and Taxes",
+    "sectionId": "fno",
+    "lessons": [
+     {
+      "id": "fno-k1",
+      "title": "Position sizing and survival",
+      "summary": "Returns are optional, survival is not. A simple sizing method and the arithmetic of drawdowns.",
+      "minutes": 10
+     },
+     {
+      "id": "fno-k2",
+      "title": "SEBI rules and expiry mechanics, 2024 to 2026",
+      "summary": "A timeline of every major change and what each means for your trades.",
+      "minutes": 10
+     },
+     {
+      "id": "fno-k3",
+      "title": "Costs and taxes",
+      "summary": "What each trade really costs, how F&O income is taxed and the filing mistakes that lead to notices.",
+      "minutes": 11
+     },
+     {
+      "id": "fno-k4",
+      "title": "Your F&O playbook and trading psychology",
+      "summary": "Turn everything into a repeatable process and avoid the behaviours that sink most accounts.",
+      "minutes": 10
+     }
+    ]
+   }
+  ],
+  "glossary": [
+   {
+    "term": "Underlying",
+    "def": "The asset (index or stock) on which a derivative contract is based.",
+    "kind": "fno"
+   },
+   {
+    "term": "Derivative",
+    "def": "A contract whose value depends on an underlying asset.",
+    "kind": "fno"
+   },
+   {
+    "term": "Future",
+    "def": "A contract to buy or sell an underlying at a fixed price on a fixed date; both sides are obligated.",
+    "kind": "fno"
+   },
+   {
+    "term": "Option",
+    "def": "A contract giving the buyer the right, not the obligation, to buy or sell at a set price by a set date.",
+    "kind": "fno"
+   },
+   {
+    "term": "Call option",
+    "def": "Gives the buyer the right to buy the underlying at the strike price.",
+    "kind": "fno"
+   },
+   {
+    "term": "Put option",
+    "def": "Gives the buyer the right to sell the underlying at the strike price.",
+    "kind": "fno"
+   },
+   {
+    "term": "Premium",
+    "def": "The price paid by the option buyer to the seller.",
+    "kind": "fno"
+   },
+   {
+    "term": "Strike price",
+    "def": "The fixed price at which an option can be exercised.",
+    "kind": "fno"
+   },
+   {
+    "term": "Expiry",
+    "def": "The date on which a derivative contract ends.",
+    "kind": "fno"
+   },
+   {
+    "term": "Lot size",
+    "def": "The fixed number of units in one derivatives contract, set by the exchange.",
+    "kind": "fno"
+   },
+   {
+    "term": "Notional value",
+    "def": "Price of the underlying multiplied by lot size: the total exposure of a contract.",
+    "kind": "fno"
+   },
+   {
+    "term": "Margin",
+    "def": "A deposit held against potential losses on a futures or short options position.",
+    "kind": "fno"
+   },
+   {
+    "term": "SPAN margin",
+    "def": "Risk-based margin computed from simulated price and volatility scenarios.",
+    "kind": "fno"
+   },
+   {
+    "term": "Exposure margin",
+    "def": "Additional margin charged on top of SPAN to cover extra risk.",
+    "kind": "fno"
+   },
+   {
+    "term": "Peak margin",
+    "def": "The highest margin requirement during the day, checked at intervals.",
+    "kind": "fno"
+   },
+   {
+    "term": "Mark-to-market (MTM)",
+    "def": "Daily settlement of futures gains and losses based on the settlement price.",
+    "kind": "fno"
+   },
+   {
+    "term": "Rollover",
+    "def": "Closing a position in the current expiry and opening it in a later expiry.",
+    "kind": "fno"
+   },
+   {
+    "term": "Cost of carry",
+    "def": "The cost of financing an asset until the future date, built into futures prices.",
+    "kind": "fno"
+   },
+   {
+    "term": "Basis",
+    "def": "Futures price minus spot price.",
+    "kind": "fno"
+   },
+   {
+    "term": "Contango",
+    "def": "A market where futures are priced above spot, or longer expiries above shorter ones.",
+    "kind": "fno"
+   },
+   {
+    "term": "Backwardation",
+    "def": "A market where futures or near-term prices are higher than longer-dated ones.",
+    "kind": "fno"
+   },
+   {
+    "term": "In the money (ITM)",
+    "def": "An option that has intrinsic value if exercised now.",
+    "kind": "fno"
+   },
+   {
+    "term": "At the money (ATM)",
+    "def": "An option whose strike is at or near the current underlying price.",
+    "kind": "fno"
+   },
+   {
+    "term": "Out of the money (OTM)",
+    "def": "An option with no intrinsic value at the current price.",
+    "kind": "fno"
+   },
+   {
+    "term": "Intrinsic value",
+    "def": "The profit an option would yield if exercised immediately.",
+    "kind": "fno"
+   },
+   {
+    "term": "Time value",
+    "def": "The part of the premium above intrinsic value, which decays to zero at expiry.",
+    "kind": "fno"
+   },
+   {
+    "term": "European option",
+    "def": "An option that can be exercised only at expiry. Indian index and stock options are European.",
+    "kind": "fno"
+   },
+   {
+    "term": "Cash settlement",
+    "def": "Settlement by paying the money difference instead of delivering the asset. Used for index derivatives.",
+    "kind": "fno"
+   },
+   {
+    "term": "Physical settlement",
+    "def": "Settlement by delivering actual shares. Used for stock derivatives in India.",
+    "kind": "fno"
+   },
+   {
+    "term": "Writer",
+    "def": "The seller of an option, who receives the premium and has the obligation.",
+    "kind": "fno"
+   },
+   {
+    "term": "Breakeven",
+    "def": "The underlying price at which a position neither gains nor loses at expiry.",
+    "kind": "fno"
+   },
+   {
+    "term": "Implied volatility (IV)",
+    "def": "The volatility implied by current option prices.",
+    "kind": "fno"
+   },
+   {
+    "term": "Historical volatility",
+    "def": "How much the underlying actually moved over a past period.",
+    "kind": "fno"
+   },
+   {
+    "term": "India VIX",
+    "def": "NSE’s index of expected 30-day Nifty volatility, derived from option prices.",
+    "kind": "fno"
+   },
+   {
+    "term": "IV crush",
+    "def": "A sharp fall in implied volatility, typically after an event.",
+    "kind": "fno"
+   },
+   {
+    "term": "IV rank",
+    "def": "Where current IV sits between its 52-week low and high, as a percentage.",
+    "kind": "fno"
+   },
+   {
+    "term": "Volatility skew",
+    "def": "Different implied volatilities across strikes for the same expiry.",
+    "kind": "fno"
+   },
+   {
+    "term": "Delta",
+    "def": "Change in option price for a one-point move in the underlying.",
+    "kind": "fno"
+   },
+   {
+    "term": "Gamma",
+    "def": "The rate at which delta changes when the underlying moves.",
+    "kind": "fno"
+   },
+   {
+    "term": "Theta",
+    "def": "The daily loss of option value from the passage of time.",
+    "kind": "fno"
+   },
+   {
+    "term": "Vega",
+    "def": "Change in option price for a one-point change in implied volatility.",
+    "kind": "fno"
+   },
+   {
+    "term": "Rho",
+    "def": "Sensitivity of an option’s price to interest rates.",
+    "kind": "fno"
+   },
+   {
+    "term": "Greeks",
+    "def": "The set of measures (delta, gamma, theta, vega, rho) of an option’s sensitivities.",
+    "kind": "fno"
+   },
+   {
+    "term": "Delta-neutral",
+    "def": "A position whose net delta is approximately zero.",
+    "kind": "fno"
+   },
+   {
+    "term": "Spread",
+    "def": "A strategy combining buying and selling options of the same type.",
+    "kind": "fno"
+   },
+   {
+    "term": "Debit spread",
+    "def": "A spread that costs money to enter, such as a bull call spread.",
+    "kind": "fno"
+   },
+   {
+    "term": "Credit spread",
+    "def": "A spread that pays a net premium to enter, such as a bull put spread.",
+    "kind": "fno"
+   },
+   {
+    "term": "Straddle",
+    "def": "Buying (or selling) a call and a put at the same strike and expiry.",
+    "kind": "fno"
+   },
+   {
+    "term": "Strangle",
+    "def": "Buying (or selling) an OTM call and an OTM put.",
+    "kind": "fno"
+   },
+   {
+    "term": "Iron condor",
+    "def": "A short strangle protected by long wings; profits in a range.",
+    "kind": "fno"
+   },
+   {
+    "term": "Calendar spread",
+    "def": "Selling a near expiry and buying a later expiry at the same strike.",
+    "kind": "fno"
+   },
+   {
+    "term": "Collar",
+    "def": "A long put combined with a short call to protect a holding cheaply.",
+    "kind": "fno"
+   },
+   {
+    "term": "Covered call",
+    "def": "Selling a call against shares you own.",
+    "kind": "fno"
+   },
+   {
+    "term": "Protective put",
+    "def": "Buying a put to limit downside on a holding.",
+    "kind": "fno"
+   },
+   {
+    "term": "Arbitrage",
+    "def": "Locking in a risk-free profit from price differences between related instruments.",
+    "kind": "fno"
+   },
+   {
+    "term": "Beta",
+    "def": "How much a stock or portfolio moves relative to the index.",
+    "kind": "fno"
+   },
+   {
+    "term": "Open interest (OI)",
+    "def": "The total number of outstanding derivative contracts not yet closed.",
+    "kind": "fno"
+   },
+   {
+    "term": "Put-call ratio (PCR)",
+    "def": "Total put open interest divided by total call open interest.",
+    "kind": "fno"
+   },
+   {
+    "term": "Max pain",
+    "def": "The strike at which option buyers collectively lose the most at expiry.",
+    "kind": "fno"
+   },
+   {
+    "term": "MWPL",
+    "def": "Market-wide position limit on a stock’s derivatives; breaching it triggers the ban period.",
+    "kind": "fno"
+   },
+   {
+    "term": "FutEq OI",
+    "def": "Delta-adjusted ‘future-equivalent’ open interest used by SEBI for position limits.",
+    "kind": "fno"
+   },
+   {
+    "term": "Ban period",
+    "def": "A period when only position-reducing trades are allowed in a stock’s F&O.",
+    "kind": "fno"
+   },
+   {
+    "term": "Extreme loss margin (ELM)",
+    "def": "An additional margin to cover extreme price moves.",
+    "kind": "fno"
+   },
+   {
+    "term": "Securities Transaction Tax (STT)",
+    "def": "A tax on trades on exchanges; for F&O, levied on the sell side and on exercised options.",
+    "kind": "fno"
+   },
+   {
+    "term": "Non-speculative business income",
+    "def": "The tax classification of F&O profits and losses.",
+    "kind": "fno"
+   },
+   {
+    "term": "Pre-open session",
+    "def": "The 9:00 to 9:15 am call auction that sets opening prices; extended to current-month F&O futures from December 2025.",
+    "kind": "fno"
+   },
+   {
+    "term": "VWAP",
+    "def": "Volume-weighted average price. Expiry settlement uses the 30-minute VWAP from 7 December 2026.",
+    "kind": "fno"
+   }
+  ]
+ },
+ "lesson_bodies": {
+  "fno-a1": {
+   "blocks": [
+    {
+     "t": "p",
+     "x": "Suppose you like a flat priced at ₹1 crore. You are not ready to buy today, so you pay the builder ₹5 lakh to **lock the price for three months**. If prices rise to ₹1.1 crore, your locked price is valuable. If prices fall, you walk away and lose only the ₹5 lakh. You have just used a derivative."
+    },
+    {
+     "t": "p",
+     "x": "A **derivative** is a contract whose value is derived from an **underlying**: a stock, an index like the Nifty 50, a commodity, a currency or an interest rate. You are not buying the thing itself. You are buying or selling a contract about its future price."
+    },
+    {
+     "t": "h",
+     "x": "Two families of contracts"
+    },
+    {
+     "t": "table",
+     "caption": "The two building blocks of F&O",
+     "head": [
+      "",
+      "Futures",
+      "Options"
+     ],
+     "rows": [
+      [
+       "Commitment",
+       "Both sides must complete the deal",
+       "Buyer has a right, seller has an obligation"
+      ],
+      [
+       "Upfront cost",
+       "Margin (a deposit, not a fee)",
+       "Premium (a price, paid by the buyer)"
+      ],
+      [
+       "Buyer’s worst case",
+       "Large loss, can exceed the deposit",
+       "Limited to the premium paid"
+      ],
+      [
+       "Everyday analogy",
+       "A signed agreement to buy at a fixed price",
+       "The ₹5 lakh token advance"
+      ]
+     ]
+    },
+    {
+     "t": "p",
+     "x": "F&O simply means **Futures and Options**, the two derivative types traded on Indian exchanges. Everything in this series is built on these two ideas, so the next few lessons go slowly."
+    },
+    {
+     "t": "h",
+     "x": "Three words you will see everywhere"
+    },
+    {
+     "t": "ul",
+     "items": [
+      "**Underlying:** the thing the contract is based on, such as Nifty 50 or Reliance.",
+      "**Expiry:** the date the contract ends. Every F&O contract has one.",
+      "**Lot:** contracts trade in fixed bundles, not single units. You cannot buy 1 share of Nifty."
+     ]
+    },
+    {
+     "t": "callout",
+     "kind": "key",
+     "x": "A derivative does not give you the asset. It gives you exposure to the asset’s price movement, usually for a small upfront amount. That small upfront amount is what makes F&O powerful and dangerous."
+    }
+   ],
+   "quiz": [
+    {
+     "q": "What does the “derived” in derivative refer to?",
+     "options": [
+      "The contract’s value depends on an underlying asset",
+      "The contract is issued by a government",
+      "The contract is only for foreign investors",
+      "The price is set by SEBI"
+     ],
+     "answer": 0,
+     "why": "A derivative has no value of its own. Its price moves with an underlying such as a stock or index."
+    },
+    {
+     "q": "In the flat example, what did the ₹5 lakh advance behave like?",
+     "options": [
+      "An option premium",
+      "A futures margin that gets refunded",
+      "A dividend",
+      "A brokerage fee"
+     ],
+     "answer": 0,
+     "why": "You paid a small amount for the right, not the obligation, to buy later. That is exactly an option premium."
+    },
+    {
+     "q": "Which statement about futures vs options is correct?",
+     "options": [
+      "Futures bind both buyer and seller; an option buyer has a right, not a duty",
+      "Options bind both sides; futures bind only the buyer",
+      "Neither has an expiry",
+      "Both have a limited loss for the buyer"
+     ],
+     "answer": 0,
+     "why": "Futures are two-sided obligations. In options, only the seller is obliged."
+    }
+   ]
+  },
+  "fno-a2": {
+   "blocks": [
+    {
+     "t": "p",
+     "x": "Derivatives were invented to **move risk from people who do not want it to people who are willing to carry it**. Three kinds of participants make that happen."
+    },
+    {
+     "t": "table",
+     "caption": "The three participants",
+     "head": [
+      "Participant",
+      "Goal",
+      "Example"
+     ],
+     "rows": [
+      [
+       "Hedger",
+       "Reduce an existing risk",
+       "An investor with a ₹20 lakh portfolio sells Nifty futures before a risky event"
+      ],
+      [
+       "Speculator",
+       "Profit from a price view",
+       "A trader buys a call option expecting Nifty to rise"
+      ],
+      [
+       "Arbitrageur",
+       "Capture tiny price gaps between related prices",
+       "Buys a stock, sells its futures, locks the difference"
+      ]
+     ]
+    },
+    {
+     "t": "h",
+     "x": "Hedging: insurance for your portfolio"
+    },
+    {
+     "t": "p",
+     "x": "You insure your car without wanting an accident. A hedger pays a small cost, or gives up some upside, to avoid a large loss. A put option is the closest thing the market has to portfolio insurance."
+    },
+    {
+     "t": "h",
+     "x": "Speculation: the necessary and dangerous part"
+    },
+    {
+     "t": "p",
+     "x": "Speculators provide the liquidity that makes hedging cheap. They are also the group that loses money most often. That is not an insult, it is arithmetic: F&O is a **zero-sum game before costs**. Every rupee one trader makes is a rupee another loses, and after brokerage, taxes and charges it becomes **negative-sum**."
+    },
+    {
+     "t": "h",
+     "x": "Arbitrage: the quiet referee"
+    },
+    {
+     "t": "p",
+     "x": "Arbitrageurs, mostly institutions, keep futures prices close to fair value. Their activity is why you will not see a Nifty futures contract trade at double the index."
+    },
+    {
+     "t": "callout",
+     "kind": "warn",
+     "x": "SEBI’s study of FY2024-25 found that about **91% of individual F&O traders lost money**, with total net losses of roughly **₹1.05 lakh crore** and an average loss of about ₹1.1 lakh per trader. The ones who last treat F&O as a risk-management skill, not a lottery.",
+     "title": "The honest statistic"
+    },
+    {
+     "t": "callout",
+     "kind": "india",
+     "x": "Between FY22 and FY25, SEBI’s studies show individual traders’ net F&O losses grew every year. The number of active individual traders fell sharply in FY25 after tighter rules. Rules are tighter; the maths is not any kinder."
+    }
+   ],
+   "quiz": [
+    {
+     "q": "Which participant mainly wants to REDUCE an existing risk?",
+     "options": [
+      "Hedger",
+      "Speculator",
+      "Arbitrageur",
+      "Market maker only"
+     ],
+     "answer": 0,
+     "why": "A hedger already holds exposure, such as a stock portfolio, and uses derivatives to cut it."
+    },
+    {
+     "q": "Why is F&O called zero-sum before costs?",
+     "options": [
+      "One trader’s gain is another trader’s loss",
+      "Brokers guarantee profits",
+      "Prices never move",
+      "Taxes are zero"
+     ],
+     "answer": 0,
+     "why": "For every winning position there is an opposite losing one. Costs then make the whole group lose on average."
+    },
+    {
+     "q": "About what share of individual F&O traders lost money in FY2024-25 according to SEBI?",
+     "options": [
+      "Around 91%",
+      "Around 20%",
+      "Around 50%",
+      "Around 5%"
+     ],
+     "answer": 0,
+     "why": "SEBI reported roughly 91% of individual traders in equity derivatives had net losses in FY25."
+    }
+   ]
+  },
+  "fno-a3": {
+   "blocks": [
+    {
+     "t": "p",
+     "x": "When you place an F&O order, four parties are involved. Understanding who does what removes much of the mystery."
+    },
+    {
+     "t": "ol",
+     "items": [
+      "**You and your broker:** you place the order, the broker routes it and collects margin.",
+      "**The exchange (NSE or BSE):** matches buyers and sellers anonymously.",
+      "**The clearing corporation (NSE Clearing, ICCL):** becomes the buyer to every seller and seller to every buyer, so you never face counterparty default.",
+      "**SEBI:** the regulator that sets the rules for contract size, margins, expiry and eligibility."
+     ]
+    },
+    {
+     "t": "h",
+     "x": "What trades"
+    },
+    {
+     "t": "ul",
+     "items": [
+      "**Index derivatives:** Nifty 50, Bank Nifty, Fin Nifty, Midcap Nifty, Nifty Next 50 on NSE; Sensex and Bankex on BSE.",
+      "**Stock derivatives:** futures and options on over 200 liquid stocks.",
+      "**Settlement:** index contracts are **cash-settled**. Stock contracts are **physically settled**, meaning actual shares change hands at expiry."
+     ]
+    },
+    {
+     "t": "h",
+     "x": "The expiry calendar (as of December 2026)"
+    },
+    {
+     "t": "table",
+     "caption": "Which contracts expire when",
+     "head": [
+      "Contract",
+      "Expiry day",
+      "Frequency"
+     ],
+     "rows": [
+      [
+       "Nifty 50 options",
+       "Tuesday",
+       "Weekly and monthly"
+      ],
+      [
+       "Bank Nifty, Fin Nifty, Midcap Nifty, Nifty Next 50",
+       "Last Tuesday of the month",
+       "Monthly only"
+      ],
+      [
+       "All stock futures and options",
+       "Last Tuesday of the month",
+       "Monthly"
+      ],
+      [
+       "Sensex options (BSE)",
+       "Thursday",
+       "Weekly"
+      ]
+     ]
+    },
+    {
+     "t": "p",
+     "x": "If the expiry day is a market holiday, expiry moves to the previous trading day. Contracts are listed for the current month, the next month and the one after, called **near, next and far month**."
+    },
+    {
+     "t": "h",
+     "x": "Trading hours"
+    },
+    {
+     "t": "p",
+     "x": "A **pre-open session (9:00 to 9:15 am)** now exists for current-month index and stock futures. Normal trading runs from 9:15 am. From **7 December 2026**, derivatives trade till **3:45 pm**, except that an index contract expiring that day stops at **3:30 pm**."
+    },
+    {
+     "t": "callout",
+     "kind": "india",
+     "x": "Rules change often. Nifty weekly expiry moved from Thursday to Tuesday in 2025, Bank Nifty weekly options were discontinued in November 2024, and expiry settlement rules change again from 7 December 2026. Always confirm dates on the NSE website before trading.",
+     "title": "Verify before you trade"
+    }
+   ],
+   "quiz": [
+    {
+     "q": "What does the clearing corporation do?",
+     "options": [
+      "Acts as buyer to every seller and seller to every buyer",
+      "Sets the Nifty level",
+      "Gives you loans",
+      "Picks the winning trades"
+     ],
+     "answer": 0,
+     "why": "By standing in the middle it removes counterparty risk. You do not need to worry that the other trader may default."
+    },
+    {
+     "q": "Index derivatives in India are…",
+     "options": [
+      "Cash-settled",
+      "Physically settled in shares",
+      "Settled in gold",
+      "Not allowed"
+     ],
+     "answer": 0,
+     "why": "Index contracts settle in cash because you cannot deliver an index. Stock F&O is physically settled."
+    },
+    {
+     "q": "Which index has weekly options on NSE as of December 2026?",
+     "options": [
+      "Nifty 50",
+      "Bank Nifty",
+      "Fin Nifty",
+      "Midcap Nifty"
+     ],
+     "answer": 0,
+     "why": "SEBI limited each exchange to one weekly index expiry. On NSE that is Nifty 50. On BSE it is Sensex."
+    }
+   ]
+  },
+  "fno-a4": {
+   "blocks": [
+    {
+     "t": "p",
+     "x": "A contract name packs in four facts: **underlying, expiry, strike and type**. For example, NIFTY 08 DEC 2026 25000 CE means a Nifty call option (CE) with strike 25,000 expiring on 8 December 2026. A put is **PE**. A futures contract has no strike or type, for example NIFTY DEC 2026 FUT."
+    },
+    {
+     "t": "h",
+     "x": "Lot size and notional value"
+    },
+    {
+     "t": "p",
+     "x": "You trade in **lots**. The exchange sets the lot size so that the contract is large. SEBI requires a new index contract to be worth ₹15 lakh at launch, and lot sizes are revised so the value stays roughly between ₹15 and ₹20 lakh."
+    },
+    {
+     "t": "formula",
+     "label": "Notional value of one lot",
+     "expr": "Notional = Price of underlying × Lot size",
+     "note": "Example: Nifty at 25,000 × lot size 65 = ₹16,25,000 of exposure in one lot."
+    },
+    {
+     "t": "table",
+     "caption": "Index lot sizes in force in December 2026",
+     "head": [
+      "Index",
+      "Lot size"
+     ],
+     "rows": [
+      [
+       "Nifty 50",
+       "65"
+      ],
+      [
+       "Bank Nifty",
+       "30"
+      ],
+      [
+       "Fin Nifty",
+       "60"
+      ],
+      [
+       "Midcap Nifty",
+       "120"
+      ],
+      [
+       "Nifty Next 50",
+       "25"
+      ],
+      [
+       "Sensex (BSE)",
+       "20"
+      ]
+     ]
+    },
+    {
+     "t": "callout",
+     "kind": "warn",
+     "x": "Lot sizes are **revised periodically**. Nifty was 25, then 75, then 65. Older videos and articles often quote stale numbers. Check the lot size of the exact contract you trade on your broker app or the NSE site.",
+     "title": "Do not memorise lot sizes"
+    },
+    {
+     "t": "h",
+     "x": "Option cost vs exposure"
+    },
+    {
+     "t": "p",
+     "x": "If a Nifty call trades at a premium of ₹120, you pay 120 × 65 = **₹7,800** for one lot. Your cost is small, but your exposure is the full ₹16.25 lakh. A 1% move in Nifty is worth about ₹16,250 of underlying movement. Always think in terms of **exposure**, not just the amount you paid."
+    },
+    {
+     "t": "ul",
+     "items": [
+      "**Tick size:** the smallest price change, ₹0.05 for most index contracts.",
+      "**Strike interval:** the gap between strikes, 50 points near the money for Nifty options."
+     ]
+    }
+   ],
+   "quiz": [
+    {
+     "q": "What does PE in a contract name stand for?",
+     "options": [
+      "Put, European style",
+      "Price estimate",
+      "Pre-expiry",
+      "Profit earned"
+     ],
+     "answer": 0,
+     "why": "PE means put (European-style). CE means call (European-style)."
+    },
+    {
+     "q": "Nifty is at 25,000 and the lot size is 65. What is the notional value of one lot?",
+     "options": [
+      "₹16,25,000",
+      "₹65,000",
+      "₹1,62,500",
+      "₹25,000"
+     ],
+     "answer": 0,
+     "why": "25,000 × 65 = 16,25,000. That is the exposure one lot controls."
+    },
+    {
+     "q": "A trader buys one Nifty call at ₹120 premium (lot 65). How much does he pay?",
+     "options": [
+      "₹7,800",
+      "₹120",
+      "₹16,25,000",
+      "₹65"
+     ],
+     "answer": 0,
+     "why": "Premium × lot size = 120 × 65 = ₹7,800."
+    }
+   ]
+  },
+  "fno-b1": {
+   "blocks": [
+    {
+     "t": "p",
+     "x": "A **futures contract** is an agreement to buy or sell an underlying at a price fixed today, on a date in the future. Both parties are bound. If you **buy** futures you are **long** and gain when prices rise. If you **sell** futures you are **short** and gain when prices fall."
+    },
+    {
+     "t": "formula",
+     "label": "Profit or loss on futures",
+     "expr": "Long:  (Exit price − Entry price) × Lot size\nShort: (Entry price − Exit price) × Lot size",
+     "note": "Example: buy Nifty futures at 25,000, sell at 25,150. Profit = 150 × 65 = ₹9,750. If it fell to 24,850 instead, the loss would be ₹9,750."
+    },
+    {
+     "t": "h",
+     "x": "Why traders like futures"
+    },
+    {
+     "t": "ul",
+     "items": [
+      "**Easy to go short.** In cash equities you can sell only what you own (apart from intraday). In futures, selling first is routine.",
+      "**Capital efficient.** You post margin, not the full ₹16 lakh.",
+      "**Liquid.** Index futures have tight spreads and high volume."
+     ]
+    },
+    {
+     "t": "h",
+     "x": "Why they can hurt"
+    },
+    {
+     "t": "p",
+     "x": "Futures have no premium to cap your downside. The loss is **linear and open-ended**: if you are long Nifty futures and the index drops 10%, you lose about 10% of the notional value, which is ₹1.6 lakh on one lot, whether or not you intended to hold that long."
+    },
+    {
+     "t": "table",
+     "caption": "Futures vs buying shares",
+     "head": [
+      "",
+      "Buy shares",
+      "Long futures"
+     ],
+     "rows": [
+      [
+       "Money needed",
+       "Full value",
+       "Margin (a fraction)"
+      ],
+      [
+       "Holding period",
+       "Unlimited",
+       "Until expiry (roll to continue)"
+      ],
+      [
+       "Short selling",
+       "Only intraday",
+       "Easy, overnight allowed"
+      ],
+      [
+       "Dividends",
+       "You receive",
+       "Priced into the contract"
+      ]
+     ]
+    },
+    {
+     "t": "callout",
+     "kind": "key",
+     "x": "A futures position is a leveraged bet on direction with no built-in stop. Your **stop-loss and position size** are the only safety features."
+    }
+   ],
+   "quiz": [
+    {
+     "q": "You are short Nifty futures at 25,000 (lot 65) and Nifty falls to 24,900. Result?",
+     "options": [
+      "Profit of ₹6,500",
+      "Loss of ₹6,500",
+      "Profit of ₹100",
+      "Loss of ₹100"
+     ],
+     "answer": 0,
+     "why": "Short gains when price falls: (25,000 − 24,900) × 65 = ₹6,500."
+    },
+    {
+     "q": "Which is true of futures?",
+     "options": [
+      "Both buyer and seller are obligated at expiry",
+      "Only the buyer is obligated",
+      "Loss is limited to margin",
+      "They never expire"
+     ],
+     "answer": 0,
+     "why": "Futures are two-sided obligations. Margin is a deposit, not a cap on loss."
+    },
+    {
+     "q": "A key difference between buying shares and long futures is…",
+     "options": [
+      "Futures need only margin and have an expiry",
+      "Futures pay dividends directly",
+      "Shares expire",
+      "Futures cannot be sold early"
+     ],
+     "answer": 0,
+     "why": "Futures are leveraged via margin and have a fixed expiry, so positions must be rolled to continue."
+    }
+   ]
+  },
+  "fno-b2": {
+   "blocks": [
+    {
+     "t": "p",
+     "x": "To trade futures you deposit **margin**, a good-faith deposit held by the clearing corporation to cover potential losses. It is not a cost, you get it back when you close, but it is how leverage is created."
+    },
+    {
+     "t": "h",
+     "x": "What the margin is made of"
+    },
+    {
+     "t": "ul",
+     "items": [
+      "**SPAN margin:** computed from a risk model that simulates many price and volatility scenarios and takes the worst loss.",
+      "**Exposure margin:** an extra buffer on top of SPAN.",
+      "**Peak margin:** exchanges check your margin at several moments during the day, not just at the close. Falling short can attract a penalty."
+     ]
+    },
+    {
+     "t": "p",
+     "x": "For index futures the total is often roughly **10 to 15% of the contract value**, and it rises when volatility rises. Your broker’s margin calculator shows the exact number."
+    },
+    {
+     "t": "formula",
+     "label": "Leverage",
+     "expr": "Leverage = Notional value ÷ Margin posted",
+     "note": "Example: notional ₹16,25,000, margin about ₹1,80,000. Leverage ≈ 9x. A 1% index move changes your account by about 9%."
+    },
+    {
+     "t": "table",
+     "caption": "What 9x leverage does to a ₹1,80,000 account",
+     "head": [
+      "Nifty move",
+      "P&L on one lot",
+      "Return on margin"
+     ],
+     "rows": [
+      [
+       "+1%",
+       "+₹16,250",
+       "+9.0%"
+      ],
+      [
+       "+3%",
+       "+₹48,750",
+       "+27.1%"
+      ],
+      [
+       "-1%",
+       "-₹16,250",
+       "-9.0%"
+      ],
+      [
+       "-3%",
+       "-₹48,750",
+       "-27.1%"
+      ],
+      [
+       "-10%",
+       "-₹1,62,500",
+       "-90.3%"
+      ]
+     ]
+    },
+    {
+     "t": "callout",
+     "kind": "warn",
+     "x": "A 10% fall is not rare in Indian markets, and if the market gaps down overnight your stop-loss may not execute at your price. If your losses approach your margin, the broker will ask for more money or **square off your position**, usually at the worst moment.",
+     "title": "Margin call"
+    },
+    {
+     "t": "callout",
+     "kind": "tip",
+     "x": "Do not run the account at full utilisation. Keeping margin usage below roughly a third of your capital leaves room to survive a bad week without being forced out.",
+     "title": "Practical rule"
+    }
+   ],
+   "quiz": [
+    {
+     "q": "What is margin in futures?",
+     "options": [
+      "A good-faith deposit against potential losses",
+      "A fee paid to the exchange",
+      "The profit you make",
+      "Interest on a loan"
+     ],
+     "answer": 0,
+     "why": "Margin is collateral that is held, not spent. It is released when you close the position."
+    },
+    {
+     "q": "Notional ₹16,25,000 and margin ₹1,62,500. What is the leverage?",
+     "options": [
+      "10x",
+      "1.6x",
+      "100x",
+      "0.1x"
+     ],
+     "answer": 0,
+     "why": "16,25,000 ÷ 1,62,500 = 10. Each 1% move in the index is about a 10% move on your margin."
+    },
+    {
+     "q": "What typically happens to margin requirements when volatility jumps?",
+     "options": [
+      "They rise",
+      "They fall",
+      "They stay fixed forever",
+      "They disappear"
+     ],
+     "answer": 0,
+     "why": "SPAN scenarios use volatility ranges. Higher volatility means a larger worst-case loss, so higher margin."
+    }
+   ]
+  },
+  "fno-b3": {
+   "blocks": [
+    {
+     "t": "p",
+     "x": "Unlike shares, futures are **marked to market (MTM) every day**. The clearing corporation compares the day’s settlement price with the previous one and moves the difference in cash between buyers and sellers."
+    },
+    {
+     "t": "table",
+     "caption": "Daily MTM in action: long 1 lot Nifty futures bought at 25,000 (lot 65)",
+     "head": [
+      "Day",
+      "Settlement price",
+      "Daily P&L",
+      "Cumulative"
+     ],
+     "rows": [
+      [
+       "Day 1",
+       "25,060",
+       "+₹3,900",
+       "+₹3,900"
+      ],
+      [
+       "Day 2",
+       "24,980",
+       "-₹5,200",
+       "-₹1,300"
+      ],
+      [
+       "Day 3",
+       "25,120",
+       "+₹9,100",
+       "+₹7,800"
+      ]
+     ]
+    },
+    {
+     "t": "p",
+     "x": "This is why a mounting loss quietly eats into your margin balance **before** you close the trade. It is also why unrealised losses can force an exit."
+    },
+    {
+     "t": "h",
+     "x": "At expiry"
+    },
+    {
+     "t": "ul",
+     "items": [
+      "**Index futures:** cash-settled at the final settlement price. From 7 December 2026 that price is based on the **volume-weighted average of the last 30 minutes (3:00 to 3:30 pm)** of trading, not the closing auction price.",
+      "**Stock futures:** **physically settled**. If you hold a long position at expiry you must take delivery of shares, and a short position must deliver them."
+     ]
+    },
+    {
+     "t": "callout",
+     "kind": "warn",
+     "x": "Physical settlement catches beginners off guard. Holding a long stock future into expiry can mean needing the **full stock value** in your account. Brokers often square off such positions on the last day, and exchanges raise margins in expiry week to discourage it.",
+     "title": "Delivery trap"
+    },
+    {
+     "t": "h",
+     "x": "Rollover"
+    },
+    {
+     "t": "p",
+     "x": "To keep a view alive past expiry you **roll over**: close the current-month contract and open the next one. You pay two sets of costs and the price gap between months, called the **roll cost**. Roll before the last day, when liquidity thins out."
+    }
+   ],
+   "quiz": [
+    {
+     "q": "What is mark-to-market?",
+     "options": [
+      "Daily settlement of futures gains and losses in cash",
+      "Marking a stock to its 52-week high",
+      "A type of order",
+      "A brokerage plan"
+     ],
+     "answer": 0,
+     "why": "Gains and losses are credited or debited every day based on the settlement price."
+    },
+    {
+     "q": "What happens at expiry for a stock futures position you hold?",
+     "options": [
+      "Physical delivery of shares",
+      "Cash settlement only",
+      "Nothing, it continues",
+      "It converts to an option"
+     ],
+     "answer": 0,
+     "why": "Stock derivatives in India are physically settled."
+    },
+    {
+     "q": "What is rolling over?",
+     "options": [
+      "Closing the near-month and opening the next-month contract",
+      "Doubling the position",
+      "Buying a call and a put",
+      "Paying margin twice"
+     ],
+     "answer": 0,
+     "why": "Rollover keeps the exposure alive by moving it to a later expiry."
+    }
+   ]
+  },
+  "fno-b4": {
+   "blocks": [
+    {
+     "t": "p",
+     "x": "Futures are usually priced **above spot**. The reason is not a market forecast. It is the **cost of carry**: if you wanted the stock in a month, you could buy it now, but you would have to fund that purchase. The futures price reflects that funding cost, minus any dividends you would receive."
+    },
+    {
+     "t": "formula",
+     "label": "Fair value of a futures contract",
+     "expr": "Futures = Spot × (1 + r × t) − Expected dividends",
+     "note": "r = annual interest rate, t = fraction of the year to expiry. Example: Spot 25,000, r = 7%, 30 days. Carry = 25,000 × 0.07 × 30/365 ≈ 144. Fair futures ≈ 25,144."
+    },
+    {
+     "t": "formula",
+     "label": "Basis and annualised premium",
+     "expr": "Basis = Futures price − Spot price",
+     "note": "Annualised premium % = (Basis ÷ Spot) × (365 ÷ days to expiry) × 100"
+    },
+    {
+     "t": "p",
+     "x": "The basis **shrinks to zero at expiry**, which is called **convergence**. On the last day the futures and spot price are essentially the same."
+    },
+    {
+     "t": "table",
+     "caption": "Reading the basis",
+     "head": [
+      "Situation",
+      "Name",
+      "What it hints"
+     ],
+     "rows": [
+      [
+       "Futures above spot",
+       "Contango (premium)",
+       "Normal. Long buildup pushes it wider."
+      ],
+      [
+       "Futures below spot",
+       "Backwardation (discount)",
+       "Bearish stress or heavy short selling."
+      ]
+     ]
+    },
+    {
+     "t": "callout",
+     "kind": "key",
+     "x": "Buying futures at a premium of ₹144 does not mean you are paying extra for nothing. That premium decays to zero, so **the market must rise by the premium** for a long position to merely match spot return from today."
+    },
+    {
+     "t": "callout",
+     "kind": "india",
+     "x": "Arbitrage funds exploit this gap: buy the stock, sell the futures and hold to expiry, locking in the premium. That premium is close to short-term interest rates, which is why arbitrage fund returns look like a liquid fund.",
+     "title": "Where you will see it"
+    }
+   ],
+   "quiz": [
+    {
+     "q": "Futures normally trade above spot because of…",
+     "options": [
+      "Cost of carry",
+      "A SEBI fee",
+      "Insider information",
+      "Random noise"
+     ],
+     "answer": 0,
+     "why": "The funding cost of holding the underlying is built into the futures price."
+    },
+    {
+     "q": "What happens to the basis as expiry approaches?",
+     "options": [
+      "It converges to zero",
+      "It doubles",
+      "It becomes negative",
+      "It stays constant"
+     ],
+     "answer": 0,
+     "why": "On expiry day the futures settle to spot, so the gap closes."
+    },
+    {
+     "q": "Spot 20,000, r = 6%, 60 days, no dividends. Approx fair futures?",
+     "options": [
+      "About 20,197",
+      "About 21,200",
+      "About 20,060",
+      "About 19,800"
+     ],
+     "answer": 0,
+     "why": "Carry = 20,000 × 0.06 × 60/365 ≈ 197. Futures ≈ 20,197."
+    }
+   ]
+  },
+  "fno-c1": {
+   "blocks": [
+    {
+     "t": "p",
+     "x": "An **option** is a contract that gives the **buyer** the right, but not the obligation, to buy or sell the underlying at a fixed price (the **strike**) on or before a fixed date. The buyer pays a price for this right, called the **premium**. The **seller** (also called the **writer**) collects the premium and takes on the obligation."
+    },
+    {
+     "t": "ul",
+     "items": [
+      "**Call option:** the right to **buy**. You want it when you expect the price to rise.",
+      "**Put option:** the right to **sell**. You want it when you expect the price to fall or want protection."
+     ]
+    },
+    {
+     "t": "p",
+     "x": "Think of a call as a **token advance on a flat** and a put as **insurance on your car**. In both cases you pay a small amount, and if things go wrong you lose only that amount."
+    },
+    {
+     "t": "table",
+     "caption": "The four basic positions",
+     "head": [
+      "Position",
+      "You expect",
+      "Max profit",
+      "Max loss"
+     ],
+     "rows": [
+      [
+       "Long call (buy)",
+       "Rise",
+       "Unlimited",
+       "Premium paid"
+      ],
+      [
+       "Short call (sell)",
+       "Flat or fall",
+       "Premium received",
+       "Unlimited"
+      ],
+      [
+       "Long put (buy)",
+       "Fall",
+       "Large (until price hits zero)",
+       "Premium paid"
+      ],
+      [
+       "Short put (sell)",
+       "Flat or rise",
+       "Premium received",
+       "Large (strike minus premium)"
+      ]
+     ]
+    },
+    {
+     "t": "callout",
+     "kind": "key",
+     "x": "**Buyers have limited risk and unlimited (or large) reward. Sellers have limited reward and large risk.** In return sellers win more often. This single asymmetry explains most option strategies."
+    },
+    {
+     "t": "p",
+     "x": "Index options in India are **European style**: they can be exercised only at expiry. You can, however, **sell the option back any time before expiry**, and almost everyone does."
+    }
+   ],
+   "quiz": [
+    {
+     "q": "Who has the obligation in an option contract?",
+     "options": [
+      "The seller (writer)",
+      "The buyer",
+      "Both equally",
+      "Neither"
+     ],
+     "answer": 0,
+     "why": "The buyer paid for a right. The seller took the premium and must honour the contract."
+    },
+    {
+     "q": "You expect a stock to fall. Which simple long position fits?",
+     "options": [
+      "Buy a put",
+      "Buy a call",
+      "Sell a put",
+      "Sell futures only"
+     ],
+     "answer": 0,
+     "why": "A long put gains when the price falls and risks only the premium."
+    },
+    {
+     "q": "An option buyer’s maximum loss is…",
+     "options": [
+      "The premium paid",
+      "Unlimited",
+      "The strike price",
+      "The margin"
+     ],
+     "answer": 0,
+     "why": "A buyer can never lose more than the premium. That is the price of the right."
+    }
+   ]
+  },
+  "fno-c2": {
+   "blocks": [
+    {
+     "t": "p",
+     "x": "**Moneyness** describes where the strike sits relative to the current price. With Nifty at **25,000**:"
+    },
+    {
+     "t": "table",
+     "caption": "Moneyness with Nifty at 25,000",
+     "head": [
+      "Strike",
+      "Call is",
+      "Put is"
+     ],
+     "rows": [
+      [
+       "24,500",
+       "In the money (ITM)",
+       "Out of the money (OTM)"
+      ],
+      [
+       "25,000",
+       "At the money (ATM)",
+       "At the money (ATM)"
+      ],
+      [
+       "25,500",
+       "Out of the money (OTM)",
+       "In the money (ITM)"
+      ]
+     ]
+    },
+    {
+     "t": "ul",
+     "items": [
+      "**ITM:** exercising would be profitable right now. It has intrinsic value.",
+      "**ATM:** strike roughly equals the market price.",
+      "**OTM:** exercising would lose money right now. It is worth something only because there is still time left."
+     ]
+    },
+    {
+     "t": "h",
+     "x": "Which strike should you pick?"
+    },
+    {
+     "t": "p",
+     "x": "ITM options move almost one-for-one with the index but cost more. OTM options are cheap but need a large move to pay off, so most OTM options **expire worthless**. ATM options sit in between and carry the most time value."
+    },
+    {
+     "t": "table",
+     "caption": "Typical behaviour",
+     "head": [
+      "",
+      "ITM",
+      "ATM",
+      "OTM"
+     ],
+     "rows": [
+      [
+       "Premium",
+       "High",
+       "Medium",
+       "Low"
+      ],
+      [
+       "Chance of finishing profitable",
+       "High",
+       "About half",
+       "Low"
+      ],
+      [
+       "Time decay",
+       "Low share of premium",
+       "Highest in rupee terms",
+       "Falls to zero if wrong"
+      ]
+     ]
+    },
+    {
+     "t": "callout",
+     "kind": "warn",
+     "x": "A ₹5 option feels cheap. But if it needs a 3% move in two days to become worth ₹50, the price is telling you it is unlikely. **Cheap is not the same as good value.**",
+     "title": "The lottery ticket trap"
+    }
+   ],
+   "quiz": [
+    {
+     "q": "Nifty at 25,000. A 24,800 put is…",
+     "options": [
+      "OTM",
+      "ITM",
+      "ATM",
+      "Expired"
+     ],
+     "answer": 0,
+     "why": "A put gains value when the price is below the strike. Nifty is above 24,800, so the put is out of the money."
+    },
+    {
+     "q": "Which option is most likely to expire worthless?",
+     "options": [
+      "Far OTM",
+      "Deep ITM",
+      "ATM",
+      "All equal"
+     ],
+     "answer": 0,
+     "why": "Far OTM options need a big move, so they most often end at zero."
+    },
+    {
+     "q": "An ATM option is one where…",
+     "options": [
+      "Strike ≈ current underlying price",
+      "Strike is zero",
+      "Premium is zero",
+      "Expiry is today"
+     ],
+     "answer": 0,
+     "why": "ATM means the strike is at or very near the market price."
+    }
+   ]
+  },
+  "fno-c3": {
+   "blocks": [
+    {
+     "t": "p",
+     "x": "Payoff diagrams show your profit or loss for every possible price **at expiry**. For buyers they are simple."
+    },
+    {
+     "t": "formula",
+     "label": "Long call",
+     "expr": "Payoff per unit = max(Spot − Strike, 0) − Premium\nBreakeven = Strike + Premium"
+    },
+    {
+     "t": "formula",
+     "label": "Long put",
+     "expr": "Payoff per unit = max(Strike − Spot, 0) − Premium\nBreakeven = Strike − Premium"
+    },
+    {
+     "t": "p",
+     "x": "**Example.** You buy one lot (65) of the Nifty 25,000 call at ₹150. Total premium = 150 × 65 = **₹9,750**. Breakeven = 25,000 + 150 = **25,150**."
+    },
+    {
+     "t": "table",
+     "caption": "Nifty 25,000 call bought at ₹150, P&L per lot at expiry",
+     "head": [
+      "Nifty at expiry",
+      "Value of option",
+      "P&L per lot"
+     ],
+     "rows": [
+      [
+       "24,500",
+       "0",
+       "-₹9,750"
+      ],
+      [
+       "25,000",
+       "0",
+       "-₹9,750"
+      ],
+      [
+       "25,150",
+       "150",
+       "₹0"
+      ],
+      [
+       "25,300",
+       "300",
+       "+₹9,750"
+      ],
+      [
+       "25,600",
+       "600",
+       "+₹29,250"
+      ]
+     ]
+    },
+    {
+     "t": "p",
+     "x": "Notice the left side: whether Nifty ends at 24,500 or 25,000, you lose the same ₹9,750. The loss is **capped**. On the right the profit keeps growing."
+    },
+    {
+     "t": "p",
+     "x": "A put works as a mirror image. Buy the 25,000 put at ₹140 and your breakeven is 24,860. Below that you gain ₹65 for every point the index falls."
+    },
+    {
+     "t": "callout",
+     "kind": "tip",
+     "x": "Before buying any option, compute the **breakeven as a percentage move**. Here 150 ÷ 25,000 = 0.6%. If Nifty needs to move more than the breakeven within your holding period, you are paying for time you cannot afford.",
+     "title": "Breakeven check"
+    }
+   ],
+   "quiz": [
+    {
+     "q": "Buy a 25,000 call at ₹150. What is the breakeven at expiry?",
+     "options": [
+      "25,150",
+      "24,850",
+      "25,000",
+      "25,300"
+     ],
+     "answer": 0,
+     "why": "Breakeven for a long call is strike plus premium."
+    },
+    {
+     "q": "Same trade, lot 65. Nifty expires at 24,000. P&L?",
+     "options": [
+      "-₹9,750",
+      "-₹65,000",
+      "₹0",
+      "+₹9,750"
+     ],
+     "answer": 0,
+     "why": "The call expires worthless, so you lose the entire premium: 150 × 65."
+    },
+    {
+     "q": "Buy a 25,000 put at ₹140. Breakeven?",
+     "options": [
+      "24,860",
+      "25,140",
+      "25,000",
+      "24,000"
+     ],
+     "answer": 0,
+     "why": "For a long put, breakeven is strike minus premium."
+    }
+   ]
+  },
+  "fno-c4": {
+   "blocks": [
+    {
+     "t": "p",
+     "x": "Every option has a seller. The seller receives the premium immediately and hopes the option expires worthless."
+    },
+    {
+     "t": "formula",
+     "label": "Short call",
+     "expr": "Payoff per unit = Premium − max(Spot − Strike, 0)\nMax profit = Premium. Max loss = Unlimited"
+    },
+    {
+     "t": "formula",
+     "label": "Short put",
+     "expr": "Payoff per unit = Premium − max(Strike − Spot, 0)\nMax profit = Premium. Max loss = Strike − Premium (if stock goes to zero)"
+    },
+    {
+     "t": "p",
+     "x": "**Example.** You sell the Nifty 25,000 put at ₹140 (lot 65). You receive ₹9,100. If Nifty stays above 25,000 you keep it all. If Nifty falls to 24,000 the put is worth 1,000 and you lose (1,000 − 140) × 65 = **₹55,900**."
+    },
+    {
+     "t": "h",
+     "x": "Why selling feels so good (until it does not)"
+    },
+    {
+     "t": "p",
+     "x": "Roughly **70 to 80%** of OTM options expire worthless, so sellers win most trades. But the average loss on the losing trades can be many times the average win. A strategy that wins 80% of the time and loses 10x as much on the remaining 20% still **loses money**."
+    },
+    {
+     "t": "table",
+     "caption": "The win-rate trap",
+     "head": [
+      "",
+      "Wins",
+      "Losses"
+     ],
+     "rows": [
+      [
+       "Frequency",
+       "80 trades",
+       "20 trades"
+      ],
+      [
+       "Average amount",
+       "₹3,000",
+       "₹15,000"
+      ],
+      [
+       "Total",
+       "+₹2,40,000",
+       "-₹3,00,000"
+      ],
+      [
+       "Net result",
+       "-₹60,000",
+       ""
+      ]
+     ]
+    },
+    {
+     "t": "ul",
+     "items": [
+      "**Margin is large** because the clearing corporation must cover the open-ended risk. Selling a naked Nifty option often needs more than ₹1.5 lakh of margin per lot.",
+      "**Expiry day is riskier:** an extra 2% extreme loss margin applies to short options expiring that day.",
+      "**Short puts on stocks** can lead to physical delivery of shares at expiry."
+     ]
+    },
+    {
+     "t": "callout",
+     "kind": "warn",
+     "x": "The most common way accounts are wiped out is **selling naked options for small, steady income** until one gap move erases months of profit. Defined-risk spreads, covered in Level 3, exist to prevent exactly this.",
+     "title": "Picking up pennies"
+    }
+   ],
+   "quiz": [
+    {
+     "q": "What is a short call’s maximum profit?",
+     "options": [
+      "The premium received",
+      "Unlimited",
+      "The strike",
+      "Zero"
+     ],
+     "answer": 0,
+     "why": "The seller can earn at most the premium. The upside risk is theoretically unlimited."
+    },
+    {
+     "q": "An option seller wins 80% of trades. Which fact decides if they make money overall?",
+     "options": [
+      "Average win size vs average loss size",
+      "The broker’s name",
+      "Lot size",
+      "Number of trades only"
+     ],
+     "answer": 0,
+     "why": "Expectancy depends on both frequency and size. Small wins and rare huge losses can be a net loser."
+    },
+    {
+     "q": "Why do short options need heavy margin?",
+     "options": [
+      "The potential loss is open-ended or very large",
+      "Exchanges want fees",
+      "They are illegal otherwise",
+      "Premium is refunded"
+     ],
+     "answer": 0,
+     "why": "The clearing corporation must hold enough to cover a bad scenario, since sellers’ losses can be large."
+    }
+   ]
+  },
+  "fno-d1": {
+   "blocks": [
+    {
+     "t": "formula",
+     "label": "Premium decomposition",
+     "expr": "Premium = Intrinsic value + Time value",
+     "note": "Intrinsic (call) = max(Spot − Strike, 0). Intrinsic (put) = max(Strike − Spot, 0). Time value is whatever is left."
+    },
+    {
+     "t": "p",
+     "x": "**Intrinsic value** is what the option is worth if exercised right now. **Time value** is the extra you pay for the chance that things move in your favour before expiry."
+    },
+    {
+     "t": "table",
+     "caption": "Nifty at 25,000: three calls",
+     "head": [
+      "Strike",
+      "Premium",
+      "Intrinsic",
+      "Time value"
+     ],
+     "rows": [
+      [
+       "24,800",
+       "290",
+       "200",
+       "90"
+      ],
+      [
+       "25,000",
+       "150",
+       "0",
+       "150"
+      ],
+      [
+       "25,200",
+       "70",
+       "0",
+       "70"
+      ]
+     ]
+    },
+    {
+     "t": "p",
+     "x": "The ATM call is **all time value**. If Nifty does nothing, those ₹150 disappear by expiry. That fading is called **time decay**, and it works against buyers and for sellers."
+    },
+    {
+     "t": "ul",
+     "items": [
+      "**Deep ITM options** are mostly intrinsic. They behave like the index itself and lose little to time.",
+      "**ATM options** have the highest time value, so the highest decay.",
+      "**OTM options** are 100% time value and go to zero if they stay OTM."
+     ]
+    },
+    {
+     "t": "callout",
+     "kind": "key",
+     "x": "When you buy an option you are paying for two things: the part that exists today (intrinsic) and a bet on the future (time value). **Time value is a melting asset.**"
+    }
+   ],
+   "quiz": [
+    {
+     "q": "Nifty 25,000. A 24,800 call costs ₹290. What is its time value?",
+     "options": [
+      "₹90",
+      "₹290",
+      "₹200",
+      "₹0"
+     ],
+     "answer": 0,
+     "why": "Intrinsic is 25,000 − 24,800 = 200. Time value = 290 − 200 = 90."
+    },
+    {
+     "q": "Which option is purely time value?",
+     "options": [
+      "An OTM option",
+      "A deep ITM option",
+      "An expired ITM option",
+      "A future"
+     ],
+     "answer": 0,
+     "why": "An OTM option has zero intrinsic value, so its whole premium is time value."
+    },
+    {
+     "q": "Time value of an option at expiry is…",
+     "options": [
+      "Zero",
+      "Maximum",
+      "Equal to strike",
+      "Unknown"
+     ],
+     "answer": 0,
+     "why": "At expiry only intrinsic value remains."
+    }
+   ]
+  },
+  "fno-d2": {
+   "blocks": [
+    {
+     "t": "p",
+     "x": "Option prices come from models such as Black-Scholes, which use **five inputs**. You do not need to run the maths, but you must know the direction each input pushes."
+    },
+    {
+     "t": "table",
+     "caption": "How each factor affects premium (all else equal)",
+     "head": [
+      "Factor",
+      "Call price",
+      "Put price"
+     ],
+     "rows": [
+      [
+       "Underlying price rises",
+       "Up",
+       "Down"
+      ],
+      [
+       "Higher strike",
+       "Down",
+       "Up"
+      ],
+      [
+       "More time to expiry",
+       "Up",
+       "Up"
+      ],
+      [
+       "Higher volatility",
+       "Up",
+       "Up"
+      ],
+      [
+       "Higher interest rate",
+       "Up (slightly)",
+       "Down (slightly)"
+      ]
+     ]
+    },
+    {
+     "t": "ul",
+     "items": [
+      "**Underlying price:** the obvious driver.",
+      "**Time:** options lose value as expiry nears, even if the price does not move.",
+      "**Volatility:** the market’s estimate of how much the price will swing. More swing means more chance of a big payoff, so options cost more.",
+      "**Interest rate and dividends:** minor effects for short-dated index options."
+     ]
+    },
+    {
+     "t": "h",
+     "x": "The surprise: you can be right and still lose"
+    },
+    {
+     "t": "p",
+     "x": "Suppose you buy a call, Nifty rises 0.3%, yet your option **loses** value. How? Time passed and implied volatility fell. The gain from price (delta) was smaller than the loss from time (theta) and volatility (vega). Beginners track only direction. Professionals track all three."
+    },
+    {
+     "t": "callout",
+     "kind": "warn",
+     "x": "Always ask three questions before buying an option: Which way? How far? How soon? Being right on direction alone is only one-third of the answer.",
+     "title": "Direction is not enough"
+    }
+   ],
+   "quiz": [
+    {
+     "q": "All else equal, higher volatility makes both calls and puts…",
+     "options": [
+      "More expensive",
+      "Cheaper",
+      "Unchanged",
+      "Zero"
+     ],
+     "answer": 0,
+     "why": "More expected movement raises the chance of a large payoff, so both options cost more."
+    },
+    {
+     "q": "A call buyer is right about direction but loses money. A likely cause?",
+     "options": [
+      "Time decay or a fall in implied volatility",
+      "The exchange cancelled it",
+      "Lot size changed",
+      "Strike moved"
+     ],
+     "answer": 0,
+     "why": "Theta and vega can outweigh a small favourable price move."
+    },
+    {
+     "q": "What does a longer time to expiry do to option prices?",
+     "options": [
+      "Raises them",
+      "Lowers them",
+      "No effect",
+      "Sets them to zero"
+     ],
+     "answer": 0,
+     "why": "More time means more chance for the price to move, so options are worth more."
+    }
+   ]
+  },
+  "fno-d3": {
+   "blocks": [
+    {
+     "t": "p",
+     "x": "**Historical volatility** measures how much the price actually moved. **Implied volatility (IV)** is what today’s option prices imply about how much it will move. You work backwards: given the premium, which volatility makes the model agree?"
+    },
+    {
+     "t": "p",
+     "x": "**India VIX** is NSE’s index of the market’s expected annualised volatility of the Nifty over the next 30 days, derived from Nifty option prices. A VIX of 15 means options are priced as if Nifty will move about 15% over a year (one standard deviation)."
+    },
+    {
+     "t": "formula",
+     "label": "Expected move (one standard deviation)",
+     "expr": "Expected move ≈ Spot × IV × √(Days to expiry ÷ 365)",
+     "note": "Example: Nifty 25,000, IV 14%, 7 days. 25,000 × 0.14 × √(7/365) ≈ 25,000 × 0.14 × 0.1385 ≈ ±485 points. The market is pricing roughly a 68% chance that Nifty finishes within about 24,515 and 25,485."
+    },
+    {
+     "t": "table",
+     "caption": "VIX in rough terms (a guide, not a rule)",
+     "head": [
+      "India VIX",
+      "Market mood",
+      "Option prices"
+     ],
+     "rows": [
+      [
+       "Below 12",
+       "Complacent",
+       "Cheap"
+      ],
+      [
+       "12 to 18",
+       "Normal",
+       "Fair"
+      ],
+      [
+       "Above 20",
+       "Nervous",
+       "Expensive"
+      ],
+      [
+       "Above 30",
+       "Panic",
+       "Very expensive"
+      ]
+     ]
+    },
+    {
+     "t": "h",
+     "x": "IV crush"
+    },
+    {
+     "t": "p",
+     "x": "Before events such as results, the Union Budget or an RBI meeting, IV rises because the outcome is uncertain. Once the event passes, uncertainty vanishes and IV drops sharply, often cutting premiums by 30% or more even if the price barely moved. Buyers who held through the event can lose money while being right on direction."
+    },
+    {
+     "t": "callout",
+     "kind": "key",
+     "x": "IV is the **price** of an option expressed in volatility terms. Buying when IV is low and selling when IV is high is the foundation of most professional option strategies."
+    },
+    {
+     "t": "callout",
+     "kind": "warn",
+     "x": "High IV does not mean the market will fall. It means options are **expensive**. VIX often spikes during falls simply because traders rush to buy puts.",
+     "title": "IV is not a direction signal"
+    }
+   ],
+   "quiz": [
+    {
+     "q": "India VIX is derived from…",
+     "options": [
+      "Nifty option prices",
+      "Bank deposits",
+      "FII holdings",
+      "Company earnings"
+     ],
+     "answer": 0,
+     "why": "VIX uses the prices of Nifty options to estimate expected 30-day volatility."
+    },
+    {
+     "q": "What is IV crush?",
+     "options": [
+      "A sharp fall in IV after an event passes",
+      "A stock splitting",
+      "Margin increase",
+      "Lot size reduction"
+     ],
+     "answer": 0,
+     "why": "Once the uncertainty resolves, implied volatility falls and so do option premiums."
+    },
+    {
+     "q": "Nifty 25,000, IV 14%, 7 days. The expected one-sigma move is about…",
+     "options": [
+      "±485 points",
+      "±50 points",
+      "±2,500 points",
+      "±1,400 points"
+     ],
+     "answer": 0,
+     "why": "25,000 × 0.14 × √(7/365) ≈ 485."
+    }
+   ]
+  },
+  "fno-e1": {
+   "blocks": [
+    {
+     "t": "p",
+     "x": "**Delta** is the change in an option’s price for a 1-point move in the underlying. A call has delta between 0 and +1. A put has delta between −1 and 0. Futures have a delta of exactly +1 (long) or −1 (short)."
+    },
+    {
+     "t": "table",
+     "caption": "Typical deltas",
+     "head": [
+      "Option",
+      "Delta",
+      "Meaning"
+     ],
+     "rows": [
+      [
+       "Deep ITM call",
+       "0.90",
+       "Moves almost like the index"
+      ],
+      [
+       "ATM call",
+       "0.50",
+       "₹0.50 per Nifty point"
+      ],
+      [
+       "OTM call",
+       "0.15",
+       "Slow to respond"
+      ],
+      [
+       "ATM put",
+       "-0.50",
+       "Gains ₹0.50 when Nifty falls 1 point"
+      ]
+     ]
+    },
+    {
+     "t": "formula",
+     "label": "Position delta",
+     "expr": "Position delta (in index points) = Option delta × Lot size × Lots",
+     "note": "Example: long 1 lot of a 0.50-delta call on Nifty (lot 65) = 0.50 × 65 = 32.5. P&L changes by about ₹32.5 per Nifty point. A 100-point rally adds about ₹3,250 before time and volatility effects."
+    },
+    {
+     "t": "p",
+     "x": "Delta also works as a **rough probability** that the option expires in the money. A 0.30-delta call has about a 30% chance. It is an approximation, but useful to choose strikes."
+    },
+    {
+     "t": "callout",
+     "kind": "key",
+     "x": "Delta tells you **how much directional exposure you really have.** Buying 4 lots of 0.25-delta options is not the same risk as 1 lot of futures, but 4 × 0.25 × 65 = 65 delta, the same as one lot of long futures."
+    }
+   ],
+   "quiz": [
+    {
+     "q": "What is the delta of long Nifty futures?",
+     "options": [
+      "+1",
+      "0.5",
+      "0",
+      "-1"
+     ],
+     "answer": 0,
+     "why": "Futures move one-for-one with the index."
+    },
+    {
+     "q": "1 lot (65) of a 0.4-delta call. About how much does P&L change per 1-point rise?",
+     "options": [
+      "₹26",
+      "₹65",
+      "₹0.4",
+      "₹2,600"
+     ],
+     "answer": 0,
+     "why": "0.4 × 65 = ₹26 per point."
+    },
+    {
+     "q": "A put’s delta is…",
+     "options": [
+      "Between -1 and 0",
+      "Between 0 and 1",
+      "Always 1",
+      "Always 0"
+     ],
+     "answer": 0,
+     "why": "A put loses value when the underlying rises, so its delta is negative."
+    }
+   ]
+  },
+  "fno-e2": {
+   "blocks": [
+    {
+     "t": "p",
+     "x": "**Gamma** is how fast delta changes when the index moves. It is highest for **ATM options close to expiry**. With high gamma, a small move can flip an option from nearly worthless to very valuable, and back."
+    },
+    {
+     "t": "p",
+     "x": "**Theta** is the amount of premium an option loses per day from the passage of time. Buyers pay theta. Sellers collect it."
+    },
+    {
+     "t": "formula",
+     "label": "Approximate ATM option price",
+     "expr": "ATM premium ≈ 0.4 × Spot × IV × √(Days ÷ 365)",
+     "note": "Nifty 25,000, IV 14%: 7 days ≈ ₹194. 1 day ≈ ₹73. A 7-day ATM option loses ₹194 by expiry, and more than half of that (about ₹104) disappears in the final 2 days. Decay is **not linear**."
+    },
+    {
+     "t": "table",
+     "caption": "Weekly ATM option, IV 14%, Nifty 25,000",
+     "head": [
+      "Days to expiry",
+      "Approx premium"
+     ],
+     "rows": [
+      [
+       "7",
+       "194"
+      ],
+      [
+       "4",
+       "147"
+      ],
+      [
+       "2",
+       "104"
+      ],
+      [
+       "1",
+       "73"
+      ],
+      [
+       "0",
+       "0"
+      ]
+     ]
+    },
+    {
+     "t": "p",
+     "x": "Gamma and theta are two sides of one trade-off. **Long options = long gamma, short theta.** You profit from big moves but pay daily rent. **Short options = short gamma, long theta.** You earn rent but lose quickly in a sharp move."
+    },
+    {
+     "t": "callout",
+     "kind": "warn",
+     "x": "This is why expiry-day option buying wins rarely and why expiry-day option selling can blow up suddenly. The close-to-expiry ATM option has the **highest gamma and the fastest decay**.",
+     "title": "Expiry day"
+    }
+   ],
+   "quiz": [
+    {
+     "q": "Which option usually has the highest gamma?",
+     "options": [
+      "ATM, close to expiry",
+      "Deep OTM, long dated",
+      "Deep ITM, long dated",
+      "Futures"
+     ],
+     "answer": 0,
+     "why": "Delta changes fastest when the option is at the money and expiry is near."
+    },
+    {
+     "q": "Time decay (theta) over the life of an ATM option is…",
+     "options": [
+      "Faster as expiry approaches",
+      "Constant every day",
+      "Fastest at the start",
+      "Zero"
+     ],
+     "answer": 0,
+     "why": "Decay accelerates because ATM value is proportional to the square root of time."
+    },
+    {
+     "q": "A long option holder is…",
+     "options": [
+      "Long gamma, short theta",
+      "Short gamma, long theta",
+      "Long both",
+      "Short both"
+     ],
+     "answer": 0,
+     "why": "Buyers benefit from movement and pay decay."
+    }
+   ]
+  },
+  "fno-e3": {
+   "blocks": [
+    {
+     "t": "p",
+     "x": "**Vega** is the change in an option’s price for a 1-percentage-point change in implied volatility. **Long options have positive vega**: they gain when IV rises. Short options have negative vega."
+    },
+    {
+     "t": "ul",
+     "items": [
+      "Vega is highest for **ATM options** and for **longer-dated** options.",
+      "A monthly ATM option has far more vega than a weekly one, so it reacts more to IV changes.",
+      "Near expiry, vega shrinks and gamma dominates."
+     ]
+    },
+    {
+     "t": "p",
+     "x": "**Example:** a monthly ATM Nifty option has vega 18. If India VIX falls 3 points after the Budget, the option loses about 18 × 3 = **₹54 per unit**, or ₹3,510 per lot of 65, even if Nifty does not move."
+    },
+    {
+     "t": "p",
+     "x": "**Rho** is the sensitivity to interest rates. For short-dated Indian index options it is very small and usually ignored. It matters more for long-dated contracts."
+    },
+    {
+     "t": "table",
+     "caption": "Summary of the Greeks",
+     "head": [
+      "Greek",
+      "Measures",
+      "Long option",
+      "Short option"
+     ],
+     "rows": [
+      [
+       "Delta",
+       "Price sensitivity",
+       "Call +, Put -",
+       "Opposite"
+      ],
+      [
+       "Gamma",
+       "Delta’s change",
+       "Positive",
+       "Negative"
+      ],
+      [
+       "Theta",
+       "Time decay",
+       "Negative",
+       "Positive"
+      ],
+      [
+       "Vega",
+       "Volatility sensitivity",
+       "Positive",
+       "Negative"
+      ]
+     ]
+    },
+    {
+     "t": "callout",
+     "kind": "tip",
+     "x": "Before an event, ask: If IV falls 20% after the news, how much of my premium do I lose even if the price goes my way? Compute it with vega, not with hope.",
+     "title": "Event checklist"
+    }
+   ],
+   "quiz": [
+    {
+     "q": "Vega measures…",
+     "options": [
+      "Sensitivity to implied volatility",
+      "Sensitivity to time",
+      "Sensitivity to price",
+      "Sensitivity to lot size"
+     ],
+     "answer": 0,
+     "why": "Vega is the premium change per 1 point of IV."
+    },
+    {
+     "q": "A monthly ATM option has vega 18 and IV falls 2 points. Premium change per unit?",
+     "options": [
+      "-₹36",
+      "+₹36",
+      "-₹9",
+      "₹0"
+     ],
+     "answer": 0,
+     "why": "18 × 2 = 36 lost for a long holder."
+    },
+    {
+     "q": "Which options have the highest vega?",
+     "options": [
+      "ATM and longer-dated",
+      "Deep OTM weeklies",
+      "Deep ITM weeklies",
+      "Expiring options"
+     ],
+     "answer": 0,
+     "why": "Vega peaks near the strike and rises with time to expiry."
+    }
+   ]
+  },
+  "fno-e4": {
+   "blocks": [
+    {
+     "t": "p",
+     "x": "Greeks are **additive**. If you hold several options, add each Greek across legs (multiplied by quantity and lot size) to get the Greeks of the whole position."
+    },
+    {
+     "t": "table",
+     "caption": "What common positions are really betting on",
+     "head": [
+      "Position",
+      "Delta",
+      "Gamma",
+      "Theta",
+      "Vega"
+     ],
+     "rows": [
+      [
+       "Long call",
+       "+",
+       "+",
+       "-",
+       "+"
+      ],
+      [
+       "Long put",
+       "-",
+       "+",
+       "-",
+       "+"
+      ],
+      [
+       "Long straddle",
+       "≈0",
+       "+",
+       "-",
+       "+"
+      ],
+      [
+       "Short straddle",
+       "≈0",
+       "-",
+       "+",
+       "-"
+      ],
+      [
+       "Bull call spread",
+       "+",
+       "small",
+       "small",
+       "small"
+      ],
+      [
+       "Iron condor",
+       "≈0",
+       "-",
+       "+",
+       "-"
+      ]
+     ]
+    },
+    {
+     "t": "p",
+     "x": "Read the table as a sentence. A **short straddle** says: I believe Nifty will not move much, and I think IV is too high. If Nifty jumps, short gamma hurts. If IV rises, short vega hurts. Only time passing helps."
+    },
+    {
+     "t": "h",
+     "x": "A pre-trade Greek checklist"
+    },
+    {
+     "t": "ol",
+     "items": [
+      "**Delta:** am I as bullish or bearish as I think? Is the size right?",
+      "**Theta:** how many rupees per day am I paying or earning?",
+      "**Vega:** what happens to me if IV moves 3 points either way?",
+      "**Gamma:** how bad does it get if the market gaps 2%?"
+     ]
+    },
+    {
+     "t": "callout",
+     "kind": "key",
+     "x": "Beginners ask “Will it go up?” Professionals ask “What am I long and short?” Greeks are the vocabulary of the second question."
+    }
+   ],
+   "quiz": [
+    {
+     "q": "A short straddle is…",
+     "options": [
+      "Short gamma, long theta, short vega",
+      "Long gamma, short theta, long vega",
+      "Long delta only",
+      "Delta neutral with no risk"
+     ],
+     "answer": 0,
+     "why": "A short straddle collects decay but loses in large moves or IV spikes."
+    },
+    {
+     "q": "If you hold two positions, the net Greeks are…",
+     "options": [
+      "The sum of each position’s Greeks",
+      "The average",
+      "The largest only",
+      "Unrelated"
+     ],
+     "answer": 0,
+     "why": "Greeks add across legs."
+    },
+    {
+     "q": "Which position profits from a big move in either direction?",
+     "options": [
+      "Long straddle",
+      "Short straddle",
+      "Iron condor",
+      "Short strangle"
+     ],
+     "answer": 0,
+     "why": "A long straddle has positive gamma and vega."
+    }
+   ]
+  },
+  "fno-f1": {
+   "blocks": [
+    {
+     "t": "p",
+     "x": "Buying a call or put looks safe because the loss is capped. But the cap is **100% of the premium**, and it is reached often. To profit, the underlying must move **far enough and fast enough** to beat the breakeven and time decay."
+    },
+    {
+     "t": "formula",
+     "label": "What a buyer needs",
+     "expr": "Delta × Move  must exceed  Theta decay + Costs",
+     "note": "In words: the gain from price movement has to be bigger than what time decay and trading costs take from you."
+    },
+    {
+     "t": "h",
+     "x": "A practical framework"
+    },
+    {
+     "t": "ol",
+     "items": [
+      "**Have a thesis with a trigger.** A breakout on volume, a trend continuation, an event with a clear surprise.",
+      "**Prefer 0.40 to 0.70 delta.** Slightly ITM or ATM options respond to the move without being mostly decay.",
+      "**Pick an expiry with time to be right.** Buying a weekly option for a swing view is paying for decay you do not need.",
+      "**Define the exit before entry.** A stop on the premium (for example, 30 to 40%) and a time stop if the move does not come.",
+      "**Size small.** Risk 1 to 2% of capital on the premium."
+     ]
+    },
+    {
+     "t": "callout",
+     "kind": "warn",
+     "x": "Cheap far-OTM weekly options are the most popular and the most unprofitable trade in Indian F&O. They are lottery tickets with a negative expected value after STT and charges.",
+     "title": "Lottery ticket trap"
+    },
+    {
+     "t": "table",
+     "caption": "Buying choices compared",
+     "head": [
+      "Choice",
+      "Cost",
+      "Delta",
+      "Decay",
+      "Best for"
+     ],
+     "rows": [
+      [
+       "Deep ITM",
+       "High",
+       "~0.8",
+       "Low",
+       "Futures-like moves, less decay"
+      ],
+      [
+       "ATM",
+       "Medium",
+       "~0.5",
+       "Medium",
+       "Balanced"
+      ],
+      [
+       "OTM",
+       "Low",
+       "~0.2",
+       "Fast loss",
+       "Rare big moves only"
+      ]
+     ]
+    },
+    {
+     "t": "callout",
+     "kind": "india",
+     "x": "Since April 2026, STT on option premium is 0.15% of the premium on the sell side. For small premiums that is tiny, but frequent trading plus brokerage, GST and exchange charges steadily erodes a small buyer’s edge."
+    }
+   ],
+   "quiz": [
+    {
+     "q": "Which delta range best balances response and decay for a buyer?",
+     "options": [
+      "About 0.40 to 0.70",
+      "0.01 to 0.10",
+      "Exactly 1",
+      "Negative only"
+     ],
+     "answer": 0,
+     "why": "Slightly ITM to ATM options capture much of the move without being mostly time value."
+    },
+    {
+     "q": "A swing trader expecting a move over 3 weeks should avoid…",
+     "options": [
+      "Weekly expiry options",
+      "Monthly options",
+      "ITM options",
+      "Debit spreads"
+     ],
+     "answer": 0,
+     "why": "A weekly option wastes premium on decay long before the move arrives."
+    },
+    {
+     "q": "Why is a capped loss not the same as a small loss?",
+     "options": [
+      "The cap can equal 100% of premium and is hit often",
+      "The cap is always 10%",
+      "Options never expire worthless",
+      "Premium is refundable"
+     ],
+     "answer": 0,
+     "why": "A frequently hit cap of 100% of premium still erodes capital quickly."
+    }
+   ]
+  },
+  "fno-f2": {
+   "blocks": [
+    {
+     "t": "p",
+     "x": "A **bull call spread** means **buy a lower-strike call and sell a higher-strike call** with the same expiry. You pay less, you give up the upside beyond the sold strike, and your risk is fully defined."
+    },
+    {
+     "t": "p",
+     "x": "**Example (Nifty at 25,000, lot 65):** buy the 25,000 call at ₹150, sell the 25,200 call at ₹80. Net debit = 150 − 80 = **₹70** per unit."
+    },
+    {
+     "t": "table",
+     "caption": "Bull call spread 25,000/25,200, per lot",
+     "head": [
+      "Metric",
+      "Per unit",
+      "Per lot (×65)"
+     ],
+     "rows": [
+      [
+       "Net debit (max loss)",
+       "70",
+       "₹4,550"
+      ],
+      [
+       "Max profit (width − debit)",
+       "130",
+       "₹8,450"
+      ],
+      [
+       "Breakeven (25,000 + 70)",
+       "25,070",
+       "–"
+      ]
+     ]
+    },
+    {
+     "t": "ul",
+     "items": [
+      "**Lower cost** than a single call, so smaller loss if wrong.",
+      "**Lower theta and vega.** The short leg offsets the decay of the long leg.",
+      "**Capped profit** above 25,200. You accept this in return for the cheaper entry."
+     ]
+    },
+    {
+     "t": "p",
+     "x": "The **bear put spread** is the mirror image: buy a higher-strike put and sell a lower-strike put. It profits from a moderate fall with a fixed maximum loss."
+    },
+    {
+     "t": "callout",
+     "kind": "tip",
+     "x": "Choose the **sold strike near where you expect price to stall**, such as a resistance level. You are selling the part of the move you do not expect to capture.",
+     "title": "Strike selection"
+    },
+    {
+     "t": "formula",
+     "label": "Reward-to-risk of a debit spread",
+     "expr": "Reward : Risk = (Width − Debit) : Debit",
+     "note": "Here, 130 : 70 ≈ 1.9 : 1."
+    }
+   ],
+   "quiz": [
+    {
+     "q": "Bull call spread: buy 25,000 call at 150, sell 25,200 call at 80. Max loss per unit?",
+     "options": [
+      "70",
+      "130",
+      "200",
+      "150"
+     ],
+     "answer": 0,
+     "why": "Max loss equals the net debit, 150 − 80 = 70."
+    },
+    {
+     "q": "Same spread. What is the maximum profit per unit?",
+     "options": [
+      "130",
+      "70",
+      "200",
+      "80"
+     ],
+     "answer": 0,
+     "why": "Width 200 minus debit 70 = 130."
+    },
+    {
+     "q": "Why do debit spreads reduce time decay?",
+     "options": [
+      "The short option’s decay offsets the long option’s",
+      "They have no expiry",
+      "Interest is added",
+      "They are futures"
+     ],
+     "answer": 0,
+     "why": "Two opposite theta exposures partly cancel."
+    }
+   ]
+  },
+  "fno-f3": {
+   "blocks": [
+    {
+     "t": "p",
+     "x": "A **bull put spread** means **sell a higher-strike put and buy a lower-strike put**. You receive a net credit and profit if the index stays above the sold strike."
+    },
+    {
+     "t": "p",
+     "x": "**Example (Nifty at 25,000, lot 65):** sell the 24,800 put at ₹90, buy the 24,600 put at ₹50. Net credit = **₹40**. The width is 200 points."
+    },
+    {
+     "t": "table",
+     "caption": "Bull put spread 24,800/24,600, per lot",
+     "head": [
+      "Metric",
+      "Per unit",
+      "Per lot (×65)"
+     ],
+     "rows": [
+      [
+       "Max profit (credit)",
+       "40",
+       "₹2,600"
+      ],
+      [
+       "Max loss (width − credit)",
+       "160",
+       "₹10,400"
+      ],
+      [
+       "Breakeven (24,800 − 40)",
+       "24,760",
+       "–"
+      ]
+     ]
+    },
+    {
+     "t": "formula",
+     "label": "Required win rate",
+     "expr": "Breakeven win rate = Max loss ÷ (Max loss + Max profit)",
+     "note": "Here 160 ÷ 200 = 80%. You must win about 4 out of 5 trades just to break even before costs."
+    },
+    {
+     "t": "p",
+     "x": "This is the insight most beginners miss. Collecting ₹2,600 to risk ₹10,400 **feels** safe because the strikes are far away. The market is pricing that same probability, so a good seller finds an edge from **elevated IV**, not from the spread itself."
+    },
+    {
+     "t": "h",
+     "x": "Managing credit spreads"
+    },
+    {
+     "t": "ul",
+     "items": [
+      "**Take profits early.** Closing at 50% of max profit improves the win rate and frees up margin.",
+      "**Cut losses at a rule,** such as when the loss reaches 1 to 1.5 times the credit received.",
+      "**Avoid event days** and the final day of expiry, when gamma risk is largest.",
+      "**Use liquid strikes.** Wide bid-ask gaps can swallow a ₹40 credit."
+     ]
+    },
+    {
+     "t": "callout",
+     "kind": "warn",
+     "x": "Defined risk is not low risk. A cluster of losses at ₹10,400 each can wipe out many small wins. Size so that **several consecutive max losses** are survivable.",
+     "title": "Size for the bad streak"
+    }
+   ],
+   "quiz": [
+    {
+     "q": "Credit spread: max profit 40, max loss 160 per unit. What win rate is needed to break even?",
+     "options": [
+      "80%",
+      "25%",
+      "50%",
+      "40%"
+     ],
+     "answer": 0,
+     "why": "160 ÷ (160 + 40) = 80%."
+    },
+    {
+     "q": "A bull put spread profits if the index…",
+     "options": [
+      "Stays above the sold put strike",
+      "Falls sharply",
+      "Is below the bought put",
+      "Has no change in IV"
+     ],
+     "answer": 0,
+     "why": "You keep the credit if the sold put expires worthless, which needs the index above its strike."
+    },
+    {
+     "q": "What is a sensible reason to close a credit spread at 50% profit?",
+     "options": [
+      "It improves win rate and reduces gamma risk",
+      "It guarantees profit",
+      "It removes costs",
+      "The exchange forces it"
+     ],
+     "answer": 0,
+     "why": "Late-stage premium is small relative to risk, so taking profits early is efficient."
+    }
+   ]
+  },
+  "fno-g1": {
+   "blocks": [
+    {
+     "t": "p",
+     "x": "A **long straddle** buys a call and a put at the **same strike and expiry**. A **long strangle** buys an OTM call and an OTM put. Both profit from a big move in either direction."
+    },
+    {
+     "t": "p",
+     "x": "**Example (Nifty 25,000, lot 65):** buy the 25,000 call at ₹150 and the 25,000 put at ₹140. Total cost = **₹290** per unit or **₹18,850** per lot."
+    },
+    {
+     "t": "table",
+     "caption": "Long straddle at 25,000",
+     "head": [
+      "Metric",
+      "Value"
+     ],
+     "rows": [
+      [
+       "Max loss (premium)",
+       "₹18,850 per lot"
+      ],
+      [
+       "Upper breakeven",
+       "25,290"
+      ],
+      [
+       "Lower breakeven",
+       "24,710"
+      ],
+      [
+       "Profit",
+       "Unlimited up, large down"
+      ]
+     ]
+    },
+    {
+     "t": "formula",
+     "label": "The bar to beat",
+     "expr": "Straddle price ≈ the market’s implied expected move",
+     "note": "If the straddle costs 290, the market is pricing about ±290 points. You profit only if the **realised move exceeds that**."
+    },
+    {
+     "t": "p",
+     "x": "Straddles work best when IV is **low** relative to the likely move: before a scheduled catalyst, or after a long quiet period. They fail when IV is already high or when the event is a non-event."
+    },
+    {
+     "t": "ul",
+     "items": [
+      "**Strangles** cost less, but need a larger move.",
+      "**Short straddle or strangle** is the opposite trade: income from selling both. It has open-ended risk and needs very large margin. Treat it as a professional strategy.",
+      "**Expiry-day shorts** carry extra margin: SEBI adds 2% extreme loss margin on short options expiring that day."
+     ]
+    },
+    {
+     "t": "callout",
+     "kind": "warn",
+     "x": "Holding a long straddle through an event is often a loss because **IV crush** takes away more than the price move gives. Enter earlier, exit before the event, or use a spread that limits vega.",
+     "title": "Event trap"
+    }
+   ],
+   "quiz": [
+    {
+     "q": "A long straddle profits when…",
+     "options": [
+      "The move is larger than the premium paid",
+      "The market is flat",
+      "IV falls",
+      "Time passes"
+     ],
+     "answer": 0,
+     "why": "You need the move to exceed the total premium of both options."
+    },
+    {
+     "q": "Straddle cost 290 at strike 25,000. Upper breakeven?",
+     "options": [
+      "25,290",
+      "24,710",
+      "25,000",
+      "25,145"
+     ],
+     "answer": 0,
+     "why": "Strike plus total premium."
+    },
+    {
+     "q": "Which statement about a short straddle is true?",
+     "options": [
+      "Open-ended risk and heavy margin",
+      "Limited risk",
+      "No margin needed",
+      "Cannot lose"
+     ],
+     "answer": 0,
+     "why": "Short straddles can lose a great deal in a large move."
+    }
+   ]
+  },
+  "fno-g2": {
+   "blocks": [
+    {
+     "t": "p",
+     "x": "An **iron condor** combines a **bull put spread** and a **bear call spread**. You sell an OTM put and an OTM call and buy a further OTM put and call as protection. You profit if the index stays **inside a range**."
+    },
+    {
+     "t": "p",
+     "x": "**Example (Nifty 25,000, lot 65):** sell 25,300 call at 60, buy 25,500 call at 25, sell 24,700 put at 55, buy 24,500 put at 22."
+    },
+    {
+     "t": "table",
+     "caption": "Iron condor, per lot",
+     "head": [
+      "Metric",
+      "Per unit",
+      "Per lot (×65)"
+     ],
+     "rows": [
+      [
+       "Net credit (max profit)",
+       "68",
+       "₹4,420"
+      ],
+      [
+       "Max loss (200 − 68)",
+       "132",
+       "₹8,580"
+      ],
+      [
+       "Upper breakeven",
+       "25,368",
+       "–"
+      ],
+      [
+       "Lower breakeven",
+       "24,632",
+       "–"
+      ]
+     ]
+    },
+    {
+     "t": "p",
+     "x": "An **iron butterfly** sells the ATM straddle and buys wings. It collects more premium but needs the index to finish almost exactly where you started."
+    },
+    {
+     "t": "h",
+     "x": "Rules that keep it alive"
+    },
+    {
+     "t": "ol",
+     "items": [
+      "**Sell when IV is elevated.** The credit is rich and mean reversion helps.",
+      "**Choose strikes by expected move,** such as outside the ±1 standard deviation range.",
+      "**Take profit at 40 to 60% of the credit.**",
+      "**Cut or adjust** when the index tests a short strike. Do not wait for the long wings to save you.",
+      "**Skip high-risk events** like the Union Budget or RBI policy days unless you intend to trade the event."
+     ]
+    },
+    {
+     "t": "callout",
+     "kind": "warn",
+     "x": "The risk is an overnight gap through a wing. Your maximum loss is capped, but it is **about twice the maximum profit**. A condor needs a high win rate to pay, so avoid over-sizing.",
+     "title": "Gaps"
+    },
+    {
+     "t": "callout",
+     "kind": "tip",
+     "x": "Take one leg of the position off when it loses 2× the credit on that side. Many traders watch only the total P&L and miss the leg that is going wrong.",
+     "title": "Practical"
+    }
+   ],
+   "quiz": [
+    {
+     "q": "An iron condor profits when the index…",
+     "options": [
+      "Stays within a range",
+      "Trends strongly",
+      "Gaps through a wing",
+      "Falls on rising IV"
+     ],
+     "answer": 0,
+     "why": "It is a short-volatility, range-bound trade."
+    },
+    {
+     "q": "Condor credit 68, wing width 200. Max loss per unit?",
+     "options": [
+      "132",
+      "68",
+      "200",
+      "268"
+     ],
+     "answer": 0,
+     "why": "Width minus credit = 132."
+    },
+    {
+     "q": "Why do traders prefer to sell condors when IV is high?",
+     "options": [
+      "Richer credit, and IV tends to mean-revert",
+      "Because lot size is smaller",
+      "Exchange pays more",
+      "Time stops"
+     ],
+     "answer": 0,
+     "why": "High IV gives a bigger credit and a tailwind from falling IV."
+    }
+   ]
+  },
+  "fno-g3": {
+   "blocks": [
+    {
+     "t": "p",
+     "x": "A **calendar spread** sells a near-term option and buys a longer-term option at the **same strike**. The near option decays faster, so you benefit from the difference in decay. You also gain if IV rises, because the longer option has more vega."
+    },
+    {
+     "t": "table",
+     "caption": "Spread types at a glance",
+     "head": [
+      "Spread",
+      "Structure",
+      "Best when"
+     ],
+     "rows": [
+      [
+       "Calendar",
+       "Sell near, buy far, same strike",
+       "Price stays near strike, IV flat or rising"
+      ],
+      [
+       "Diagonal",
+       "Sell near, buy far, different strikes",
+       "Mild directional view plus time decay"
+      ],
+      [
+       "Ratio spread",
+       "Buy 1, sell 2 at a further strike",
+       "Moderate move to the sold strike (risk beyond)"
+      ]
+     ]
+    },
+    {
+     "t": "p",
+     "x": "A **ratio spread** (for example, buy 1 call at 25,000 and sell 2 calls at 25,300) can be entered for little or no cost, but it has **unlimited risk** on the side where you are net short. It is not a beginner’s strategy."
+    },
+    {
+     "t": "callout",
+     "kind": "india",
+     "x": "SEBI removed the **calendar-spread margin benefit on expiry day** for index options from 1 February 2025. The expiring leg is treated as a standalone position. A February 2026 circular extended this to single-stock derivatives. A calendar that is cheap to hold the day before can need much more margin on expiry morning.",
+     "title": "Margin rule"
+    },
+    {
+     "t": "callout",
+     "kind": "key",
+     "x": "Close or roll the near leg **before** expiry day. That avoids the margin step-up and the gamma risk of the final hours."
+    }
+   ],
+   "quiz": [
+    {
+     "q": "In a calendar spread you…",
+     "options": [
+      "Sell the near expiry and buy the later expiry at the same strike",
+      "Buy both at the same expiry",
+      "Sell both",
+      "Trade only futures"
+     ],
+     "answer": 0,
+     "why": "The near-dated leg decays faster than the longer-dated one."
+    },
+    {
+     "q": "What is true of a 1:2 call ratio spread?",
+     "options": [
+      "It has unlimited risk beyond the sold strike",
+      "It has zero risk",
+      "It is always profitable",
+      "It needs no margin"
+     ],
+     "answer": 0,
+     "why": "You are net short one call, so a large rally exposes you to open-ended loss."
+    },
+    {
+     "q": "Since Feb 2025, calendar spreads on expiry day…",
+     "options": [
+      "Get no margin offset for the expiring leg",
+      "Get double benefit",
+      "Are banned",
+      "Do not exist"
+     ],
+     "answer": 0,
+     "why": "SEBI removed the offset on expiry day."
+    }
+   ]
+  },
+  "fno-h1": {
+   "blocks": [
+    {
+     "t": "p",
+     "x": "If you hold a diversified portfolio and fear a short-term fall, you can **sell index futures** instead of selling stocks. The gain on the short futures offsets part of the loss in your portfolio. You avoid selling costs and taxes, and you keep your long-term holdings."
+    },
+    {
+     "t": "formula",
+     "label": "Number of lots to sell",
+     "expr": "Lots = (Portfolio value × Beta) ÷ (Index level × Lot size)",
+     "note": "Beta measures how much your portfolio moves relative to the Nifty. A beta of 1.1 means it typically moves 1.1% when the Nifty moves 1%."
+    },
+    {
+     "t": "p",
+     "x": "**Example:** ₹20 lakh portfolio, beta 1.1, Nifty 25,000, lot size 65. Beta-adjusted value = ₹22 lakh. One lot = ₹16.25 lakh. Lots = 22 ÷ 16.25 ≈ **1.35**. You can sell 1 lot to hedge about 74% of the exposure. You cannot sell 0.35 of a lot, which is a limit of small portfolios."
+    },
+    {
+     "t": "h",
+     "x": "What a hedge does and does not do"
+    },
+    {
+     "t": "ul",
+     "items": [
+      "**Removes market risk,** not stock-specific risk. If your stocks fall while the Nifty rises you lose on both sides.",
+      "**Caps your upside too.** A fully hedged portfolio does not gain in a rally.",
+      "**Needs margin** on the short futures and daily MTM cash.",
+      "**Basis risk:** the futures and your portfolio may not move in lockstep.",
+      "**Tax mismatch:** futures gains or losses are business income, while portfolio gains are capital gains."
+     ]
+    },
+    {
+     "t": "callout",
+     "kind": "key",
+     "x": "A hedge is a **cost** you pay for lower variance, not a profit centre. Use it for defined periods, such as a known event, a tax-year timing issue or a short-term uncertain window."
+    },
+    {
+     "t": "callout",
+     "kind": "tip",
+     "x": "If you prefer a hard floor with unlimited upside, use a **protective put** (next lesson) instead of futures.",
+     "title": "Alternative"
+    }
+   ],
+   "quiz": [
+    {
+     "q": "What does selling index futures against a portfolio do?",
+     "options": [
+      "Offsets market-driven losses",
+      "Eliminates all risk",
+      "Doubles returns",
+      "Removes margin needs"
+     ],
+     "answer": 0,
+     "why": "Short futures gain when the market falls, offsetting part of the portfolio loss."
+    },
+    {
+     "q": "₹30 lakh portfolio, beta 1.0, Nifty 25,000, lot 65. About how many lots hedge it fully?",
+     "options": [
+      "About 1.8",
+      "About 5",
+      "About 0.5",
+      "About 10"
+     ],
+     "answer": 0,
+     "why": "30 ÷ 16.25 ≈ 1.85 lots."
+    },
+    {
+     "q": "A key limitation of a futures hedge is…",
+     "options": [
+      "It also gives up upside",
+      "It increases beta",
+      "It has no cost",
+      "It removes stock-specific risk"
+     ],
+     "answer": 0,
+     "why": "A fully hedged book neither loses nor gains from the market move."
+    }
+   ]
+  },
+  "fno-h2": {
+   "blocks": [
+    {
+     "t": "h",
+     "x": "Protective put"
+    },
+    {
+     "t": "p",
+     "x": "Buy a put to set a **floor** under your portfolio or position. With Nifty at 25,000, buying the 24,500 put at ₹110 costs 110 × 65 = ₹7,150, about **0.44%** of the ₹16.25 lakh notional. Your worst-case loss is limited to the 500-point gap plus the premium, about 2.4%, while upside remains open."
+    },
+    {
+     "t": "h",
+     "x": "Collar"
+    },
+    {
+     "t": "p",
+     "x": "To cut the cost of the put, **sell an OTM call** too. Sell the 25,500 call at ₹100 against the 24,500 put at ₹110. Net cost is only ₹10 per unit. You now have a floor **and** a ceiling. This is popular with investors who want protection at almost no cost."
+    },
+    {
+     "t": "h",
+     "x": "Covered call"
+    },
+    {
+     "t": "p",
+     "x": "If you own a stock that has an F&O lot, you can **sell a call against it**. You collect premium and in exchange cap your upside. Example: a stock at ₹1,000 with a 500-share lot. Sell a ₹1,050 call at ₹20: income of ₹10,000, with your gain capped at 5% plus premium if the stock rallies."
+    },
+    {
+     "t": "table",
+     "caption": "Which one for which job",
+     "head": [
+      "Strategy",
+      "Cost",
+      "Protects",
+      "Caps upside"
+     ],
+     "rows": [
+      [
+       "Protective put",
+       "Premium",
+       "Yes, below strike",
+       "No"
+      ],
+      [
+       "Collar",
+       "Near zero",
+       "Yes",
+       "Yes"
+      ],
+      [
+       "Covered call",
+       "Earns premium",
+       "Only by the premium",
+       "Yes"
+      ]
+     ]
+    },
+    {
+     "t": "callout",
+     "kind": "india",
+     "x": "Stock options in India are **physically settled**. If a covered call is exercised against you at expiry, your shares are delivered. Your broker may accept your holdings as **margin collateral** for the short call, so check how pledging works before you trade.",
+     "title": "Settlement"
+    },
+    {
+     "t": "callout",
+     "kind": "warn",
+     "x": "A covered call is not a free lunch. If the stock falls sharply you still hold it at a loss, only slightly cushioned by the premium.",
+     "title": "Downside"
+    }
+   ],
+   "quiz": [
+    {
+     "q": "What does a protective put do?",
+     "options": [
+      "Sets a floor under potential losses",
+      "Caps upside",
+      "Earns premium",
+      "Removes expiry"
+     ],
+     "answer": 0,
+     "why": "You pay a premium for the right to sell at the strike, limiting downside."
+    },
+    {
+     "q": "A collar combines…",
+     "options": [
+      "A long put and a short call",
+      "A short put and short call",
+      "Two long calls",
+      "A future and a call"
+     ],
+     "answer": 0,
+     "why": "The call you sell pays for the put you buy."
+    },
+    {
+     "q": "A covered call’s main trade-off is…",
+     "options": [
+      "Premium income in exchange for capped upside",
+      "Unlimited upside",
+      "Zero risk",
+      "No expiry"
+     ],
+     "answer": 0,
+     "why": "You gain income but give up gains above the strike."
+    }
+   ]
+  },
+  "fno-h3": {
+   "blocks": [
+    {
+     "t": "h",
+     "x": "Cash-futures arbitrage"
+    },
+    {
+     "t": "p",
+     "x": "If a stock’s futures trade above its fair value, an arbitrageur **buys the stock and sells the futures**. Both legs converge at expiry, and the price gap is locked in no matter what the market does. Arbitrage mutual funds do this at scale."
+    },
+    {
+     "t": "table",
+     "caption": "Example of a locked spread",
+     "head": [
+      "Step",
+      "Price"
+     ],
+     "rows": [
+      [
+       "Buy stock",
+       "₹1,000"
+      ],
+      [
+       "Sell 1-month futures",
+       "₹1,008"
+      ],
+      [
+       "Gap locked",
+       "₹8, about 0.8%"
+      ],
+      [
+       "Approx annualised",
+       "about 9.7%"
+      ]
+     ]
+    },
+    {
+     "t": "p",
+     "x": "After costs, the real return is close to short-term interest rates. The **April 2026 STT increase** on futures from 0.02% to 0.05% reduced net arbitrage returns because these funds roll positions often."
+    },
+    {
+     "t": "h",
+     "x": "Event trading: results, budget and policy days"
+    },
+    {
+     "t": "p",
+     "x": "Before a known event, IV rises. After it, IV collapses. So the key question is: **is the move bigger than what the options already price in?**"
+    },
+    {
+     "t": "table",
+     "caption": "What typically happens to IV",
+     "head": [
+      "Phase",
+      "IV",
+      "Long options",
+      "Short options"
+     ],
+     "rows": [
+      [
+       "Days before event",
+       "Rises",
+       "Gain from vega",
+       "Lose from vega"
+      ],
+      [
+       "Event outcome known",
+       "Collapses",
+       "Lose from IV crush",
+       "Gain"
+      ],
+      [
+       "After",
+       "Normalises",
+       "–",
+       "–"
+      ]
+     ]
+    },
+    {
+     "t": "ul",
+     "items": [
+      "**Buy** only when the expected move is larger than the implied move.",
+      "**Sell** with defined-risk spreads, not naked, because event gaps are the nightmare scenario.",
+      "**Avoid** holding near-expiry options through events."
+     ]
+    },
+    {
+     "t": "callout",
+     "kind": "warn",
+     "x": "Do not hold stock futures or short stock options through results unless you accept a gap that stop-losses cannot protect against.",
+     "title": "Gap risk"
+    }
+   ],
+   "quiz": [
+    {
+     "q": "What is cash-futures arbitrage?",
+     "options": [
+      "Buy stock and sell its futures to lock the spread",
+      "Buy a call and a put",
+      "Sell a stock and buy a put",
+      "Buy only futures"
+     ],
+     "answer": 0,
+     "why": "The two legs converge at expiry, locking in the price difference."
+    },
+    {
+     "q": "Why do option premiums often fall after an event even if price moves?",
+     "options": [
+      "IV collapses once uncertainty resolves",
+      "Lot size changes",
+      "Interest rates fall",
+      "Expiry moves"
+     ],
+     "answer": 0,
+     "why": "The pre-event IV premium disappears after the outcome is known."
+    },
+    {
+     "q": "Safer way to sell premium around an event?",
+     "options": [
+      "Defined-risk spreads",
+      "Naked short strangles",
+      "Doubling the size",
+      "No stop-loss"
+     ],
+     "answer": 0,
+     "why": "Defined risk limits the damage from a gap."
+    }
+   ]
+  },
+  "fno-i1": {
+   "blocks": [
+    {
+     "t": "p",
+     "x": "**Open interest (OI)** is the total number of outstanding contracts that have not been closed or expired. **Volume** is how many contracts traded during the day. When a new buyer and a new seller meet, OI **rises** by one. When an existing holder closes against another closing holder, OI **falls**."
+    },
+    {
+     "t": "table",
+     "caption": "The price–OI matrix",
+     "head": [
+      "Price",
+      "OI",
+      "Reading",
+      "What it suggests"
+     ],
+     "rows": [
+      [
+       "Up",
+       "Up",
+       "Long buildup",
+       "New buyers entering, trend has fresh fuel"
+      ],
+      [
+       "Down",
+       "Up",
+       "Short buildup",
+       "New sellers entering, downtrend has fuel"
+      ],
+      [
+       "Up",
+       "Down",
+       "Short covering",
+       "Sellers exiting, rally may lack follow-through"
+      ],
+      [
+       "Down",
+       "Down",
+       "Long unwinding",
+       "Buyers exiting, fall may be losing steam"
+      ]
+     ]
+    },
+    {
+     "t": "p",
+     "x": "Scan for **stocks showing long buildup with rising volume and a breakout** on the chart. That combination means fresh money is backing the move, not merely old positions being squared off."
+    },
+    {
+     "t": "callout",
+     "kind": "warn",
+     "x": "In options every contract has both a buyer and a seller, so rising OI does not by itself say who is bullish. You must infer from **who is more likely to be the aggressor** (for example, OI rising in puts while price rises often means put writing, which is bullish)."
+    },
+    {
+     "t": "callout",
+     "kind": "key",
+     "x": "OI is a **supporting** signal. It confirms or questions a price move. It is not a standalone buy or sell trigger."
+    }
+   ],
+   "quiz": [
+    {
+     "q": "Price rises and OI rises. This is usually called…",
+     "options": [
+      "Long buildup",
+      "Short covering",
+      "Long unwinding",
+      "Short buildup"
+     ],
+     "answer": 0,
+     "why": "Rising price with rising OI means new long positions are being added."
+    },
+    {
+     "q": "Price rises while OI falls. The best reading is…",
+     "options": [
+      "Short covering",
+      "Fresh buying",
+      "Expiry",
+      "Stock split"
+     ],
+     "answer": 0,
+     "why": "Falling OI means positions are closing. A rally driven by shorts buying back is often short-lived."
+    },
+    {
+     "q": "Why is OI alone unreliable for options?",
+     "options": [
+      "Every contract has both a buyer and a seller",
+      "OI is secret",
+      "Options have no OI",
+      "OI only updates monthly"
+     ],
+     "answer": 0,
+     "why": "A rise in OI does not reveal which side is more informed or aggressive."
+    }
+   ]
+  },
+  "fno-i2": {
+   "blocks": [
+    {
+     "t": "p",
+     "x": "The **option chain** lists all strikes for an expiry, with calls on one side and puts on the other, showing price, volume, **OI** and **change in OI** for each. It shows where positioning is concentrated."
+    },
+    {
+     "t": "ul",
+     "items": [
+      "**High call OI at a strike** suggests many traders have sold calls there, which may act as a resistance zone, or that buyers are speculating on a breakout.",
+      "**High put OI at a strike** suggests support, or many speculative buyers.",
+      "**Change in OI** is more informative than total OI, because it shows new positioning today."
+     ]
+    },
+    {
+     "t": "formula",
+     "label": "Put-call ratio (PCR)",
+     "expr": "PCR = Total put OI ÷ Total call OI",
+     "note": "A PCR above 1 means more puts than calls are outstanding. Many traders read a high PCR (above about 1.3) as an oversold market and a low PCR (below about 0.7) as overbought. These bands are rules of thumb, not laws."
+    },
+    {
+     "t": "p",
+     "x": "**Max pain** is the strike at which the largest number of option buyers would lose money at expiry. Some traders expect the index to gravitate toward it. Evidence for this is weak, especially in a market with heavy institutional hedging."
+    },
+    {
+     "t": "callout",
+     "kind": "warn",
+     "x": "Option chain data is mostly **hedging and spread positions**, not clean directional bets. A large put OI may belong to an institution hedging a portfolio. Treat it as context for key levels, never as a prediction.",
+     "title": "Do not overread"
+    }
+   ],
+   "quiz": [
+    {
+     "q": "Which is generally more informative on the option chain?",
+     "options": [
+      "Change in OI",
+      "Strike price list",
+      "Lot size",
+      "Expiry day name"
+     ],
+     "answer": 0,
+     "why": "Change in OI shows what new positions were opened today."
+    },
+    {
+     "q": "PCR is computed as…",
+     "options": [
+      "Put OI ÷ Call OI",
+      "Call OI ÷ Put OI",
+      "Put price ÷ Call price",
+      "Volume ÷ OI"
+     ],
+     "answer": 0,
+     "why": "PCR is total put open interest divided by total call open interest."
+    },
+    {
+     "q": "Max pain is best described as…",
+     "options": [
+      "A popular but weakly supported heuristic",
+      "A guaranteed expiry price",
+      "A SEBI rule",
+      "The VIX level"
+     ],
+     "answer": 0,
+     "why": "Evidence that price gravitates to max pain is thin."
+    }
+   ]
+  },
+  "fno-i3": {
+   "blocks": [
+    {
+     "t": "p",
+     "x": "NSE publishes **participant-wise open interest** after each day: FII, DII, Pro (proprietary) and Client (retail). The most watched number is the **FII long-short ratio in index futures**. FIIs are the largest participants, and extreme net short or long positions often precede sharp reversals, because positioning gets stretched."
+    },
+    {
+     "t": "table",
+     "caption": "How to use participant data",
+     "head": [
+      "Signal",
+      "Reading"
+     ],
+     "rows": [
+      [
+       "FII net long in index futures rising",
+       "Institutions adding bullish exposure"
+      ],
+      [
+       "FII net short at an extreme",
+       "Crowded, rally can squeeze shorts"
+      ],
+      [
+       "Retail heavily long options",
+       "Often contrarian"
+      ]
+     ]
+    },
+    {
+     "t": "h",
+     "x": "Rollover data"
+    },
+    {
+     "t": "p",
+     "x": "In expiry week traders move positions from the current month to the next. **Rollover %** is the share of open positions carried over. High rollover with long buildup in the next month suggests conviction. **Rollover cost** (the spread between months) shows how much traders pay to stay long."
+    },
+    {
+     "t": "h",
+     "x": "The F&O ban period"
+    },
+    {
+     "t": "p",
+     "x": "When open interest in a stock reaches a limit called the **Market-Wide Position Limit (MWPL)**, the stock enters a **ban period**. Since December 2025 SEBI measures this using **delta-based “future-equivalent” open interest (FutEq OI)** instead of raw contract counts. During the ban you may only **reduce** your existing position. New exposure is not allowed, and breaches attract penalties."
+    },
+    {
+     "t": "callout",
+     "kind": "india",
+     "x": "Stocks near the MWPL are often crowded trades. Entering a ban period can mean forced unwinding and sharp reversals. Keep an eye on the list published daily by NSE.",
+     "title": "Watch the ban list"
+    },
+    {
+     "t": "callout",
+     "kind": "key",
+     "x": "Positioning data tells you **who is crowded**, not **who is right**. Use it to avoid being the last one in."
+    }
+   ],
+   "quiz": [
+    {
+     "q": "What does a stock’s entry into the F&O ban period imply?",
+     "options": [
+      "Open interest hit the market-wide limit; only position reduction allowed",
+      "Trading is banned for all",
+      "Margins are zero",
+      "Lot size doubles"
+     ],
+     "answer": 0,
+     "why": "New positions that increase exposure are not allowed until OI falls."
+    },
+    {
+     "q": "Since December 2025, ban monitoring uses…",
+     "options": [
+      "Delta-based FutEq OI",
+      "Raw contract counts",
+      "Retail OI only",
+      "Volume only"
+     ],
+     "answer": 0,
+     "why": "SEBI changed the measure to future-equivalent open interest."
+    },
+    {
+     "q": "Why watch FII index futures positioning?",
+     "options": [
+      "Extremes show crowded trades prone to reversal",
+      "It predicts earnings",
+      "It sets the VIX",
+      "It guarantees direction"
+     ],
+     "answer": 0,
+     "why": "Positioning extremes tell you how stretched sentiment is."
+    }
+   ]
+  },
+  "fno-j1": {
+   "blocks": [
+    {
+     "t": "p",
+     "x": "**Skew** means different strikes have different implied volatilities for the same expiry. For equity indices, OTM **puts usually have higher IV than OTM calls**, because investors pay up for crash protection. This is called the **volatility smirk**."
+    },
+    {
+     "t": "p",
+     "x": "**Term structure** compares IV across expiries. Normally longer-dated IV is higher (**contango**). Before an event the near-dated IV can jump above longer-dated IV (**backwardation**), a sign of near-term stress."
+    },
+    {
+     "t": "formula",
+     "label": "IV rank and IV percentile",
+     "expr": "IV Rank = (Current IV − 52-week low IV) ÷ (52-week high IV − 52-week low IV) × 100",
+     "note": "IV percentile is the share of days in the past year when IV was below today’s level. A rank above about 70 suggests premiums are rich. Below about 30, they are cheap."
+    },
+    {
+     "t": "table",
+     "caption": "A simple IV playbook",
+     "head": [
+      "IV environment",
+      "Tilt",
+      "Typical structure"
+     ],
+     "rows": [
+      [
+       "High IV rank",
+       "Sell premium (defined risk)",
+       "Credit spreads, iron condors"
+      ],
+      [
+       "Low IV rank",
+       "Buy premium",
+       "Debit spreads, long straddles"
+      ],
+      [
+       "Steep skew",
+       "Be careful selling OTM puts",
+       "Use put spreads, not naked puts"
+      ]
+     ]
+    },
+    {
+     "t": "p",
+     "x": "**Volatility risk premium:** on average, implied volatility is a little higher than what is later realised, which is why option selling has historically earned small steady returns. But the payoff is skewed: the rare losses are large."
+    },
+    {
+     "t": "callout",
+     "kind": "warn",
+     "x": "IV rank is a **filter**, not a signal. A low IV market can stay low for months, and a high IV market can get higher. Combine it with price structure and position sizing.",
+     "title": "Heuristic"
+    }
+   ],
+   "quiz": [
+    {
+     "q": "Index put skew means…",
+     "options": [
+      "OTM puts typically have higher IV than OTM calls",
+      "Calls cost more than puts always",
+      "All strikes have same IV",
+      "IV is zero at expiry"
+     ],
+     "answer": 0,
+     "why": "Demand for downside protection lifts put IV."
+    },
+    {
+     "q": "IV rank is…",
+     "options": [
+      "Where current IV sits in its 52-week range",
+      "Rank among stocks",
+      "Delta’s rank",
+      "Lot size ranking"
+     ],
+     "answer": 0,
+     "why": "It scales today’s IV between the past year’s low and high."
+    },
+    {
+     "q": "Near-term IV above longer-term IV usually signals…",
+     "options": [
+      "Near-term event or stress",
+      "Calm market",
+      "Low volume",
+      "No trades"
+     ],
+     "answer": 0,
+     "why": "This inverted shape reflects an expected near-term shock."
+    }
+   ]
+  },
+  "fno-j2": {
+   "blocks": [
+    {
+     "t": "p",
+     "x": "A position is **delta-neutral** when its net delta is about zero, so small index moves do not change its value. Traders reach this by adding futures or options to offset the delta of their book."
+    },
+    {
+     "t": "formula",
+     "label": "Neutralising delta with futures",
+     "expr": "Futures lots to add = − Net delta (in units) ÷ Lot size",
+     "note": "Example: your option book has net delta +260 units. That is ₹260 per Nifty point. Sell 260 ÷ 65 = 4 lots of Nifty futures. Net delta is now about 0."
+    },
+    {
+     "t": "p",
+     "x": "But delta changes as the market moves. That is **gamma**. A short-gamma book such as a short straddle gets more directional as it loses money: after a rise you become more short, after a fall more long. You must keep re-hedging, which locks in losses."
+    },
+    {
+     "t": "h",
+     "x": "Why expiry day is different"
+    },
+    {
+     "t": "ul",
+     "items": [
+      "**Gamma is at its maximum** for ATM options. A 0.3% move can swing an option’s price by several times.",
+      "**Pinning:** the index often hovers near a heavily traded strike as hedgers trade against their option exposure.",
+      "**Margin steps up:** short options expiring that day carry an extra 2% extreme loss margin, and calendar spreads lose their offset benefit."
+     ]
+    },
+    {
+     "t": "callout",
+     "kind": "india",
+     "x": "From **7 December 2026**, expiring index contracts stop trading at **3:30 pm**, and the settlement price is the **volume-weighted average of the last 30 minutes (3:00 to 3:30 pm)**, not the closing auction price. That means the final settlement is an average, so a late spike moves it less than before. Positions still open at 3:30 pm are settled at this average, not at the last traded price.",
+     "title": "New from 7 Dec 2026"
+    },
+    {
+     "t": "callout",
+     "kind": "warn",
+     "x": "Selling ATM options on expiry day collects small premium for large gamma risk. Many accounts are lost in a single expiry session.",
+     "title": "Gamma risk"
+    }
+   ],
+   "quiz": [
+    {
+     "q": "Net delta of +260 units, lot size 65. What delta-neutralises the book?",
+     "options": [
+      "Sell 4 futures lots",
+      "Buy 4 futures lots",
+      "Sell 26 lots",
+      "Do nothing"
+     ],
+     "answer": 0,
+     "why": "260 ÷ 65 = 4. Selling 4 lots of futures gives −260 delta and cancels the position delta."
+    },
+    {
+     "q": "A short-gamma position becomes…",
+     "options": [
+      "More directional against you as the market moves",
+      "Safer as it loses money",
+      "Delta-neutral permanently",
+      "Long theta only"
+     ],
+     "answer": 0,
+     "why": "As the move continues, short gamma builds exposure in the wrong direction."
+    },
+    {
+     "q": "From 7 Dec 2026 the expiring index settlement price is based on…",
+     "options": [
+      "VWAP of 3:00 to 3:30 pm",
+      "Closing auction price",
+      "Last traded price",
+      "Opening price"
+     ],
+     "answer": 0,
+     "why": "SEBI restored the 30-minute VWAP method for derivatives settlement."
+    }
+   ]
+  },
+  "fno-j3": {
+   "blocks": [
+    {
+     "t": "p",
+     "x": "Professionals test a position against a **grid of scenarios**: price moves crossed with volatility moves. The worst cell tells you the real risk."
+    },
+    {
+     "t": "p",
+     "x": "**Example:** a short strangle on Nifty (sell 25,400 call and 24,600 put, 7 days to expiry, IV 14%, Nifty 25,000, lot 65) collects about ₹112 per unit, or ₹7,300 per lot. Estimated P&L per lot **one day later** (Black-Scholes, illustrative):"
+    },
+    {
+     "t": "table",
+     "caption": "Short strangle: one-day P&L per lot (₹)",
+     "head": [
+      "IV change",
+      "Nifty -3%",
+      "Nifty -1.5%",
+      "Nifty flat",
+      "Nifty +1.5%",
+      "Nifty +3%"
+     ],
+     "rows": [
+      [
+       "IV unchanged",
+       "-17,500",
+       "-3,100",
+       "+1,300",
+       "-5,100",
+       "-20,800"
+      ],
+      [
+       "IV +3 points",
+       "-19,600",
+       "-6,300",
+       "-2,300",
+       "-8,300",
+       "-22,900"
+      ],
+      [
+       "IV +6 points",
+       "-22,100",
+       "-9,900",
+       "-6,300",
+       "-11,800",
+       "-25,400"
+      ]
+     ]
+    },
+    {
+     "t": "p",
+     "x": "The trade looks like ₹7,300 of reward, but a 3% move costs **₹17,500 to ₹25,000+**, and a volatility spike hurts even if the market does not move. This is what **short gamma and short vega** mean in rupees."
+    },
+    {
+     "t": "h",
+     "x": "How exchange margin sees risk"
+    },
+    {
+     "t": "p",
+     "x": "SPAN margin runs similar scenarios (price moves and volatility moves) and charges you for the **worst loss**. Spreads and hedged positions get lower margin because their worst case is smaller. This is why defined-risk structures free up capital."
+    },
+    {
+     "t": "ol",
+     "items": [
+      "List the plausible shocks: ±2%, ±5% gap, IV ±5 to 10 points.",
+      "Compute your P&L in each cell using your broker’s payoff tool.",
+      "Check that the worst cell is a **loss you can survive**, not just the average case.",
+      "If not, cut size or add wings."
+     ]
+    },
+    {
+     "t": "callout",
+     "kind": "key",
+     "x": "**Risk is the worst cell, not the expected cell.** Size positions so the worst plausible scenario is a bad day, not the end of the account."
+    }
+   ],
+   "quiz": [
+    {
+     "q": "What does a scenario grid show?",
+     "options": [
+      "P&L under combined price and IV shocks",
+      "Only today’s P&L",
+      "Broker fees",
+      "Lot sizes"
+     ],
+     "answer": 0,
+     "why": "It reveals the real risk by combining price and volatility moves."
+    },
+    {
+     "q": "Why do defined-risk spreads often need less margin?",
+     "options": [
+      "Their worst-case loss is smaller",
+      "Brokers like them",
+      "They have no expiry",
+      "They are tax-free"
+     ],
+     "answer": 0,
+     "why": "SPAN charges for the worst scenario, which is capped in spreads."
+    },
+    {
+     "q": "In the strangle example, what hurts even if Nifty stays flat?",
+     "options": [
+      "A rise in IV",
+      "A fall in IV",
+      "Lower lot size",
+      "A lower strike"
+     ],
+     "answer": 0,
+     "why": "Short vega loses when implied volatility rises."
+    }
+   ]
+  },
+  "fno-k1": {
+   "blocks": [
+    {
+     "t": "p",
+     "x": "Most F&O accounts do not die from a bad strategy. They die from **a good strategy sized too large**. A single lot controls ₹16 lakh, so sizing decisions are about capital, not courage."
+    },
+    {
+     "t": "formula",
+     "label": "Lots from risk",
+     "expr": "Lots = (Capital × Risk per trade %) ÷ Maximum loss per lot",
+     "note": "Example: capital ₹10 lakh, risk 2% = ₹20,000. A credit spread with a max loss of ₹10,400 per lot gives 20,000 ÷ 10,400 ≈ 1.9, so trade **1 lot**, not 2."
+    },
+    {
+     "t": "p",
+     "x": "Always use the **maximum loss defined by the structure or your stop**, never the premium alone and never the margin available."
+    },
+    {
+     "t": "table",
+     "caption": "The arithmetic of losses: gain needed to recover",
+     "head": [
+      "Drawdown",
+      "Gain needed to get back"
+     ],
+     "rows": [
+      [
+       "10%",
+       "11.1%"
+      ],
+      [
+       "20%",
+       "25%"
+      ],
+      [
+       "30%",
+       "42.9%"
+      ],
+      [
+       "50%",
+       "100%"
+      ],
+      [
+       "70%",
+       "233%"
+      ]
+     ]
+    },
+    {
+     "t": "p",
+     "x": "This is why capital preservation comes first. A 50% loss needs a 100% gain just to return to start."
+    },
+    {
+     "t": "ul",
+     "items": [
+      "**Risk 1 to 2% per trade.** Beginners should lean toward the lower end.",
+      "**Cap total open risk** at 5 to 6% of capital across all trades.",
+      "**Keep margin utilisation low,** under about one-third, to survive adverse swings.",
+      "**Stop trading for the day or week** after a set loss limit."
+     ]
+    },
+    {
+     "t": "callout",
+     "kind": "warn",
+     "x": "If your capital cannot support a defined-risk trade at 1 to 2% risk per lot, the honest answer is to wait or paper trade. **Reducing the structure’s width** is better than adding naked risk.",
+     "title": "Small account reality"
+    }
+   ],
+   "quiz": [
+    {
+     "q": "Capital ₹5 lakh, risk 2%, max loss per lot ₹8,000. How many lots?",
+     "options": [
+      "1",
+      "2",
+      "3",
+      "5"
+     ],
+     "answer": 0,
+     "why": "₹10,000 risk budget ÷ ₹8,000 = 1.25, so 1 lot."
+    },
+    {
+     "q": "A 50% drawdown needs what gain to recover?",
+     "options": [
+      "100%",
+      "50%",
+      "25%",
+      "75%"
+     ],
+     "answer": 0,
+     "why": "Halving then doubling returns you to start."
+    },
+    {
+     "q": "Which should define position size?",
+     "options": [
+      "Maximum loss per trade",
+      "Margin available",
+      "Gut feeling",
+      "Last trade’s profit"
+     ],
+     "answer": 0,
+     "why": "Size by the loss you can accept, not by what the broker lets you take."
+    }
+   ]
+  },
+  "fno-k2": {
+   "blocks": [
+    {
+     "t": "p",
+     "x": "SEBI has reshaped Indian derivatives since late 2024 in response to heavy retail losses. These rules apply to **all** traders and change how you size, time and fund trades."
+    },
+    {
+     "t": "table",
+     "caption": "Key rule changes",
+     "head": [
+      "When",
+      "Rule",
+      "What it means for you"
+     ],
+     "rows": [
+      [
+       "20 Nov 2024",
+       "Minimum index contract value ₹15 lakh; lot sizes recalibrated into a ₹15 to 20 lakh band",
+       "Each lot is larger, so smaller accounts need defined-risk trades"
+      ],
+      [
+       "20 Nov 2024",
+       "One weekly expiry per exchange",
+       "Nifty (NSE, Tuesday) and Sensex (BSE, Thursday) only"
+      ],
+      [
+       "20 Nov 2024",
+       "Extra 2% extreme loss margin on short options on expiry day",
+       "Selling on expiry day needs more capital"
+      ],
+      [
+       "1 Feb 2025",
+       "Option buyers must pay full premium upfront",
+       "No intraday leverage on buying options"
+      ],
+      [
+       "1 Feb 2025",
+       "No calendar-spread margin benefit on expiry day (stocks added from 2026)",
+       "Spreads need more margin on expiry day"
+      ],
+      [
+       "1 Apr 2025",
+       "Intraday monitoring of index position limits",
+       "Large intraday positions are tracked, not only end-of-day"
+      ],
+      [
+       "Dec 2025",
+       "Pre-open session for F&O; delta-based FutEq OI for ban rules",
+       "Orders before 9:15 am allowed in current-month futures"
+      ],
+      [
+       "1 Apr 2026",
+       "STT on futures 0.05%, on option premium and exercise 0.15%",
+       "Every trade costs more"
+      ],
+      [
+       "7 Dec 2026",
+       "Expiry settlement on 30-minute VWAP; derivatives trade till 3:45 pm; expiring index contracts stop at 3:30 pm",
+       "Settlement is smoother, exit by 3:30 on expiry day"
+      ]
+     ]
+    },
+    {
+     "t": "callout",
+     "kind": "india",
+     "x": "Lot sizes and expiry days also change. Nifty’s lot moved from 75 to 65 for contracts from January 2026, and Bank Nifty is 30 as of December 2026. Treat any figure in a video or article as **out of date unless its date is recent**.",
+     "title": "Always verify"
+    },
+    {
+     "t": "callout",
+     "kind": "tip",
+     "x": "Subscribe to NSE’s circulars for the F&O segment or follow your broker’s notices. A rule change that affects your margin can arrive with only a few days of notice.",
+     "title": "Stay current"
+    }
+   ],
+   "quiz": [
+    {
+     "q": "Since 1 Feb 2025, who must pay the full premium upfront?",
+     "options": [
+      "Option buyers",
+      "Option sellers only",
+      "Nobody",
+      "Futures traders"
+     ],
+     "answer": 0,
+     "why": "Brokers cannot lend intraday leverage on option buying."
+    },
+    {
+     "q": "How many weekly index expiries per exchange does SEBI allow?",
+     "options": [
+      "One",
+      "Four",
+      "Two",
+      "Daily"
+     ],
+     "answer": 0,
+     "why": "Each exchange can offer weekly expiry on only one benchmark index."
+    },
+    {
+     "q": "From 7 Dec 2026, an expiring index contract stops trading at…",
+     "options": [
+      "3:30 pm",
+      "3:45 pm",
+      "3:40 pm",
+      "3:15 pm"
+     ],
+     "answer": 0,
+     "why": "Non-expiring contracts run until 3:45 pm, but the expiring index contract stops at 3:30 pm."
+    }
+   ]
+  },
+  "fno-k3": {
+   "blocks": [
+    {
+     "t": "h",
+     "x": "The cost stack"
+    },
+    {
+     "t": "ul",
+     "items": [
+      "**Brokerage:** often a flat fee per executed order for F&O.",
+      "**STT (since 1 April 2026):** 0.05% on the **sell** side of futures; 0.15% of the premium on the **sell** side of options; 0.15% of intrinsic value on options exercised at expiry.",
+      "**Exchange and SEBI charges,** stamp duty on the buy side and **GST** (18% on brokerage and certain charges)."
+     ]
+    },
+    {
+     "t": "formula",
+     "label": "STT examples",
+     "expr": "Futures: sell 1 lot at 25,000 (lot 65) = ₹16,25,000 × 0.05% ≈ ₹813\nOptions: sell at ₹100 × 65 = ₹6,500 × 0.15% ≈ ₹10",
+     "note": "Small per trade, large across hundreds of trades."
+    },
+    {
+     "t": "callout",
+     "kind": "warn",
+     "x": "Holding an **in-the-money option to expiry** triggers STT on its intrinsic value. On a deep ITM option this can be larger than the profit. Close ITM options before expiry.",
+     "title": "Exercise STT"
+    },
+    {
+     "t": "h",
+     "x": "How F&O income is taxed"
+    },
+    {
+     "t": "ul",
+     "items": [
+      "F&O gains and losses are **non-speculative business income**, not capital gains. They are taxed at your **slab rate**.",
+      "Report them in **ITR-3**. Many traders wrongly use ITR-4 or the capital gains schedule.",
+      "Losses can be set off against other business income but **not salary**. They can be **carried forward for 8 years**, but only if the return is filed on time.",
+      "**Turnover** is not the contract value. It is computed under ICAI guidance, mainly from absolute profits and losses. Your CA will compute it."
+     ]
+    },
+    {
+     "t": "ul",
+     "items": [
+      "A **tax audit** can apply if turnover crosses the prescribed limit (₹10 crore for largely digital business), or in other cases if you declare profit below 6% of turnover and your income exceeds the basic exemption limit.",
+      "The **Income-tax Act, 2025** applies from FY 2026-27, with sections renumbered, for example 44AB becomes 63. F&O classification is unchanged."
+     ]
+    },
+    {
+     "t": "callout",
+     "kind": "india",
+     "x": "ITR-3 for AY 2026-27 added new schedules for derivative turnover and income. Leaving them blank can make a return defective. Keep your broker’s P&L and tax P&L statements safe each year.",
+     "title": "Filing note"
+    },
+    {
+     "t": "callout",
+     "kind": "key",
+     "x": "This lesson is general education, not tax advice. Rules and thresholds change. **Consult a chartered accountant** before filing."
+    }
+   ],
+   "quiz": [
+    {
+     "q": "F&O income is generally classified as…",
+     "options": [
+      "Non-speculative business income",
+      "Short-term capital gains",
+      "Salary",
+      "Exempt income"
+     ],
+     "answer": 0,
+     "why": "F&O trades on recognised exchanges are non-speculative business income."
+    },
+    {
+     "q": "STT on selling an option premium from 1 April 2026 is…",
+     "options": [
+      "0.15%",
+      "0.05%",
+      "0.1%",
+      "0%"
+     ],
+     "answer": 0,
+     "why": "Budget 2026 raised it from 0.10% to 0.15%."
+    },
+    {
+     "q": "For how many years can F&O business losses be carried forward (if the return is filed on time)?",
+     "options": [
+      "8",
+      "4",
+      "2",
+      "Never"
+     ],
+     "answer": 0,
+     "why": "Non-speculative business losses carry forward for 8 assessment years."
+    }
+   ]
+  },
+  "fno-k4": {
+   "blocks": [
+    {
+     "t": "p",
+     "x": "Every trade should answer six questions **before** you click buy."
+    },
+    {
+     "t": "ol",
+     "items": [
+      "**View:** what do I expect, by when, and what proves me wrong?",
+      "**Structure:** which instrument expresses this view with the least cost and risk?",
+      "**Max loss:** how much do I lose if wrong, in rupees?",
+      "**Size:** does this loss fit within 1 to 2% of capital?",
+      "**Exit plan:** profit target, stop, and a time limit.",
+      "**Greek check:** what am I long and short in delta, gamma, theta and vega?"
+     ]
+    },
+    {
+     "t": "h",
+     "x": "Habits that sink accounts"
+    },
+    {
+     "t": "table",
+     "caption": "Mistake and fix",
+     "head": [
+      "Mistake",
+      "Fix"
+     ],
+     "rows": [
+      [
+       "Revenge trading after a loss",
+       "Hard daily loss limit, then stop"
+      ],
+      [
+       "Averaging a losing option",
+       "Never add to a loser; add only to winners within risk rules"
+      ],
+      [
+       "Expiry-day gambling",
+       "Skip it, or trade tiny with defined risk"
+      ],
+      [
+       "Oversizing after wins",
+       "Fixed percentage risk, not feel"
+      ],
+      [
+       "Selling naked for steady income",
+       "Use spreads; size for the worst cell"
+      ]
+     ]
+    },
+    {
+     "t": "p",
+     "x": "Humans feel losses about twice as strongly as gains, so we hold losers and cut winners. Rules written in advance beat decisions made in the heat of a position."
+    },
+    {
+     "t": "h",
+     "x": "A progression path"
+    },
+    {
+     "t": "ol",
+     "items": [
+      "**Learn and paper trade** for at least 2 to 3 months, logging every trade.",
+      "**Trade one defined-risk lot** with risk below 1% of capital.",
+      "**Review monthly:** win rate, average win vs loss, costs and rule violations.",
+      "**Scale only after** consistent, rule-following results."
+     ]
+    },
+    {
+     "t": "callout",
+     "kind": "tip",
+     "x": "Record every trade in the **Journal** tab: setup, reason, planned risk, outcome and mistakes. Patterns in your own data teach more than any course.",
+     "title": "Use the Journal"
+    },
+    {
+     "t": "callout",
+     "kind": "warn",
+     "x": "Remember the starting number: about **91% of individual F&O traders lost money in FY25**. Your edge is not prediction. It is **risk control, costs awareness and patience**. If after real effort the numbers do not work, investing in the cash market is a perfectly good outcome.",
+     "title": "The honest ending"
+    }
+   ],
+   "quiz": [
+    {
+     "q": "Which belongs in a pre-trade checklist?",
+     "options": [
+      "Max loss in rupees",
+      "The broker’s logo",
+      "Yesterday’s lottery",
+      "Only the target"
+     ],
+     "answer": 0,
+     "why": "Defining your loss first is the core of risk management."
+    },
+    {
+     "q": "After a big loss, the best response is…",
+     "options": [
+      "Stop for the day per your loss rule",
+      "Double the next trade",
+      "Switch to naked selling",
+      "Ignore costs"
+     ],
+     "answer": 0,
+     "why": "Pre-set limits prevent revenge trading."
+    },
+    {
+     "q": "What should you do before trading real money?",
+     "options": [
+      "Paper trade and journal for a few months",
+      "Use maximum leverage",
+      "Skip learning",
+      "Copy tips"
+     ],
+     "answer": 0,
+     "why": "Practice and record-keeping build habits without risking capital."
+    }
+   ]
+  }
+ }
+}

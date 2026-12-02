@@ -21,6 +21,8 @@ export function configureLearnApi({ url, anonKey }) {
 }
 
 const CATALOG_LS_KEY = "te_learn_catalog_v1";
+/* Sections whose tracks are grouped into coloured levels (the level shows as a pill on each lesson). */
+const LEVELED_SECTIONS = new Set(["tech", "fno"]);
 const TRACK_COLORS = ["#2563eb", "#7c3aed", "#0891b2", "#059669", "#ea580c", "#c026d3"];
 
 /* ── Transport ───────────────────────────────────────────────────────────── */
@@ -76,7 +78,7 @@ export function buildCatalog(raw) {
     TRACKS.forEach((t, i) => {
         const g = t.groupId ? (raw.groups || []).find(x => x.id === t.groupId) : null;
         groupOfTrack[t.id] = g || null;
-        trackColorMap[t.id] = (t.sectionId === "tech" && g && g.color) || TRACK_COLORS[i % TRACK_COLORS.length];
+        trackColorMap[t.id] = (LEVELED_SECTIONS.has(t.sectionId) && g && g.color) || TRACK_COLORS[i % TRACK_COLORS.length];
     });
     const trackColor = (id) => trackColorMap[id] || TRACK_COLORS[0];
 
@@ -93,7 +95,7 @@ export function buildCatalog(raw) {
     });
 
     const TECH_LEVEL_OF = {};
-    TRACKS.forEach(t => { if (t.sectionId === "tech" && groupOfTrack[t.id]) TECH_LEVEL_OF[t.id] = SECTIONS.tech.groups.find(g => g.id === t.groupId); });
+    TRACKS.forEach(t => { if (LEVELED_SECTIONS.has(t.sectionId) && groupOfTrack[t.id]) TECH_LEVEL_OF[t.id] = SECTIONS[t.sectionId].groups.find(g => g.id === t.groupId); });
 
     const ALL_TERMS = (raw.glossary || []).map(g => ({ term: g.term, def: g.def, kind: g.kind }));
 

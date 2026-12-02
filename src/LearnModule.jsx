@@ -732,11 +732,13 @@ function Outline({ activeId, done, onPick, T, tracks, groups, mobile }) {
     );
 }
 
+const KIND_META = { tech: { label: "Technical", color: "#7c3aed" }, fno: { label: "F&O", color: "#0891b2" } };
+
 /* ── Glossary ────────────────────────────────────────────────────────────── */
 function Glossary({ T, mobile }) {
     const { ALL_TERMS } = useContext(CatalogCtx);
     const [q, setQ] = useState("");
-    const [scope, setScope] = useState("all"); // all | fund | tech
+    const [scope, setScope] = useState("all"); // all | fund | tech | fno
     const items = useMemo(() => {
         const s = q.trim().toLowerCase();
         return ALL_TERMS
@@ -780,7 +782,7 @@ function Glossary({ T, mobile }) {
                     />
                 </div>
                 <div role="group" aria-label="Glossary scope" style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
-                    {[["all", "All"], ["fund", "Fundamentals"], ["tech", "Technicals"]].map(([id, label]) => {
+                    {[["all", "All"], ["fund", "Fundamentals"], ["tech", "Technicals"], ["fno", "F&O"]].map(([id, label]) => {
                         const on = scope === id;
                         return (
                             <button key={id} type="button" className="lm-ghost" aria-pressed={on} onClick={() => setScope(id)} style={{
@@ -810,7 +812,7 @@ function Glossary({ T, mobile }) {
                             <div key={g.kind + g.term} style={{ padding: "14px 18px", borderBottom: i === list.length - 1 ? "none" : `1px solid ${T.panelBorder}` }}>
                                 <dt style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 15, fontWeight: 700, color: T.text, marginBottom: 4, letterSpacing: "-0.01em" }}>
                                     {g.term}
-                                    {scope === "all" && <span style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase", padding: "1px 7px", borderRadius: 999, color: g.kind === "tech" ? "#7c3aed" : T.muted, background: g.kind === "tech" ? withAlpha("#7c3aed", 0.12) : T.pillBg, border: `1px solid ${g.kind === "tech" ? withAlpha("#7c3aed", 0.24) : T.panelBorder}` }}>{g.kind === "tech" ? "Technical" : "Fundamental"}</span>}
+                                    {scope === "all" && <span style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase", padding: "1px 7px", borderRadius: 999, color: KIND_META[g.kind] ? KIND_META[g.kind].color : T.muted, background: KIND_META[g.kind] ? withAlpha(KIND_META[g.kind].color, 0.12) : T.pillBg, border: `1px solid ${KIND_META[g.kind] ? withAlpha(KIND_META[g.kind].color, 0.24) : T.panelBorder}` }}>{KIND_META[g.kind] ? KIND_META[g.kind].label : "Fundamental"}</span>}
                                 </dt>
                                 <dd style={{ margin: 0, fontSize: 14.5, lineHeight: 1.7, color: T.subtext }}>{g.def}</dd>
                             </div>
@@ -967,7 +969,7 @@ function LearnBody({ T: baseT }) {
                     <Tile color={T.accent} size={40} radius={12}><Icon name="book" size={20} /></Tile>
                     <div style={{ minWidth: 0 }}>
                         <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700, letterSpacing: "-0.02em", color: T.text, lineHeight: 1.25 }}>{view === "glossary" ? "Glossary" : sec.title}</h1>
-                        <div style={{ fontSize: 13.5, color: T.subtext, marginTop: 2 }}>{view === "glossary" ? "Definitions across fundamental and technical analysis." : sec.sub(list.length)}</div>
+                        <div style={{ fontSize: 13.5, color: T.subtext, marginTop: 2 }}>{view === "glossary" ? "Definitions across fundamentals, technical analysis and F&O." : sec.sub(list.length)}</div>
                     </div>
                 </div>
                 )}
@@ -975,6 +977,7 @@ function LearnBody({ T: baseT }) {
                     <div role="group" aria-label="Section" style={{ display: "inline-flex", alignItems: "center", gap: 2, padding: mobile ? 3 : 4, borderRadius: 12, background: T.pillBg, border: `1px solid ${T.panelBorder}`, flex: mobile ? 1 : "0 0 auto", minWidth: 0 }}>
                         {segBtn("course", mobile ? "Fundamentals" : "Fundamentals")}
                         {segBtn("tech", "Technicals")}
+                        {segBtn("fno", "F&O")}
                         {segBtn("cases", mobile ? "Cases" : "Case studies")}
                         {segBtn("glossary", "Glossary")}
                     </div>
