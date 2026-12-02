@@ -372,22 +372,26 @@ async function refreshCashData(years) {
   return cashInflight;
 }
 
-async function fetchCashData(years, { preferCache = true } = {}) {
+async function fetchCashData(years, { preferCache = true, onFresh } = {}) {
   const boundedYears = Math.min(years, MAX_HISTORY_YEARS);
   const cached = cashCache.read();
   const cacheCoversRange = !!cached.data && cached.years >= boundedYears;
+  // Background refresh that also hands the fresh rows back to the caller, so the
+  // UI updates instead of only the cache (previously the result was discarded).
+  const refreshAndNotify = (y) =>
+    refreshCashData(y).then((d) => { if (onFresh) onFresh(d); return d; }).catch(() => null);
 
   if (preferCache && cacheCoversRange && !cached.stale) {
     fetchLatestCashDate()
       .then(remoteLatest => {
         const localLatest = cached.data[cached.data.length - 1]?.date;
-        if (remoteLatest && remoteLatest > localLatest) refreshCashData(cached.years).catch(() => null);
+        if (remoteLatest && remoteLatest > localLatest) refreshAndNotify(cached.years);
       })
       .catch(() => null);
     return cached.data;
   }
   if (preferCache && cacheCoversRange && cached.stale) {
-    refreshCashData(cached.years).catch(() => null);
+    refreshAndNotify(cached.years);
     return cached.data;
   }
   // No cache yet, or cache covers a narrower range than requested — fetch
@@ -433,14 +437,14 @@ async function refreshDerivData(years) {
   return derivInflight;
 }
 
-async function fetchDerivData(years, { preferCache = true } = {}) {
+async function fetchDerivData(years, { preferCache = true, onFresh } = {}) {
   const boundedYears = Math.min(years, MAX_HISTORY_YEARS);
   const cached = derivCache.read();
   const cacheCoversRange = !!cached.data && cached.years >= boundedYears;
 
   if (preferCache && cacheCoversRange && !cached.stale) return cached.data;
   if (preferCache && cacheCoversRange && cached.stale) {
-    refreshDerivData(cached.years).catch(() => null);
+    refreshDerivData(cached.years).then((d) => { if (onFresh) onFresh(d); }).catch(() => null);
     return cached.data;
   }
   return refreshDerivData(boundedYears);
@@ -1373,7 +1377,10 @@ const FiiDiiModuleInner = ({ T: themeProp, isVisible = true }) => {
       try {
         if (!covers) setLoading(true);
         if (force) setRefreshing(true);
-        const data = await fetchCashData(years, { preferCache: covers && !force });
+        const data = await fetchCashData(years, {
+          preferCache: covers && !force,
+          onFresh: (d) => { if (!cancelled) setCashData(d); },
+        });
         if (cancelled) return;
         setCashData(data);
         setError(null);
@@ -1404,7 +1411,10 @@ const FiiDiiModuleInner = ({ T: themeProp, isVisible = true }) => {
     let cancelled = false;
     (async () => {
       try {
-        const data = await fetchDerivData(years, { preferCache: covers || !!cached.data });
+        const data = await fetchDerivData(years, {
+          preferCache: covers || !!cached.data,
+          onFresh: (d) => { if (!cancelled) setDerivData(d); },
+        });
         if (!cancelled) { setDerivData(data); derivLoadedYearsRef.current = years; setDerivStatus("ready"); }
       } catch (e) {
         if (!cancelled) { console.warn("[FIIDII] F&O data unavailable.", e); setDerivStatus((s) => (cached.data ? s : "error")); }

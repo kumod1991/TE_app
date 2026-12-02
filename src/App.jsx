@@ -2383,6 +2383,45 @@ td { padding:9px 13px; font-size:13px; white-space:nowrap; color:${T.text}; }
   box-shadow:${D ? "0 8px 20px rgba(0,0,0,0.28)" : "0 1px 2px rgba(15,23,42,0.03), 0 8px 20px rgba(15,23,42,0.04)"};
 }
 .chart-title { font-size:12px; font-weight:800; color:${T.muted}; margin-bottom:14px; text-transform:uppercase; letter-spacing:.11em; font-family:'IBM Plex Sans', -apple-system, sans-serif; }
+/* ── Journal dashboard (scoped) ── */
+.jd-scope .journal-hero { padding: 26px 28px; gap: 28px; }
+.jd-scope .journal-hero-title { margin: 0 0 6px; font-size: clamp(26px,3vw,34px); }
+.jd-scope .journal-hero-subtitle { font-size: 14px; margin-bottom: 22px; }
+.jd-scope .journal-chip-row { gap: 0; flex-wrap: nowrap; }
+.jd-scope .journal-chip { background: transparent; border: 0; border-left: 1px solid ${T.border}; border-radius: 0; padding: 2px 22px; }
+.jd-scope .journal-chip:first-child { border-left: 0; padding-left: 0; }
+.jd-scope .journal-chip-label { text-transform: none; letter-spacing: 0; font-weight: 500; font-size: 12.5px; color: ${T.subtext}; }
+.jd-scope .journal-chip-value { font-size: 22px; font-weight: 700; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.jd-scope .journal-hero-aside { background: ${D ? "rgba(52,211,153,0.07)" : "rgba(13,122,95,0.05)"}; border-color: ${D ? "rgba(52,211,153,0.22)" : "rgba(13,122,95,0.18)"}; border-radius: 12px; padding: 20px 22px; }
+.jd-scope .journal-hero-aside .journal-chip-label { text-transform: none; letter-spacing: 0; font-size: 12.5px; font-weight: 500; }
+.jd-scope .chart-title { text-transform: none; letter-spacing: 0; font-size: 14px; font-weight: 600; color: ${T.text}; }
+.jd-scope .chart-card { border-radius: 14px; padding: 18px 20px; }
+.jd-ledger { display: grid; grid-template-columns: minmax(250px,.8fr) 2.2fr; background: ${T.card}; border: 1px solid ${T.border}; border-radius: 14px; overflow: hidden; margin-bottom: 16px; box-shadow: ${D ? "0 8px 20px rgba(0,0,0,0.28)" : "0 1px 2px rgba(15,23,42,0.03), 0 8px 20px rgba(15,23,42,0.04)"}; }
+.jd-lead { padding: 24px 26px; border-right: 1px solid ${T.border}; background: ${D ? "rgba(52,211,153,0.06)" : "rgba(13,122,95,0.045)"}; display: flex; flex-direction: column; justify-content: space-between; gap: 22px; }
+.jd-lead-label { font-size: 13px; font-weight: 600; color: ${T.subtext}; }
+.jd-lead-value { font-family: 'IBM Plex Mono', monospace; font-size: clamp(30px,3.2vw,40px); font-weight: 700; letter-spacing: -.045em; line-height: 1; margin-top: 10px; font-variant-numeric: tabular-nums; }
+.jd-split { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: ${T.subtext}; }
+.jd-split b { font-family: 'IBM Plex Mono', monospace; font-weight: 600; color: ${T.text}; float: right; }
+.jd-split > div { display: flex; justify-content: space-between; gap: 16px; border-top: 1px solid ${T.border}; padding-top: 6px; }
+.jd-grid { display: grid; grid-template-columns: repeat(4, 1fr); margin: 0; }
+.jd-m { padding: 16px 20px; border-right: 1px solid ${T.border}; border-bottom: 1px solid ${T.border}; min-width: 0; }
+.jd-m:nth-child(4n) { border-right: 0; }
+.jd-m:nth-last-child(-n+4) { border-bottom: 0; }
+.jd-m dt { font-size: 12px; font-weight: 500; color: ${T.subtext}; margin: 0 0 6px; }
+.jd-m dd { margin: 0; font-family: 'IBM Plex Mono', monospace; font-size: 18px; font-weight: 600; letter-spacing: -.02em; color: ${T.text}; font-variant-numeric: tabular-nums; }
+.jd-m dd.pos { color: ${T.pos}; } .jd-m dd.neg { color: ${T.neg}; }
+.jd-m small { display: block; margin-top: 4px; font-size: 11.5px; color: ${T.muted}; }
+.jd-chart-meta { display: flex; gap: 14px; font-size: 12px; color: ${T.subtext}; margin: -8px 0 12px; }
+.jd-chart-meta b { font-family: 'IBM Plex Mono', monospace; font-weight: 600; color: ${T.text}; }
+@media (max-width: 960px) {
+  .jd-ledger { grid-template-columns: 1fr; }
+  .jd-lead { border-right: 0; border-bottom: 1px solid ${T.border}; }
+  .jd-grid { grid-template-columns: repeat(2, 1fr); }
+  .jd-m:nth-child(n) { border-right: 1px solid ${T.border}; border-bottom: 1px solid ${T.border}; }
+  .jd-m:nth-child(2n) { border-right: 0; }
+  .jd-m:nth-last-child(-n+2) { border-bottom: 0; }
+}
+
 .form-row { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px; }
 .form-divider { font-size:10px; text-transform:uppercase; letter-spacing:.07em; color:${T.muted}; margin:16px 0 10px; font-weight:700; display:flex; align-items:center; gap:8px; }
 .form-divider::after { content:''; flex:1; height:1px; background:${T.border}; }
@@ -2696,7 +2735,6 @@ function Donut({ win, loss, T }) {
             <div className="donut-legend">
                 <div className="legend-item"><div className="legend-dot" style={{ background: T.green }} /><span>{win} Wins</span></div>
                 <div className="legend-item"><div className="legend-dot" style={{ background: T.red }} /><span>{loss} Losses</span></div>
-                <div className="legend-item"><div className="legend-dot" style={{ background: T.muted }} /><span>{total} Closed</span></div>
             </div>
         </div>
     );
@@ -3604,9 +3642,9 @@ function JournalHero({ T, kicker, title, subtitle, metrics = [], mobileMetrics =
     return (
         <section className={`journal-hero${hasAside ? "" : " no-aside"}`}>
             <div className="journal-hero-copy">
-                <div className="journal-kicker-row">
+                {kicker ? <div className="journal-kicker-row">
                     <span className="journal-kicker">{kicker}</span>
-                </div>
+                </div> : null}
                 <div className="journal-hero-title">{title}</div>
                 {subtitle ? <div className="journal-hero-subtitle">{subtitle}</div> : null}
                 {metrics.length > 0 && (
@@ -4221,7 +4259,21 @@ function Dashboard({ trades, tradeRows, stats: providedStats, isDemo, T, session
         ? stats.totalPnl + unrealizedPnl
         : stats.totalPnl;
 
-    const fmtPnl = (v) => (v >= 0 ? "+" : "") + "" + Math.abs(v).toLocaleString("en-IN", { maximumFractionDigits: 0 });
+    const fmtPnl = (v) => (v >= 0 ? "+" : "\u2212") + "\u20B9" + Math.abs(v).toLocaleString("en-IN", { maximumFractionDigits: 0 });
+    const rs = (v) => "\u20B9" + Math.abs(v).toLocaleString("en-IN", { maximumFractionDigits: 0 });
+    const pnls = stats.closed.map(t => Number(t.pnl) || 0);
+    const grossWin = pnls.filter(v => v > 0).reduce((a, b) => a + b, 0);
+    const grossLoss = Math.abs(pnls.filter(v => v < 0).reduce((a, b) => a + b, 0));
+    const profitFactor = grossLoss > 0 ? grossWin / grossLoss : null;
+    const expectancy = pnls.length ? stats.totalPnl / pnls.length : 0;
+    const bestTrade = pnls.length ? Math.max(...pnls) : 0;
+    const worstTrade = pnls.length ? Math.min(...pnls) : 0;
+    const maxDrawdown = (() => {
+        const vals = (cumSeries && cumSeries.length >= 2 ? cumSeries : clientCumSeries).map(p => p.value);
+        let peak = -Infinity, dd = 0;
+        vals.forEach(v => { peak = Math.max(peak, v); dd = Math.max(dd, peak - v); });
+        return dd;
+    })();
     // Hero card = cash + futures combined. Everything below the hero up to the cash
     // portfolio stays cash-only; futures has its own section after the cash portfolio.
     const futS = fut.summary;
@@ -4249,19 +4301,20 @@ function Dashboard({ trades, tradeRows, stats: providedStats, isDemo, T, session
     ];
 
     return (
-        <div>
+        <div className="jd-scope">
             <JournalHero
                 T={T}
-                kicker="Journals / Dashboard"
+                kicker=""
                 title="My Trading Edge"
+                subtitle="Realised and open performance across cash and futures."
                 metrics={dashboardHeroMetrics}
                 mobileMetrics={dashboardMobileMetrics}
                 asideFirst
-                asideTitle="Live posture"
-                asideValue={heroLiveValue !== null ? inr(heroLiveValue) : "Pending"}
+                asideTitle="Live portfolio value"
+                asideValue={heroLiveValue !== null ? "\u20B9" + inr(heroLiveValue) : "Pending"}
                 asideTone={heroCombinedPnl >= 0 ? "positive" : "negative"}
                 asideBody={heroLiveValue !== null
-                    ? `Cash holdings ${totalPortfolioValue !== null ? inr(totalPortfolioValue) : "pending"} + futures notional ${futS.hasPrices ? inr(futS.notional) : "none priced"}.`
+                    ? `Cash holdings \u20B9${totalPortfolioValue !== null ? inr(totalPortfolioValue) : "pending"}, futures notional ${futS.hasPrices ? "\u20B9" + inr(futS.notional) : "not priced"}.`
                     : "Refresh the holdings section below to hydrate live prices and unrealized performance."}
             />
             {isDemo && <div className="demo-banner" style={{ display: "inline-flex", margin: "0 0 14px" }}> Demo Mode  Sign up to save your real trades.</div>}
@@ -4270,60 +4323,32 @@ function Dashboard({ trades, tradeRows, stats: providedStats, isDemo, T, session
                 { id: "futures", label: "Futures", count: fut.rows.length },
             ]} />
             {dashTab === "cash" && (<>
-            <div className="stats-row">
-                <div className="stat-card hero">
-                    <StatCardHead T={T} icon="pulse" label="Net P&amp;L from Stocks" tone={combinedPnl >= 0 ? "positive" : "negative"} />
-                    <div className={`stat-value hero ${combinedPnl >= 0 ? "green" : "red"}`}>{fmtPnl(combinedPnl)}</div>
-                    <div className="stat-sub">{stats.closed.length} closed  {openTrades.length} open</div>
-                </div>
-                <div className="stat-card">
-                    <StatCardHead T={T} icon="percent" label="Win / Loss Rate" />
-                    <div className="stat-value">{stats.winRate.toFixed(2)}%</div>
-                    <div className="stat-sub">{stats.wins.length}W / {stats.losses.length}L</div>
-                </div>
-                <div className="stat-card">
-                    <StatCardHead T={T} icon="trendUp" label="Avg Gain" tone="positive" />
-                    <div className="stat-value green">+{stats.avgGain.toFixed(2)}%</div>
-                    <div className="stat-sub">Avg hold {stats.avgHoldWin.toFixed(1)} days</div>
-                </div>
-                <div className="stat-card">
-                    <StatCardHead T={T} icon="trendDown" label="Avg Loss" tone="negative" />
-                    <div className="stat-value red">{stats.avgLoss.toFixed(2)}%</div>
-                    <div className="stat-sub">Avg hold {stats.avgHoldLoss.toFixed(1)} days</div>
-                </div>
-            </div>
-            <div className="stats-row-2">
-                <div className="stat-card">
-                    <StatCardHead T={T} icon="scale" label="Reward / Risk" />
-                    <div className="stat-value">{stats.rr.toFixed(2)}</div>
-                    <div className="stat-sub">Gain vs Loss ratio</div>
-                </div>
-                <div className="stat-card">
-                    <StatCardHead T={T} icon="wallet" label="Portfolio Value (Live)" />
-                    <div className="stat-value" style={{ fontSize: 18, color: totalPortfolioValue !== null ? T.text : T.muted }}>
-                        {totalPortfolioValue !== null
-                            ? `${totalPortfolioValue.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`
-                            : ""}
+            <section className="jd-ledger">
+                <div className="jd-lead">
+                    <div>
+                        <div className="jd-lead-label">Net profit from stocks</div>
+                        <div className="jd-lead-value" style={{ color: combinedPnl >= 0 ? T.pos : T.neg }}>{fmtPnl(combinedPnl)}</div>
                     </div>
-                    <div className="stat-sub">
-                        {totalPortfolioValue !== null
-                            ? `Live prices  ${quotedCount}/${tickerCount} tickers`
-                            : "Refresh holdings section below to load live prices"}
+                    <div className="jd-split">
+                        <div><span>Realised ({stats.closed.length} closed)</span><b>{fmtPnl(stats.totalPnl)}</b></div>
+                        <div><span>Unrealised ({openTrades.length} open)</span><b>{unrealizedPnl !== null ? fmtPnl(unrealizedPnl) : "Refresh to load"}</b></div>
                     </div>
                 </div>
-                <div className="stat-card">
-                    <StatCardHead T={T} icon="clock" label="Avg Hold (Wins)" />
-                    <div className="stat-value">{stats.avgHoldWin.toFixed(1)}<span style={{ fontSize: 13, color: T.subtext }}> d</span></div>
-                </div>
-                <div className="stat-card">
-                    <StatCardHead T={T} icon="clock" label="Avg Hold (Losses)" />
-                    <div className="stat-value">{stats.avgHoldLoss.toFixed(1)}<span style={{ fontSize: 13, color: T.subtext }}> d</span></div>
-                </div>
-            </div>
+                <dl className="jd-grid">
+                    <div className="jd-m"><dt>Win rate</dt><dd>{stats.winRate.toFixed(1)}%</dd><small>{stats.wins.length} wins, {stats.losses.length} losses</small></div>
+                    <div className="jd-m"><dt>Reward / risk</dt><dd>{stats.rr.toFixed(2)}</dd><small>Avg gain vs avg loss</small></div>
+                    <div className="jd-m"><dt>Profit factor</dt><dd>{profitFactor !== null ? profitFactor.toFixed(2) : "n/a"}</dd><small>Gross profit / gross loss</small></div>
+                    <div className="jd-m"><dt>Expectancy</dt><dd className={expectancy >= 0 ? "pos" : "neg"}>{fmtPnl(expectancy)}</dd><small>Average per closed trade</small></div>
+                    <div className="jd-m"><dt>Average gain</dt><dd className="pos">+{stats.avgGain.toFixed(2)}%</dd><small>Held {stats.avgHoldWin.toFixed(1)} days</small></div>
+                    <div className="jd-m"><dt>Average loss</dt><dd className="neg">{stats.avgLoss.toFixed(2)}%</dd><small>Held {stats.avgHoldLoss.toFixed(1)} days</small></div>
+                    <div className="jd-m"><dt>Best trade</dt><dd className="pos">{fmtPnl(bestTrade)}</dd><small>Single closed trade</small></div>
+                    <div className="jd-m"><dt>Worst trade</dt><dd className="neg">{fmtPnl(worstTrade)}</dd><small>Single closed trade</small></div>
+                </dl>
+            </section>
             <div className="chart-grid">
-                <div className="chart-card"><div className="chart-title">Cumulative P&amp;L</div><Sparkline series={cumSeries && cumSeries.length >= 2 ? cumSeries : clientCumSeries} data={stats.closed.map(t => t.pnl)} T={T} /></div>
-                <div className="chart-card"><div className="chart-title">Win / Loss Breakdown</div><div style={{ paddingTop: 12 }}><Donut win={stats.wins.length} loss={stats.losses.length} T={T} /></div></div>
-                <div className="chart-card" style={{ gridColumn: "span 2" }}><div className="chart-title">P&amp;L by Ticker</div><BarChart trades={stats.closed} T={T} /></div>
+                <div className="chart-card"><div className="chart-title">Cumulative P&amp;L</div><div className="jd-chart-meta"><span>Max drawdown <b>{rs(maxDrawdown)}</b></span><span>Trades <b>{stats.closed.length}</b></span></div><Sparkline series={cumSeries && cumSeries.length >= 2 ? cumSeries : clientCumSeries} data={stats.closed.map(t => t.pnl)} T={T} /></div>
+                <div className="chart-card"><div className="chart-title">Win / loss split</div><div style={{ paddingTop: 12 }}><Donut win={stats.wins.length} loss={stats.losses.length} T={T} /></div></div>
+                <div className="chart-card" style={{ gridColumn: "span 2" }}><div className="chart-title">Profit by ticker (top 8)</div><BarChart trades={stats.closed} T={T} /></div>
             </div>
             <Portfolio trades={trades} T={T} session={session} embedded />
             </>)}
@@ -5903,7 +5928,7 @@ function Portfolio({ trades, T, session, embedded = false }) {
         else { setSortCol(col); setSortDir("desc"); }
     };
     const pnlColor = v => v == null ? T.muted : v > 0 ? T.pos : v < 0 ? T.neg : T.muted;
-    const mono = { fontFamily: 'inherit' };
+    const mono = { fontFamily: "'IBM Plex Mono', monospace", fontVariantNumeric: "tabular-nums" };
 
     const thBase = {
         padding: "10px 14px", fontSize: 10, fontWeight: 700, textTransform: "uppercase",
@@ -5932,7 +5957,7 @@ function Portfolio({ trades, T, session, embedded = false }) {
 
     if (embedded) {
         return (
-            <div style={{ marginTop: 28 }}>
+            <div style={{ marginTop: 32 }}>
                 <div style={{
                     display: "flex",
                     alignItems: "end",
@@ -5941,21 +5966,10 @@ function Portfolio({ trades, T, session, embedded = false }) {
                     marginBottom: 14,
                 }}>
                     <div>
-                        <div style={{
-                            fontSize: 11,
-                            fontWeight: 700,
-                            letterSpacing: ".14em",
-                            textTransform: "uppercase",
-                            color: T.subtext,
-                            marginBottom: 6,
-                        }}>
-                            Portfolio Snapshot
+                        <div style={{ fontSize: 17, fontWeight: 700, letterSpacing: "-.02em", color: T.text, marginBottom: 4 }}>Open holdings</div>
+                        <div style={{ fontSize: 12.5, color: T.subtext }}>
+                            {rows.length} position{rows.length === 1 ? "" : "s"}{fmtRefresh(pricesAsOf) ? `, prices as of ${fmtRefresh(pricesAsOf)}` : ""}
                         </div>
-                        {fmtRefresh(pricesAsOf) && (
-                            <div style={{ fontSize: 11.5, color: T.muted, fontWeight: 600 }}>
-                                Prices updated {fmtRefresh(pricesAsOf)}
-                            </div>
-                        )}
                     </div>
                     <button className="btn-add" onClick={fetchPortfolio} disabled={loading} style={{ opacity: loading ? 0.6 : 1 }}>
                         {loading ? " Refreshing" : " Refresh"}
@@ -5966,21 +5980,27 @@ function Portfolio({ trades, T, session, embedded = false }) {
                     squeezed on narrow/mobile viewports, matching the table's
                     own overflow-x pattern below. */}
                 {rows.length > 0 && (() => {
+                    const sg = v => `${v >= 0 ? "+" : "\u2212"}\u20B9${inr(Math.abs(v))}`;
+                    const top = rows.reduce((m, x) => (x.alloc ?? 0) > (m?.alloc ?? -1) ? x : m, null);
+                    const palette = [T.accent, "#3b6ea5", "#6f93bd", "#9db6d3", "#c3d1e2", T.muted];
+                    const segs = [...rows].filter(x => (x.alloc ?? 0) > 0).sort((x, y) => y.alloc - x.alloc);
+                    const shown = segs.slice(0, 5), rest = segs.slice(5).reduce((a, x) => a + x.alloc, 0);
                     const cards = [
-                        { label: "Portfolio Value", value: inr(totalCurrent), color: T.text },
-                        { label: "Invested", value: inr(totalInvested), color: T.text },
+                        { label: "Portfolio value", value: "\u20B9" + inr(totalCurrent), color: T.text },
+                        { label: "Invested", value: "\u20B9" + inr(totalInvested), color: T.text },
                         ...(hasDayData ? [{
                             label: "Today's P&L",
-                            value: `${totalDayPnl >= 0 ? "\u25B2" : "\u25BC"} ${totalDayPnl >= 0 ? "+" : ""}${inr(totalDayPnl)}`,
+                            value: sg(totalDayPnl),
                             color: pnlColor(totalDayPnl),
                             sub: totalDayPnlPct != null ? `${totalDayPnlPct >= 0 ? "+" : ""}${totalDayPnlPct.toFixed(2)}%` : null,
                         }] : []),
                         {
-                            label: "Overall P&L",
-                            value: `${totalUnrealized >= 0 ? "\u25B2" : "\u25BC"} ${totalUnrealized >= 0 ? "+" : ""}${inr(totalUnrealized)}`,
+                            label: "Unrealised P&L",
+                            value: sg(totalUnrealized),
                             color: pnlColor(totalUnrealized),
                             sub: totalInvested > 0 ? `${totalUnrealized >= 0 ? "+" : ""}${((totalUnrealized / totalInvested) * 100).toFixed(2)}%` : null,
                         },
+                        ...(top ? [{ label: "Largest position", value: top.ticker, color: T.text, sub: `${top.alloc.toFixed(1)}% of portfolio`, subNeutral: true }] : []),
                     ];
                     return (
                         <div style={{
@@ -5989,24 +6009,37 @@ function Portfolio({ trades, T, session, embedded = false }) {
                             borderRadius: 14,
                             overflow: "hidden",
                             marginBottom: 16,
+                            boxShadow: `0 1px 2px ${T.shadow}`,
                         }}>
                             <div style={{ display: "flex", overflowX: "auto", overflowY: "hidden", WebkitOverflowScrolling: "touch", touchAction: "pan-x" }}>
                                 {cards.map((c, idx) => (
                                     <div key={c.label} style={{
-                                        padding: "14px 18px",
+                                        padding: "18px 22px",
                                         borderRight: idx < cards.length - 1 ? `1px solid ${T.border}` : "none",
                                         flex: "1 0 170px",
                                         minWidth: 170,
                                         whiteSpace: "nowrap",
                                     }}>
-                                        <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: ".08em", textTransform: "uppercase", color: T.subtext, marginBottom: 5 }}>{c.label}</div>
-                                        <div style={{ ...mono, fontSize: 16, fontWeight: 800, color: c.color }}>{c.value}</div>
+                                        <div style={{ fontSize: 12, fontWeight: 500, color: T.subtext, marginBottom: 6 }}>{c.label}</div>
+                                        <div style={{ ...mono, fontSize: 20, fontWeight: 700, letterSpacing: "-.02em", color: c.color }}>{c.value}</div>
                                         {c.sub && (
-                                            <div style={{ fontSize: 11, fontWeight: 700, color: c.color, marginTop: 1 }}>{c.sub}</div>
+                                            <div style={{ fontSize: 12, fontWeight: 600, color: c.subNeutral ? T.subtext : c.color, marginTop: 3 }}>{c.sub}</div>
                                         )}
                                     </div>
                                 ))}
                             </div>
+                            {segs.length > 1 && (
+                                <div style={{ padding: "14px 22px 16px", borderTop: `1px solid ${T.border}` }}>
+                                    <div style={{ display: "flex", height: 8, borderRadius: 999, overflow: "hidden", gap: 2 }}>
+                                        {shown.map((x, i) => <div key={x.ticker} title={`${x.ticker} ${x.alloc.toFixed(1)}%`} style={{ width: `${x.alloc}%`, background: palette[i] }} />)}
+                                        {rest > 0 && <div title={`Others ${rest.toFixed(1)}%`} style={{ width: `${rest}%`, background: palette[5] }} />}
+                                    </div>
+                                    <div style={{ display: "flex", gap: 16, flexWrap: "wrap", marginTop: 10, fontSize: 12, color: T.subtext }}>
+                                        {shown.map((x, i) => <span key={x.ticker} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><i style={{ width: 8, height: 8, borderRadius: 2, background: palette[i] }} />{x.ticker} <b style={{ ...mono, fontWeight: 600, color: T.text }}>{x.alloc.toFixed(1)}%</b></span>)}
+                                        {rest > 0 && <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><i style={{ width: 8, height: 8, borderRadius: 2, background: palette[5] }} />Others <b style={{ ...mono, fontWeight: 600, color: T.text }}>{rest.toFixed(1)}%</b></span>}
+                                    </div>
+                                </div>
+                            )}
                         </div>
                     );
                 })()}
@@ -6027,25 +6060,22 @@ function Portfolio({ trades, T, session, embedded = false }) {
                     <div style={{
                         background: T.card,
                         border: `1px solid ${T.border}`,
-                        borderRadius: 18,
+                        borderRadius: 14,
                         overflow: "hidden",
-                        boxShadow: `0 10px 30px ${T.shadow}`,
-                        backdropFilter: "blur(10px)",
+                        boxShadow: `0 1px 2px ${T.shadow}`,
                     }}>
                         <div style={{ overflowX: "auto", overflowY: "hidden", WebkitOverflowScrolling: "touch", touchAction: "pan-x" }}>
                             <table style={{ width: "100%", borderCollapse: "separate", borderSpacing: 0, minWidth: 920 }}>
                                 <thead>
                                     <tr>
-                                        {["Symbol", "Stock Name", "LTP", "Avg Buy", "Qty", "Mkt Val", "P&L", "Weight"].map((label, idx) => (
+                                        {["Symbol", "Company", "LTP", "Avg cost", "Qty", "Market value", "Unrealised P&L", "Weight"].map((label, idx) => (
                                             <th
                                                 key={label}
                                                 style={{
-                                                    padding: "13px 16px",
-                                                    fontSize: 10,
-                                                    letterSpacing: ".12em",
-                                                    textTransform: "uppercase",
+                                                    padding: "12px 16px",
+                                                    fontSize: 12,
                                                     color: T.subtext,
-                                                    fontWeight: 800,
+                                                    fontWeight: 600,
                                                     textAlign: idx < 2 ? "left" : "right",
                                                     background: T.tableHead,
                                                     borderBottom: `1px solid ${T.border}`,
@@ -6059,17 +6089,16 @@ function Portfolio({ trades, T, session, embedded = false }) {
                                 </thead>
                                 <tbody>
                                     {sorted.map((r, i) => {
-                                        const rowBg = i % 2 === 0 ? T.card : T.tableAlt;
+                                        const rowBg = T.card;
                                         const isExpanded = expandedTicker === r.ticker;
                                         const tickerTrades = (trades || [])
                                             .filter(t => (t.ticker || "").toUpperCase() === r.ticker.toUpperCase())
                                             .sort((a, b) => new Date(a.entry_date) - new Date(b.entry_date));
                                         return (
                                             <Fragment key={r.ticker}>
-                                                <tr style={{ background: isExpanded ? T.tableHover : rowBg, transition: "transform .12s ease, background .12s ease", cursor: "pointer" }}
+                                                <tr style={{ background: isExpanded ? T.tableHover : rowBg, transition: "background .12s ease", cursor: "pointer" }}
                                                     onClick={() => setExpandedTicker(isExpanded ? null : r.ticker)}
                                                     onMouseOver={e => {
-                                                        e.currentTarget.style.transform = "translateY(-1px)";
                                                         e.currentTarget.style.background = T.tableHover;
                                                     }}
                                                     onMouseOut={e => e.currentTarget.style.background = isExpanded ? T.tableHover : rowBg}>
@@ -6083,15 +6112,7 @@ function Portfolio({ trades, T, session, embedded = false }) {
                                                                 display: "inline-block",
                                                                 width: 8,
                                                             }}>{"\u25B8"}</span>
-                                                            <span style={{
-                                                                width: 8,
-                                                                height: 8,
-                                                                borderRadius: 999,
-                                                                background: T.green,
-                                                                boxShadow: `0 0 0 4px ${T.greenGlow}`,
-                                                                flexShrink: 0,
-                                                            }} />
-                                                            <span style={{ fontWeight: 800, color: T.greenText, ...mono, fontSize: 12.5, letterSpacing: ".02em" }}>{r.ticker}</span>
+                                                            <span style={{ fontWeight: 700, color: T.text, ...mono, fontSize: 13, letterSpacing: ".01em" }}>{r.ticker}</span>
                                                         </div>
                                                     </td>
                                                     <td style={td({ textAlign: "left", padding: "14px 16px", maxWidth: 180, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 12.5, color: T.text, fontWeight: 600 })}>{r.name}</td>
@@ -6104,7 +6125,7 @@ function Portfolio({ trades, T, session, embedded = false }) {
                                                     <td style={td({ textAlign: "right", padding: "14px 16px", ...mono })}>
                                                         {r.openQty != null ? r.openQty.toLocaleString("en-IN") : "--"}
                                                     </td>
-                                                    <td style={td({ textAlign: "right", padding: "14px 16px", ...mono, fontWeight: 800 })}>{r.curVal != null ? inr(r.curVal) : "--"}</td>
+                                                    <td style={td({ textAlign: "right", padding: "14px 16px", ...mono, fontWeight: 600 })}>{r.curVal != null ? "\u20B9" + inr(r.curVal) : "--"}</td>
                                                     <td style={td({ textAlign: "right", padding: "14px 16px" })}>
                                                         {r.apprc == null ? (
                                                             <span style={{ color: T.muted, fontSize: 11 }}>--</span>
@@ -6116,24 +6137,24 @@ function Portfolio({ trades, T, session, embedded = false }) {
                                                                     justifyContent: "center",
                                                                     padding: "4px 10px",
                                                                     borderRadius: 999,
-                                                                    background: r.apprc >= 0 ? "rgba(16,185,129,0.12)" : "rgba(239,68,68,0.10)",
+                                                                    background: r.apprc >= 0 ? T.posFill : T.negFill,
                                                                     color: r.apprc >= 0 ? T.greenText : T.redText,
                                                                     fontSize: 11,
                                                                     fontWeight: 800,
                                                                     letterSpacing: ".01em",
                                                                 }}>
-                                                                    {r.apprc >= 0 ? "\u25B2" : "\u25BC"} {r.apprc >= 0 ? "+" : ""}{r.apprc.toFixed(2)}%
+                                                                    {r.apprc >= 0 ? "+" : "\u2212"}{Math.abs(r.apprc).toFixed(2)}%
                                                                 </span>
-                                                                <div style={{ ...mono, fontSize: 10.5, fontWeight: 700, color: r.unrealPnl >= 0 ? T.greenText : T.redText, marginTop: 3 }}>
-                                                                    {r.unrealPnl >= 0 ? "+" : ""}{inr(r.unrealPnl)}
+                                                                <div style={{ ...mono, fontSize: 11.5, fontWeight: 500, color: T.subtext, marginTop: 4 }}>
+                                                                    {r.unrealPnl >= 0 ? "+" : "\u2212"}{"\u20B9"}{inr(Math.abs(r.unrealPnl))}
                                                                 </div>
                                                             </div>
                                                         )}
                                                     </td>
                                                     <td style={td({ textAlign: "right", padding: "14px 16px" })}>
                                                         <div style={{ display: "flex", alignItems: "center", gap: 6, justifyContent: "flex-end" }}>
-                                                            <div style={{ width: 46, height: 5, background: "rgba(148,163,184,0.25)", borderRadius: 999, overflow: "hidden", flexShrink: 0 }}>
-                                                                <div style={{ width: `${Math.min(Math.max(r.alloc ?? 0, 0), 100)}%`, height: "100%", background: "linear-gradient(90deg,#059669,#10b981)", borderRadius: 999 }} />
+                                                            <div style={{ width: 56, height: 5, background: T.mutedFill, borderRadius: 999, overflow: "hidden", flexShrink: 0 }}>
+                                                                <div style={{ width: `${Math.min(Math.max(r.alloc ?? 0, 0), 100)}%`, height: "100%", background: T.accent, borderRadius: 999 }} />
                                                             </div>
                                                             <span style={{ ...mono, fontSize: 11, color: T.subtext, minWidth: 38, textAlign: "right" }}>{r.alloc != null ? `${r.alloc.toFixed(1)}%` : "--"}</span>
                                                         </div>
@@ -6142,8 +6163,8 @@ function Portfolio({ trades, T, session, embedded = false }) {
                                                 {isExpanded && (
                                                     <tr style={{ background: T.surface }}>
                                                         <td colSpan={8} style={{ padding: "16px 24px 20px 42px", borderTop: `1px solid ${T.border}` }}>
-                                                            <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: ".1em", textTransform: "uppercase", color: T.subtext, marginBottom: 10 }}>
-                                                                Trade History
+                                                            <div style={{ fontSize: 12.5, fontWeight: 600, color: T.text, marginBottom: 10 }}>
+                                                                Trade history
                                                             </div>
                                                             {tickerTrades.length === 0 ? (
                                                                 <div style={{ fontSize: 12.5, color: T.muted }}>No matching entries in your trade log for this ticker.</div>
@@ -6176,6 +6197,14 @@ function Portfolio({ trades, T, session, embedded = false }) {
                                         );
                                     })}
                                 </tbody>
+                                <tfoot>
+                                    <tr style={{ background: T.tableHead }}>
+                                        <td colSpan={5} style={td({ padding: "13px 16px", fontWeight: 600, fontSize: 12.5, color: T.subtext })}>Total, {rows.length} positions</td>
+                                        <td style={td({ textAlign: "right", padding: "13px 16px", ...mono, fontWeight: 700 })}>{"\u20B9"}{inr(totalCurrent)}</td>
+                                        <td style={td({ textAlign: "right", padding: "13px 16px", ...mono, fontWeight: 700, color: pnlColor(totalUnrealized) })}>{totalUnrealized >= 0 ? "+" : "\u2212"}{"\u20B9"}{inr(Math.abs(totalUnrealized))}</td>
+                                        <td style={td({ textAlign: "right", padding: "13px 16px", ...mono, color: T.subtext })}>100%</td>
+                                    </tr>
+                                </tfoot>
                             </table>
                         </div>
                     </div>
@@ -25636,4 +25665,4 @@ export default function App() {
             )}
         </>
     );
-}
+}
