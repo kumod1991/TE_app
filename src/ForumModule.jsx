@@ -166,30 +166,94 @@ function stripMarkdown(md) {
   return md.replace(/```[\s\S]*?```/g, "").replace(/`[^`]+`/g, "").replace(/^#+\s/gm, "").replace(/\*\*\*(.+?)\*\*\*/g, "$1").replace(/\*\*(.+?)\*\*/g, "$1").replace(/\*(.+?)\*/g, "$1").replace(/^[-*]\s/gm, "").replace(/^\d+\.\s/gm, "").replace(/^>\s/gm, "").replace(/\n+/g, " ").trim();
 }
 
-function renderMarkdown(md) {
-  if (!md) return "";
-  let html = md
-    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-    .replace(/```[\s\S]*?```/g, m => {
-      const inner = m.slice(3, -3).replace(/^\w*\n?/, "");
-      return `<pre style="background:rgba(0,0,0,.08);padding:12px 16px;border-radius:10px;overflow-x:auto;font-size:13px;font-family:'IBM Plex Mono',monospace;margin:12px 0;line-height:1.5">${inner}</pre>`;
-    })
-    .replace(/`([^`]+)`/g, "<code style=\"background:rgba(0,0,0,.08);padding:2px 6px;border-radius:5px;font-family:'IBM Plex Mono',monospace;font-size:13px\">$1</code>")
-    .replace(/^---$/gm, '<hr style="border:none;border-top:1px solid rgba(0,0,0,.1);margin:10px 0">')
-    .replace(/^### (.+)$/gm, "<h3 style=\"font-size:15px;font-weight:800;margin:12px 0 3px\">$1</h3>")
-    .replace(/^## (.+)$/gm, "<h2 style=\"font-size:17px;font-weight:800;margin:14px 0 4px\">$1</h2>")
-    .replace(/^# (.+)$/gm, "<h1 style=\"font-size:21px;font-weight:900;margin:16px 0 5px\">$1</h1>")
-    .replace(/^> (.+)$/gm, '<blockquote style="border-left:3px solid rgba(96,165,250,0.5);margin:8px 0;padding:4px 14px;opacity:.85;font-style:italic">$1</blockquote>')
+// ─── Markdown (block parser) ──────────────────────────────────────────────────
+// Emits clean semantic HTML (p / ul / ol / h2 / blockquote …) styled by
+// ARTICLE_CSS below. Quotes are escaped so link hrefs can't break out of the attribute.
+const mdEsc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+const mdSlug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+function mdInline(raw) {
+  return mdEsc(raw)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
     .replace(/\*\*\*(.+?)\*\*\*/g, "<strong><em>$1</em></strong>")
     .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
-    .replace(/\*(.+?)\*/g, "<em>$1</em>")
-    .replace(/^[-*] (.+)$/gm, '<li style="margin:4px 0">$1</li>')
-    .replace(/^\d+\. (.+)$/gm, '<li style="margin:4px 0;list-style-type:decimal">$1</li>')
-    .replace(/(<li[^>]*>[\s\S]*?<\/li>\n?)+/g, m => `<ul style="padding-left:20px;margin:8px 0">${m}</ul>`)
-    .replace(/\n\n/g, '</p><p style="margin:5px 0">')
-    .replace(/\n/g, "<br/>");
-  return `<p style="margin:5px 0">${html}</p>`;
+    .replace(/(^|[^*])\*(?!\s)(.+?)\*(?!\*)/g, "$1<em>$2</em>")
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
 }
+
+function extractHeadings(md) {
+  return String(md || "").split("\n")
+    .map(l => l.match(/^##\s+(.+)$/)).filter(Boolean)
+    .map(m => ({ id: `h-${mdSlug(m[1])}`, text: m[1].replace(/\*+/g, "") }));
+}
+
+function renderMarkdown(md, { article = false } = {}) {
+  if (!md) return "";
+  const lines = String(md).replace(/\r/g, "").split("\n");
+  const out = []; let para = []; let i = 0;
+  const flush = () => { if (para.length) { out.push(`<p>${para.map(mdInline).join("<br/>")}</p>`); para = []; } };
+  const LI = /^\s*([-*]|\d+\.)\s+(.+)$/;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (/^```/.test(line)) {
+      flush(); const buf = []; i++;
+      while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]);
+      i++; out.push(`<pre><code>${mdEsc(buf.join("\n"))}</code></pre>`); continue;
+    }
+    const h = line.match(/^(#{1,3})\s+(.+)$/);
+    if (h) { flush(); out.push(`<h${h[1].length} id="h-${mdSlug(h[2])}">${mdInline(h[2])}</h${h[1].length}>`); i++; continue; }
+    if (/^---+\s*$/.test(line)) { flush(); out.push("<hr/>"); i++; continue; }
+    if (/^>\s?/.test(line)) {
+      flush(); const buf = [];
+      while (i < lines.length && /^>\s?/.test(lines[i])) buf.push(lines[i++].replace(/^>\s?/, ""));
+      out.push(`<blockquote>${buf.map(mdInline).join("<br/>")}</blockquote>`); continue;
+    }
+    const li = line.match(LI);
+    if (li) {
+      flush(); const ordered = /\d/.test(li[1]); const items = [];
+      while (i < lines.length) { const m = lines[i].match(LI); if (!m) break; items.push(m[2]); i++; }
+      const tag = ordered ? "ol" : "ul";
+      out.push(`<${tag}>${items.map(t => `<li>${mdInline(t)}</li>`).join("")}</${tag}>`); continue;
+    }
+    if (!line.trim()) { flush(); i++; continue; }
+    para.push(line); i++;
+  }
+  flush();
+  return `<div class="te-md ${article ? "te-md--article" : "te-md--compact"}">${out.join("")}</div>`;
+}
+
+// ─── Article typography ───────────────────────────────────────────────────────
+// Colours come from CSS variables set on the module root (see ForumModule).
+const SERIF = "Georgia, 'Iowan Old Style', 'Palatino Linotype', serif";
+const ARTICLE_CSS = `
+  .te-forum input::placeholder, .te-forum textarea::placeholder { color: var(--md-muted); opacity: 0.8; }
+  .te-md { color: var(--md-text); overflow-wrap: anywhere; }
+  .te-md > :first-child { margin-top: 0 !important; }
+  .te-md > :last-child { margin-bottom: 0 !important; }
+  .te-md p { margin: 0 0 1em; }
+  .te-md h1, .te-md h2, .te-md h3 { font-family: 'IBM Plex Sans', sans-serif; line-height: 1.3; letter-spacing: -0.012em; color: var(--md-text); }
+  .te-md ul, .te-md ol { margin: 0 0 1.1em; padding-left: 1.3em; }
+  .te-md li { margin: 0.4em 0; padding-left: 0.2em; }
+  .te-md li::marker { color: var(--md-muted); }
+  .te-md strong { font-weight: 700; }
+  .te-md a { color: var(--md-accent); text-underline-offset: 3px; }
+  .te-md hr { border: 0; border-top: 1px solid var(--md-border); margin: 1.6em 0; }
+  .te-md blockquote { margin: 1.2em 0; padding: 0.1em 0 0.1em 1.1em; border-left: 3px solid var(--md-accent); color: var(--md-sub); font-style: italic; }
+  .te-md code { font-family: 'IBM Plex Mono', monospace; font-size: 0.86em; background: var(--md-fill); padding: 0.15em 0.4em; border-radius: 5px; }
+  .te-md pre { background: var(--md-fill); padding: 14px 16px; border-radius: 10px; overflow-x: auto; margin: 1.2em 0; }
+  .te-md pre code { background: none; padding: 0; }
+
+  .te-md--article { font-family: Georgia, 'Iowan Old Style', 'Palatino Linotype', serif; font-size: 18px; line-height: 1.78; }
+  .te-md--article h2 { font-size: 1.28em; font-weight: 700; margin: 2em 0 0.6em; padding-top: 1.1em; border-top: 1px solid var(--md-border); scroll-margin-top: 24px; }
+  .te-md--article > h2:first-child { border-top: 0; padding-top: 0; }
+  .te-md--article h3 { font-size: 1.05em; font-weight: 700; margin: 1.5em 0 0.4em; }
+
+  .te-md--compact { font-family: inherit; font-size: 14.5px; line-height: 1.7; }
+  .te-md--compact h1, .te-md--compact h2, .te-md--compact h3 { font-size: 1.05em; font-weight: 700; margin: 1.1em 0 0.3em; }
+  .te-md--compact p { margin: 0 0 0.7em; }
+  .te-md--compact ul, .te-md--compact ol { margin-bottom: 0.7em; }
+  .te-md--compact li { margin: 0.25em 0; }
+`;
 
 // ─── Forum Cache (stale-while-revalidate) ─────────────────────────────────────
 const FORUM_CACHE_KEY = "te_forum_threads_v1";
@@ -343,18 +407,19 @@ function TickerBadge({ ticker, size = "sm", onTickerClick, T }) {
     <span
       onClick={onTickerClick && ticker ? (e) => { e.stopPropagation(); onTickerClick(ticker); } : undefined}
       style={{
-        display: "inline-flex", alignItems: "center", gap: isLg ? 8 : 6,
+        display: "inline-flex", alignItems: "center", gap: isLg ? 9 : 7,
         background: T.text, border: `1px solid ${T.text}`,
-        borderRadius: 5, padding: isLg ? "6px 14px" : "3px 9px",
+        borderRadius: R.xs, padding: isLg ? "6px 13px" : "4px 10px",
         cursor: onTickerClick ? "pointer" : "default", flexShrink: 0,
+        boxShadow: `inset 0 1px 0 ${withAlpha(T.bg, 0.12)}`,
         transition: `transform ${MOTION.fast}, opacity ${MOTION.fast}`,
       }}
-      onMouseEnter={e => onTickerClick && Object.assign(e.currentTarget.style, { transform: "translateY(-1px)", opacity: 0.85 })}
+      onMouseEnter={e => onTickerClick && Object.assign(e.currentTarget.style, { transform: "translateY(-1px)", opacity: 0.88 })}
       onMouseLeave={e => onTickerClick && Object.assign(e.currentTarget.style, { transform: "translateY(0)", opacity: 1 })}
     >
-      <span style={{ fontSize: isLg ? 13 : 11, fontWeight: 700, color: T.bg, fontFamily: "'IBM Plex Mono', monospace", letterSpacing: "0.03em" }}>{ticker}</span>
+      <span style={{ fontSize: isLg ? 13 : 11.5, fontWeight: 700, color: T.bg, fontFamily: "'IBM Plex Mono', monospace", letterSpacing: "0.03em" }}>{ticker}</span>
       {pct != null && (
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 2, fontSize: isLg ? 12 : 10, color: isPos ? "#4ade80" : "#fb7185", fontWeight: 700, fontFamily: "'IBM Plex Mono', monospace" }}>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 2, fontSize: isLg ? 12 : 10.5, color: isPos ? "#4ade80" : "#fb7185", fontWeight: 700, fontFamily: "'IBM Plex Mono', monospace" }}>
           {isPos ? "▲" : "▼"}{Math.abs(pct).toFixed(2)}%
         </span>
       )}
@@ -365,19 +430,21 @@ function TickerBadge({ ticker, size = "sm", onTickerClick, T }) {
 function LevelBadge({ level, T }) {
   const meta = LEVEL_META[level] || LEVEL_META.Beginner;
   return (
-    <span style={{ fontSize: 9, fontWeight: 800, color: meta.color, background: withAlpha(meta.color, 0.1), padding: "3px 8px", borderRadius: R.xs, letterSpacing: "0.05em", textTransform: "uppercase" }}>
+    <span style={{ fontSize: 11, fontWeight: 600, color: meta.color, background: withAlpha(meta.color, 0.1), padding: "2px 9px", borderRadius: R.pill }}>
       {level || "Beginner"}
     </span>
   );
 }
 
+// Sentence-case pill tinted by the thesis colour. The icon keeps it readable
+// without colour (colour-blind friendly, grayscale-safe).
 function ThesisTypeBadge({ type, T, compact = false }) {
   const meta = TAG_META[type];
   const color = meta ? meta.color : T.accent;
   const iconName = THESIS_ICON[type];
   return (
-    <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 10, fontWeight: 700, color, padding: compact ? "3px 8px" : "4px 10px", borderRadius: R.xs, letterSpacing: "0.07em", textTransform: "uppercase", border: `1px solid ${T.border}` }}>
-      {iconName && <Icon name={iconName} size={10} color={color} strokeWidth={2.2} />}
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: compact ? 11.5 : 12, fontWeight: 600, color, padding: compact ? "3px 9px" : "4px 11px", borderRadius: R.pill, background: withAlpha(color, 0.09), letterSpacing: "0.005em" }}>
+      {iconName && <Icon name={iconName} size={11} color={color} strokeWidth={2.2} />}
       {type}
     </span>
   );
@@ -390,58 +457,65 @@ function SentimentBar({ bullish = 0, bearish = 0, T }) {
   const bearPct = 100 - bullPct;
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-      <span style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 11, fontWeight: 800, color: T.green, fontFamily: "'IBM Plex Mono', monospace" }}><Icon name="trendUp" size={10} color={T.green} strokeWidth={2.2} />{bullPct}%</span>
+      <span style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 11, fontWeight: 700, color: T.green, fontFamily: "'IBM Plex Mono', monospace" }}><Icon name="trendUp" size={10} color={T.green} strokeWidth={2.2} />{bullPct}%</span>
       <div style={{ flex: 1, height: 5, borderRadius: 4, overflow: "hidden", background: withAlpha(T.red, 0.18), minWidth: 60 }}>
         <div style={{ width: `${bullPct}%`, height: "100%", background: `linear-gradient(90deg, ${withAlpha(T.green,0.75)}, ${T.green})`, borderRadius: 4, transition: `width ${MOTION.slow}` }} />
       </div>
-      <span style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 11, fontWeight: 800, color: T.red, fontFamily: "'IBM Plex Mono', monospace" }}>{bearPct}%<Icon name="trendDown" size={10} color={T.red} strokeWidth={2.2} /></span>
+      <span style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 11, fontWeight: 700, color: T.red, fontFamily: "'IBM Plex Mono', monospace" }}>{bearPct}%<Icon name="trendDown" size={10} color={T.red} strokeWidth={2.2} /></span>
     </div>
   );
 }
 
 function VoteButton({ upvotes, downvotes, userVote, onVote, onLoginRequired, T, compact = false }) {
-  const p = compact ? "3px 7px" : "5px 11px";
+  const h = compact ? 28 : 34;
+  const seg = (active, fill, color) => ({
+    display: "flex", alignItems: "center", justifyContent: "center", gap: 5,
+    height: h, minWidth: h, padding: compact ? "0 9px" : "0 13px", border: "none",
+    background: active ? fill : "transparent", color: active ? color : T.subtext,
+    cursor: "pointer", fontSize: compact ? 12 : 13, fontWeight: 600,
+    transition: `background ${MOTION.fast}, color ${MOTION.fast}`,
+  });
+  const hoverIn = (active) => (e) => { if (!active) e.currentTarget.style.background = T.mutedFill; };
+  const hoverOut = (active) => (e) => { if (!active) e.currentTarget.style.background = "transparent"; };
   return (
-    <div style={{ display: "flex", alignItems: "center", borderRadius: 7, overflow: "hidden", border: `1px solid ${T.border}` }}>
+    <div style={{ display: "inline-flex", alignItems: "center", borderRadius: R.sm, overflow: "hidden", border: `1px solid ${T.border}`, background: T.surface }}>
       <button
         onClick={(e) => { e.stopPropagation(); onVote ? onVote(1) : onLoginRequired?.(); }}
-        style={{ display: "flex", alignItems: "center", gap: 4, border: "none", background: userVote === 1 ? T.posFill : "transparent", color: userVote === 1 ? T.green : T.subtext, padding: p, cursor: "pointer", fontSize: compact ? 11 : 12, fontWeight: 700, transition: "background 0.12s, color 0.12s" }}
+        onMouseEnter={hoverIn(userVote === 1)} onMouseLeave={hoverOut(userVote === 1)}
+        style={seg(userVote === 1, T.posFill, T.green)} aria-label="Upvote"
       >
-        <Icon name="trendUp" size={11} strokeWidth={2.2} /> <span style={{ fontFamily: "'IBM Plex Mono', monospace" }}>{upvotes || 0}</span>
+        <Icon name="trendUp" size={12} strokeWidth={2.2} /> <span style={{ fontFamily: "'IBM Plex Mono', monospace" }}>{upvotes || 0}</span>
       </button>
       <div style={{ width: 1, background: T.border, alignSelf: "stretch" }} />
       <button
         onClick={(e) => { e.stopPropagation(); onVote ? onVote(-1) : onLoginRequired?.(); }}
-        style={{ display: "flex", alignItems: "center", border: "none", background: userVote === -1 ? T.negFill : "transparent", color: userVote === -1 ? T.red : T.subtext, padding: p, cursor: "pointer", fontSize: compact ? 11 : 12, fontWeight: 700, transition: "background 0.12s, color 0.12s" }}
+        onMouseEnter={hoverIn(userVote === -1)} onMouseLeave={hoverOut(userVote === -1)}
+        style={seg(userVote === -1, T.negFill, T.red)} aria-label="Downvote"
       >
-        <Icon name="trendDown" size={11} strokeWidth={2.2} />
+        <Icon name="trendDown" size={12} strokeWidth={2.2} />
       </button>
     </div>
   );
 }
 
 function BookmarkButton({ isSaved, onToggle, onLoginRequired, T, compact = false }) {
-  const p = compact ? "3px 8px" : "5px 12px";
+  const h = compact ? 28 : 34;
   return (
     <button
       onClick={(e) => { e.stopPropagation(); onToggle ? onToggle() : onLoginRequired?.(); }}
-      title={isSaved ? "Saved" : "Save"}
+      title={isSaved ? "Saved" : "Save"} aria-label={isSaved ? "Remove from saved" : "Save thesis"}
+      onMouseEnter={e => { if (!isSaved) e.currentTarget.style.background = T.mutedFill; }}
+      onMouseLeave={e => { if (!isSaved) e.currentTarget.style.background = T.surface; }}
       style={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 5,
-        padding: p,
-        background: isSaved ? T.accentFill : "transparent",
-        border: `1px solid ${isSaved ? withAlpha(T.accent, 0.3) : T.border}`,
-        borderRadius: 7,
-        color: isSaved ? T.accent : T.subtext,
-        cursor: "pointer",
-        fontSize: compact ? 11 : 12,
-        fontWeight: 700,
-        transition: "all 0.12s",
+        display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6,
+        height: h, minWidth: h, padding: compact ? "0 8px" : "0 14px",
+        background: isSaved ? T.accentFill : T.surface,
+        border: `1px solid ${isSaved ? withAlpha(T.accent, 0.35) : T.border}`,
+        borderRadius: R.sm, color: isSaved ? T.accent : T.subtext, cursor: "pointer",
+        fontSize: 13, fontWeight: 600, transition: `background ${MOTION.fast}, border-color ${MOTION.fast}, color ${MOTION.fast}`,
       }}
     >
-      <Icon name="bookmark" size={12} strokeWidth={2} filled={isSaved} />
+      <Icon name="bookmark" size={13} strokeWidth={1.9} filled={isSaved} />
       {!compact && <span>{isSaved ? "Saved" : "Save"}</span>}
     </button>
   );
@@ -449,26 +523,33 @@ function BookmarkButton({ isSaved, onToggle, onLoginRequired, T, compact = false
 
 function StatPill({ icon, value, label, T }) {
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 4, color: T.subtext }}>
-      {ICON_PATHS[icon] ? <Icon name={icon} size={12} color={T.subtext} /> : <span style={{ fontSize: 12 }}>{icon}</span>}
-      <span style={{ fontSize: 12, fontWeight: 700, fontFamily: "'IBM Plex Mono', monospace" }}>{value}</span>
-      {label && <span style={{ fontSize: 11, color: T.muted }}>{label}</span>}
+    <div style={{ display: "flex", alignItems: "center", gap: 5, color: T.muted }}>
+      {ICON_PATHS[icon] ? <Icon name={icon} size={13} color={T.muted} /> : <span style={{ fontSize: 12 }}>{icon}</span>}
+      <span style={{ fontSize: 12.5, fontWeight: 600, fontFamily: "'IBM Plex Mono', monospace" }}>{value}</span>
+      {label && <span style={{ fontSize: 12, color: T.muted }}>{label}</span>}
     </div>
+  );
+}
+
+function Shimmer({ T, w = "100%", h = 12, r = 6, mb = 0 }) {
+  return (
+    <div style={{ width: w, height: h, borderRadius: r, marginBottom: mb, background: `linear-gradient(90deg, ${T.mutedFill} 0%, ${withAlpha(T.text, 0.07)} 50%, ${T.mutedFill} 100%)`, backgroundSize: "800px 100%", animation: "teShimmer 1.5s linear infinite" }} />
   );
 }
 
 function SkeletonCard({ T }) {
   return (
-    <div className="te-fade-in" style={{ padding: "18px 22px", background: T.surface, borderRadius: 14, marginBottom: 12, border: `1px solid ${T.border}` }}>
-      <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
-        <div style={{ width: 64, height: 20, borderRadius: 5, background: T.mutedFill }} />
-        <div style={{ width: 80, height: 20, borderRadius: 5, background: T.mutedFill }} />
+    <div className="te-fade-in" style={{ padding: "22px 24px", background: T.surface, borderRadius: R.xl, marginBottom: 14, border: `1px solid ${T.border}` }}>
+      <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
+        <Shimmer T={T} w={72} h={24} r={R.xs} />
+        <Shimmer T={T} w={84} h={24} r={R.pill} />
       </div>
-      <div style={{ height: 16, width: "70%", background: T.mutedFill, borderRadius: 4, marginBottom: 10 }} />
-      <div style={{ height: 12, width: "92%", background: T.mutedFill, borderRadius: 4, marginBottom: 14 }} />
-      <div style={{ display: "flex", gap: 12, alignItems: "center", paddingTop: 12, borderTop: `1px solid ${T.borderSubtle}` }}>
-        <div style={{ width: 22, height: 22, borderRadius: "50%", background: T.mutedFill }} />
-        <div style={{ height: 10, width: 90, background: T.mutedFill, borderRadius: 4 }} />
+      <Shimmer T={T} w="72%" h={20} mb={12} />
+      <Shimmer T={T} w="94%" h={13} mb={8} />
+      <Shimmer T={T} w="80%" h={13} mb={20} />
+      <div style={{ display: "flex", gap: 10, alignItems: "center", paddingTop: 14, borderTop: `1px solid ${T.borderSubtle}` }}>
+        <Shimmer T={T} w={24} h={24} r={12} />
+        <Shimmer T={T} w={110} h={11} />
       </div>
     </div>
   );
@@ -479,7 +560,10 @@ function ToastContainer({ toasts, T }) {
   return (
     <div style={{ position: "fixed", bottom: 28, left: "50%", transform: "translateX(-50%)", zIndex: 9999, display: "flex", flexDirection: "column", gap: 8, pointerEvents: "none" }}>
       {toasts.map(t => (
-        <div key={t.id} style={{ display: "flex", alignItems: "center", gap: 9, background: T.text, color: T.bg, padding: "11px 20px 11px 16px", borderRadius: 10, fontSize: 13, fontWeight: 600, boxShadow: "0 10px 30px rgba(0,0,0,.28)", borderLeft: `3px solid ${t.type === "error" ? T.red : T.green}`, animation: "slideInBottom 0.25s ease" }}>
+        <div key={t.id} style={{ display: "flex", alignItems: "center", gap: 10, background: T.text, color: T.bg, padding: "11px 20px 11px 14px", borderRadius: R.md, fontSize: 13, fontWeight: 600, boxShadow: "0 12px 32px rgba(0,0,0,.28)", animation: "teSlideInBottom 0.25s cubic-bezier(0.16,1,0.3,1) both" }}>
+          <span style={{ display: "inline-flex", width: 18, height: 18, borderRadius: "50%", alignItems: "center", justifyContent: "center", background: withAlpha(t.type === "error" ? "#fb7185" : "#4ade80", 0.2) }}>
+            <Icon name={t.type === "error" ? "alert" : "check"} size={10} color={t.type === "error" ? "#fb7185" : "#4ade80"} strokeWidth={2.4} />
+          </span>
           {t.message}
         </div>
       ))}
@@ -592,71 +676,77 @@ function MarkdownToolbar({ textareaRef, value, onChange, T }) {
 }
 
 // ─── Left Sidebar ─────────────────────────────────────────────────────────────
-function LeftSidebar({ session, filter, onFilterChange, onNewThread, onLoginRequired, T }) {
+function LeftSidebar({ session, filter, onFilterChange, onNewThread, onLoginRequired, onTickerClick, T }) {
   const navItems = [
     { id: "all", icon: "search", label: "Discovery" },
     { id: "trending", icon: "flame", label: "Trending" },
     { id: "new", icon: "bolt", label: "Latest" },
-    ...(session ? [{ id: "mine", icon: "folder", label: "My Posts" }] : []),
+    ...(session ? [{ id: "mine", icon: "folder", label: "My posts" }] : []),
     ...(session ? [{ id: "saved", icon: "bookmark", label: "Saved" }] : []),
   ];
   return (
-    <div style={{ width: 224, flexShrink: 0, display: "flex", flexDirection: "column", gap: 0, paddingRight: 8 }}>
-      {/* New Post Button */}
+    <div style={{ width: 224, flexShrink: 0, display: "flex", flexDirection: "column", paddingRight: 8 }}>
       <button
         onClick={session ? onNewThread : onLoginRequired}
-        style={{ width: "100%", padding: "11px 16px", background: T.text, color: T.bg, border: "none", borderRadius: 9, fontSize: 13.5, fontWeight: 700, cursor: "pointer", marginBottom: 22, letterSpacing: "0.01em", display: "flex", alignItems: "center", justifyContent: "center", gap: 8, transition: `opacity ${MOTION.fast}` }}
-        onMouseEnter={e => e.currentTarget.style.opacity = 0.85}
-        onMouseLeave={e => e.currentTarget.style.opacity = 1}
+        style={{ width: "100%", padding: "12px 16px", background: T.text, color: T.bg, border: "none", borderRadius: R.md, fontSize: 14, fontWeight: 700, cursor: "pointer", marginBottom: 22, display: "flex", alignItems: "center", justifyContent: "center", gap: 8, boxShadow: elevate(T, 1), transition: `opacity ${MOTION.fast}, transform ${MOTION.fast}` }}
+        onMouseEnter={e => { e.currentTarget.style.opacity = 0.88; e.currentTarget.style.transform = "translateY(-1px)"; }}
+        onMouseLeave={e => { e.currentTarget.style.opacity = 1; e.currentTarget.style.transform = "translateY(0)"; }}
       >
-        <Icon name="edit" size={13} color={T.bg} strokeWidth={2} /> New Thesis
+        <Icon name="edit" size={14} color={T.bg} strokeWidth={2} /> New thesis
       </button>
 
-      {/* Nav */}
-      <div style={{ display: "flex", flexDirection: "column", gap: 1, marginBottom: 26 }}>
-        {navItems.map(item => (
-          <button
-            key={item.id}
-            onClick={() => onFilterChange(item.id)}
-            style={{
-              display: "flex", alignItems: "center", gap: 10, padding: "9px 12px",
-              border: "none", background: filter === item.id ? T.mutedFill : "transparent",
-              color: filter === item.id ? T.text : T.subtext, borderRadius: 7,
-              fontSize: 13, fontWeight: filter === item.id ? 700 : 500, cursor: "pointer",
-              textAlign: "left", transition: `background ${MOTION.fast}, color ${MOTION.fast}`,
-            }}
-          >
-            <Icon name={item.icon} size={13} color={filter === item.id ? T.text : T.muted} strokeWidth={1.8} /> {item.label}
-          </button>
-        ))}
-      </div>
+      <nav style={{ display: "flex", flexDirection: "column", gap: 2, marginBottom: 26 }}>
+        {navItems.map(item => {
+          const on = filter === item.id;
+          return (
+            <button
+              key={item.id}
+              onClick={() => onFilterChange(item.id)}
+              onMouseEnter={e => { if (!on) e.currentTarget.style.background = withAlpha(T.text, 0.035); }}
+              onMouseLeave={e => { if (!on) e.currentTarget.style.background = "transparent"; }}
+              style={{
+                display: "flex", alignItems: "center", gap: 11, padding: "9px 12px",
+                border: "none", background: on ? T.mutedFill : "transparent",
+                boxShadow: on ? `inset 2px 0 0 ${T.accent}` : "none",
+                color: on ? T.text : T.subtext, borderRadius: R.sm,
+                fontSize: 13.5, fontWeight: on ? 600 : 500, cursor: "pointer", textAlign: "left",
+                transition: `background ${MOTION.fast}, color ${MOTION.fast}`,
+              }}
+            >
+              <Icon name={item.icon} size={14} color={on ? T.text : T.muted} strokeWidth={1.8} /> {item.label}
+            </button>
+          );
+        })}
+      </nav>
 
-      {/* Divider */}
       <div style={{ height: 1, background: T.borderSubtle, marginBottom: 20 }} />
-
-      {/* Watchlist stocks */}
-      <div style={{ fontSize: 9.5, fontWeight: 700, color: T.muted, letterSpacing: "0.09em", textTransform: "uppercase", marginBottom: 10, paddingLeft: 12 }}>Popular Tickers</div>
-      <WatchlistSidebarTickers T={T} />
+      <div style={{ fontSize: 12.5, fontWeight: 600, color: T.muted, marginBottom: 10, paddingLeft: 12 }}>Popular tickers</div>
+      <WatchlistSidebarTickers T={T} onTickerClick={onTickerClick} />
     </div>
   );
 }
 
-function WatchlistSidebarTickers({ T }) {
+function WatchlistSidebarTickers({ T, onTickerClick }) {
   const { quotes } = useContext(QuoteContext);
   const tickers = ["RELIANCE", "TCS", "INFY", "HDFCBANK", "ICICIBANK", "BAJFINANCE", "NIFTY50", "SENSEX"];
   const available = tickers.filter(t => quotes?.[t]).slice(0, 6);
   if (!available.length) return null;
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+    <div style={{ display: "flex", flexDirection: "column" }}>
       {available.map(ticker => {
         const q = quotes[ticker];
         const pct = q?.pct ?? q?.change_pct ?? null;
         const isPos = pct != null && pct >= 0;
         return (
-          <div key={ticker} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "7px 14px", borderRadius: 8, background: T.mutedFill }}>
-            <span style={{ fontSize: 12, fontWeight: 700, color: T.text, fontFamily: "'IBM Plex Mono', monospace" }}>{ticker}</span>
-            {pct != null && <span style={{ fontSize: 11, fontWeight: 700, color: isPos ? T.green : T.red }}>{isPos ? "+" : ""}{pct.toFixed(2)}%</span>}
-          </div>
+          <button
+            key={ticker} onClick={() => onTickerClick?.(ticker)}
+            onMouseEnter={e => { e.currentTarget.style.background = withAlpha(T.text, 0.035); }}
+            onMouseLeave={e => { e.currentTarget.style.background = "transparent"; }}
+            style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 12px", borderRadius: R.sm, background: "transparent", border: "none", cursor: onTickerClick ? "pointer" : "default", transition: `background ${MOTION.fast}` }}
+          >
+            <span style={{ fontSize: 12.5, fontWeight: 600, color: T.text, fontFamily: "'IBM Plex Mono', monospace" }}>{ticker}</span>
+            {pct != null && <span style={{ fontSize: 12, fontWeight: 600, color: isPos ? T.green : T.red, fontFamily: "'IBM Plex Mono', monospace" }}>{isPos ? "+" : ""}{pct.toFixed(2)}%</span>}
+          </button>
         );
       })}
     </div>
@@ -688,33 +778,40 @@ function RightSidebar({ threads, T, onTickerClick }) {
     return Object.values(map).sort((a, b) => b.votes - a.votes).slice(0, 5);
   }, [threads]);
 
+  const mostBullish = useMemo(() => {
+    const seen = new Set();
+    return threads.filter(t => t.thesis_type === "Bullish" && t.ticker)
+      .sort((a, b) => (b.upvotes || 0) - (a.upvotes || 0))
+      .filter(t => (seen.has(t.ticker) ? false : (seen.add(t.ticker), true)))
+      .slice(0, 4);
+  }, [threads]);
+
+  const empty = (txt) => <div style={{ fontSize: 12.5, color: T.muted, padding: "6px 0" }}>{txt}</div>;
+
   return (
-    <div style={{ width: 240, flexShrink: 0, display: "flex", flexDirection: "column", gap: 16, paddingLeft: 8 }}>
-      {/* Trending Tickers */}
-      <SidePanel title="Community Sentiment" T={T}>
-        {sentimentMap.length === 0 ? (
-          <div style={{ fontSize: 12, color: T.muted, textAlign: "center", padding: "12px 0" }}>No data yet</div>
-        ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+    <div style={{ width: 256, flexShrink: 0, display: "flex", flexDirection: "column", gap: 16, paddingLeft: 8 }}>
+      <SidePanel title="Community sentiment" T={T}>
+        {sentimentMap.length === 0 ? empty("No data yet") : (
+          <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
             {sentimentMap.map(({ ticker, bull, bear, count }) => {
               const total = bull + bear;
-              const bullPct = total > 0 ? Math.round((bull / total) * 100) : 50;
+              const bullPct = total > 0 ? Math.round((bull / total) * 100) : 0;
+              const lean = total === 0 ? null : bullPct >= 50 ? { label: `${bullPct}% bullish`, color: T.green } : { label: `${100 - bullPct}% bearish`, color: T.red };
               return (
-                <div key={ticker} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <button onClick={() => onTickerClick?.(ticker)} style={{ background: "none", border: "none", cursor: "pointer", padding: 0 }}>
-                      <span style={{ fontSize: 12, fontWeight: 700, color: T.text, fontFamily: "'IBM Plex Mono', monospace", letterSpacing: "0.02em" }}>{ticker}</span>
+                <div key={ticker}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 7 }}>
+                    <button onClick={() => onTickerClick?.(ticker)} style={{ background: "none", border: "none", cursor: onTickerClick ? "pointer" : "default", padding: 0 }}>
+                      <span style={{ fontSize: 13, fontWeight: 700, color: T.text, fontFamily: "'IBM Plex Mono', monospace" }}>{ticker}</span>
                     </button>
-                    <span style={{ fontSize: 10, color: T.muted }}>{count} posts</span>
+                    <span style={{ fontSize: 12, fontWeight: 600, color: lean ? lean.color : T.muted }}>{lean ? lean.label : "No stance yet"}</span>
                   </div>
-                  <div style={{ display: "flex", height: 3, borderRadius: 2, overflow: "hidden", background: T.mutedFill }}>
-                    <div style={{ width: `${bullPct}%`, background: T.green, transition: "width 0.3s" }} />
-                    <div style={{ width: `${100 - bullPct}%`, background: T.red, transition: "width 0.3s" }} />
+                  <div style={{ display: "flex", height: 4, borderRadius: 2, overflow: "hidden", background: T.mutedFill, gap: 1 }}>
+                    {total > 0 && <>
+                      <div style={{ width: `${bullPct}%`, background: T.green, transition: `width ${MOTION.slow}` }} />
+                      <div style={{ width: `${100 - bullPct}%`, background: T.red, transition: `width ${MOTION.slow}` }} />
+                    </>}
                   </div>
-                  <div style={{ display: "flex", justifyContent: "space-between" }}>
-                    <span style={{ fontSize: 10, color: T.green, fontWeight: 700, fontFamily: "'IBM Plex Mono', monospace" }}>{bullPct}%</span>
-                    <span style={{ fontSize: 10, color: T.red, fontWeight: 700, fontFamily: "'IBM Plex Mono', monospace" }}>{100 - bullPct}%</span>
-                  </div>
+                  <div style={{ fontSize: 11.5, color: T.muted, marginTop: 5 }}>{count} {count === 1 ? "thesis" : "theses"}</div>
                 </div>
               );
             })}
@@ -722,40 +819,38 @@ function RightSidebar({ threads, T, onTickerClick }) {
         )}
       </SidePanel>
 
-      {/* Top Contributors */}
-      <SidePanel title="Top Contributors" T={T}>
-        {topAuthors.length === 0 ? (
-          <div style={{ fontSize: 12, color: T.muted, textAlign: "center", padding: "12px 0" }}>—</div>
-        ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      <SidePanel title="Top contributors" T={T}>
+        {topAuthors.length === 0 ? empty("No contributors yet") : (
+          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             {topAuthors.map((author, i) => (
-              <div key={author.name} style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <span style={{ fontSize: 10, fontWeight: 800, color: T.muted, fontFamily: "'IBM Plex Mono', monospace", width: 14 }}>#{i + 1}</span>
-                <Avatar name={author.name} size={24} T={T} />
+              <div key={author.name} style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <span style={{ fontSize: 11.5, fontWeight: 600, color: T.muted, fontFamily: "'IBM Plex Mono', monospace", width: 16 }}>{i + 1}</span>
+                <Avatar name={author.name} size={28} T={T} />
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: 12, fontWeight: 700, color: T.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{author.name}</div>
-                  <div style={{ fontSize: 10, color: T.muted, fontFamily: "'IBM Plex Mono', monospace" }}>+{author.votes} · {author.posts} posts</div>
+                  <div style={{ fontSize: 13, fontWeight: 600, color: T.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{author.name}</div>
+                  <div style={{ fontSize: 11.5, color: T.muted }}>{author.posts} {author.posts === 1 ? "post" : "posts"}</div>
                 </div>
+                <span style={{ fontSize: 12, fontWeight: 600, color: T.green, fontFamily: "'IBM Plex Mono', monospace" }}>+{author.votes}</span>
               </div>
             ))}
           </div>
         )}
       </SidePanel>
 
-      {/* Most Bullish */}
-      <SidePanel title="Most Bullish" T={T}>
-        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          {threads.filter(t => t.thesis_type === "Bullish" && t.ticker).slice(0, 4).map(t => (
-            <div key={t.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <button onClick={() => onTickerClick?.(t.ticker)} style={{ display: "flex", alignItems: "center", gap: 5, background: "none", border: "none", cursor: "pointer", padding: 0 }}>
-                <Icon name="trendUp" size={10} color={T.green} strokeWidth={2.2} />
-                <span style={{ fontSize: 11.5, fontWeight: 700, color: T.text, fontFamily: "'IBM Plex Mono', monospace" }}>{t.ticker}</span>
-              </button>
-              <span style={{ fontSize: 10, color: T.muted, fontFamily: "'IBM Plex Mono', monospace" }}>+{t.upvotes || 0}</span>
-            </div>
-          ))}
-          {threads.filter(t => t.thesis_type === "Bullish" && t.ticker).length === 0 && <div style={{ fontSize: 12, color: T.muted, textAlign: "center", padding: "8px 0" }}>—</div>}
-        </div>
+      <SidePanel title="Most bullish" T={T}>
+        {mostBullish.length === 0 ? empty("Nothing yet") : (
+          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            {mostBullish.map(t => (
+              <div key={t.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <button onClick={() => onTickerClick?.(t.ticker)} style={{ display: "flex", alignItems: "center", gap: 7, background: "none", border: "none", cursor: onTickerClick ? "pointer" : "default", padding: 0 }}>
+                  <Icon name="trendUp" size={11} color={T.green} strokeWidth={2.2} />
+                  <span style={{ fontSize: 13, fontWeight: 600, color: T.text, fontFamily: "'IBM Plex Mono', monospace" }}>{t.ticker}</span>
+                </button>
+                <span style={{ fontSize: 12, color: T.muted, fontFamily: "'IBM Plex Mono', monospace" }}>+{t.upvotes || 0}</span>
+              </div>
+            ))}
+          </div>
+        )}
       </SidePanel>
     </div>
   );
@@ -763,9 +858,175 @@ function RightSidebar({ threads, T, onTickerClick }) {
 
 function SidePanel({ title, children, T }) {
   return (
-    <div style={{ background: T.surface, border: `1px solid ${T.border}`, borderRadius: 12, overflow: "hidden", boxShadow: elevate(T, 1) }}>
-      <div style={{ padding: "11px 15px", borderBottom: `1px solid ${T.borderSubtle}`, fontSize: 9.5, fontWeight: 700, color: T.muted, letterSpacing: "0.09em", textTransform: "uppercase" }}>{title}</div>
-      <div style={{ padding: "13px 15px" }}>{children}</div>
+    <div style={{ background: T.surface, border: `1px solid ${T.border}`, borderRadius: R.lg, overflow: "hidden", boxShadow: elevate(T, 1) }}>
+      <div style={{ padding: "13px 16px", borderBottom: `1px solid ${T.borderSubtle}`, fontSize: 13.5, fontWeight: 700, color: T.text, letterSpacing: "-0.005em" }}>{title}</div>
+      <div style={{ padding: "16px" }}>{children}</div>
+    </div>
+  );
+}
+
+// ─── Engagement: nudge, quick composer, daily prompts, activity, empty state ──
+const DAILY_PROMPTS = [
+  "Which Nifty sector will lead the next quarter, and why?",
+  "One stock you'd buy today and hold for 3 years?",
+  "What's the most overrated stock in India right now?",
+  "Which earnings result surprised you most this season?",
+  "Where do you see Nifty 12 months from now?",
+  "Your biggest investing mistake this year, and the lesson?",
+  "A small-cap everyone is ignoring that deserves a look?",
+];
+const todaysPrompts = () => {
+  const d = Math.floor(Date.now() / 86400000);
+  return [0, 1, 2].map(i => DAILY_PROMPTS[(d + i) % DAILY_PROMPTS.length]);
+};
+
+function NeedsTake({ thread, T }) {
+  if ((thread.reply_count || 0) > 0) return null;
+  return (
+    <span style={{ fontSize: 11.5, fontWeight: 600, color: T.accent, padding: "3px 10px", borderRadius: R.pill, background: withAlpha(T.accent, 0.1) }}>
+      Be the first to reply
+    </span>
+  );
+}
+
+function QuickComposer({ session, T, prefill, onPosted, onLoginRequired, onExpand }) {
+  const getToken = useToken();
+  const [text, setText] = useState("");
+  const [ticker, setTicker] = useState("");
+  const [type, setType] = useState("Bullish");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [focused, setFocused] = useState(false);
+  useEffect(() => { if (prefill) setText(prefill); }, [prefill]);
+
+  const submit = async () => {
+    const t = text.trim();
+    if (t.length < 10) { setErr("Add a bit more detail (10+ characters)."); return; }
+    setBusy(true); setErr("");
+    try {
+      const res = await sbFetch("forum_threads", {
+        method: "POST",
+        headers: { Prefer: "return=representation" },
+        body: JSON.stringify({
+          author_id: session.user.id,
+          author_display_name: session.user.user_metadata?.full_name || session.user.email?.split("@")[0] || "Anonymous",
+          ticker: ticker.trim().toUpperCase() || null,
+          title: t.split("\n")[0].slice(0, 140),
+          body: t, tags: [], media_urls: [], thesis_type: type,
+        }),
+      }, await getToken());
+      setText(""); setTicker("");
+      onPosted?.(Array.isArray(res) ? res[0] : res);
+    } catch (e) { setErr(e.message || "Could not post. Try again."); }
+    finally { setBusy(false); }
+  };
+
+  const types = ["Bullish", "Bearish", "Neutral"];
+  const tColor = ty => ty === "Bullish" ? T.green : ty === "Bearish" ? T.red : T.subtext;
+  const disabled = busy || text.trim().length < 10;
+
+  if (!session) {
+    return (
+      <button onClick={onLoginRequired} style={{ display: "block", width: "100%", textAlign: "left", cursor: "pointer", padding: "16px 20px", marginBottom: 16, background: T.surface, border: `1px solid ${T.border}`, borderRadius: R.xl, color: T.muted, fontSize: 14.5, boxShadow: elevate(T, 1) }}>
+        Log in to share your view on a stock…
+      </button>
+    );
+  }
+  return (
+    <div style={{ background: T.surface, border: `1px solid ${focused ? withAlpha(T.accent, 0.5) : T.border}`, borderRadius: R.xl, padding: "16px 18px 14px", marginBottom: 16, boxShadow: focused ? `0 0 0 3px ${withAlpha(T.accent, 0.1)}, ${elevate(T, 1)}` : elevate(T, 1), transition: `border-color ${MOTION.fast}, box-shadow ${MOTION.fast}` }}>
+      <div style={{ display: "flex", gap: 12 }}>
+        <Avatar name={session.user.user_metadata?.full_name || session.user.email} size={36} T={T} />
+        <textarea
+          value={text} onChange={e => setText(e.target.value)} rows={text.length > 80 ? 3 : 2}
+          onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+          placeholder="What's your view on a stock or the market today?"
+          style={{ flex: 1, border: "none", outline: "none", resize: "none", background: "transparent", color: T.text, fontSize: 15.5, lineHeight: 1.55, fontFamily: "inherit", paddingTop: 6 }}
+        />
+      </div>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 12, paddingTop: 12, borderTop: `1px solid ${T.borderSubtle}` }}>
+        <input
+          value={ticker} onChange={e => setTicker(e.target.value.toUpperCase())} placeholder="Ticker"
+          style={{ width: 100, padding: "7px 11px", borderRadius: R.sm, border: `1px solid ${T.border}`, background: T.mutedFill, color: T.text, fontSize: 12.5, fontWeight: 700, fontFamily: "'IBM Plex Mono', monospace", outline: "none" }}
+        />
+        <div style={{ display: "flex", gap: 4 }}>
+          {types.map(ty => (
+            <button key={ty} type="button" onClick={() => setType(ty)} style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 12px", borderRadius: R.pill, cursor: "pointer", fontSize: 12.5, fontWeight: 600, border: `1px solid ${type === ty ? withAlpha(tColor(ty), 0.45) : T.border}`, background: type === ty ? withAlpha(tColor(ty), 0.1) : "transparent", color: type === ty ? tColor(ty) : T.subtext, transition: `background ${MOTION.fast}, color ${MOTION.fast}` }}>
+              {THESIS_ICON[ty] && <Icon name={THESIS_ICON[ty]} size={11} color="currentColor" strokeWidth={2.2} />}{ty}
+            </button>
+          ))}
+        </div>
+        <button type="button" onClick={onExpand} style={{ marginLeft: "auto", background: "none", border: "none", color: T.subtext, fontSize: 12.5, fontWeight: 600, cursor: "pointer", textDecoration: "underline", textUnderlineOffset: 3, textDecorationColor: T.border }}>
+          Write a full thesis
+        </button>
+        <button type="button" onClick={submit} disabled={disabled} style={{ padding: "8px 22px", background: T.text, color: T.bg, border: "none", borderRadius: R.sm, fontSize: 13.5, fontWeight: 700, cursor: disabled ? "not-allowed" : "pointer", opacity: disabled ? 0.4 : 1, transition: `opacity ${MOTION.fast}` }}>
+          {busy ? "Posting…" : "Post"}
+        </button>
+      </div>
+      {err && <div style={{ marginTop: 10, display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, color: T.red }}><Icon name="alert" size={12} color={T.red} />{err}</div>}
+    </div>
+  );
+}
+
+function DailyPrompt({ T, onPick }) {
+  const prompts = useMemo(todaysPrompts, []);
+  return (
+    <div style={{ marginBottom: 22 }}>
+      <div style={{ fontSize: 13, fontWeight: 600, color: T.subtext, marginBottom: 10 }}>Today's questions. Tap one to answer it.</div>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        {prompts.map(p => (
+          <button key={p} type="button" onClick={() => onPick(p)}
+            style={{ textAlign: "left", padding: "8px 15px", background: T.surface, border: `1px solid ${T.border}`, borderRadius: R.pill, color: T.text, fontSize: 13, fontWeight: 500, cursor: "pointer", transition: `border-color ${MOTION.fast}, background ${MOTION.fast}` }}
+            onMouseEnter={e => { e.currentTarget.style.borderColor = T.borderStrong; e.currentTarget.style.background = T.mutedFill; }}
+            onMouseLeave={e => { e.currentTarget.style.borderColor = T.border; e.currentTarget.style.background = T.surface; }}>
+            {p}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function ActivityStrip({ threads, T }) {
+  const s = useMemo(() => {
+    const cutoff = Date.now() - 86400000;
+    const recent = threads.filter(t => new Date(t.created_at).getTime() > cutoff);
+    return {
+      posts: recent.length,
+      people: new Set(recent.map(t => t.author_id)).size,
+      replies: threads.reduce((n, t) => n + (t.reply_count || 0), 0),
+    };
+  }, [threads]);
+  const Item = ({ v, l }) => (
+    <div style={{ display: "flex", alignItems: "baseline", gap: 7 }}>
+      <span style={{ fontSize: 20, fontWeight: 600, color: T.text, fontFamily: "'IBM Plex Mono', monospace", letterSpacing: "-0.02em" }}>{v}</span>
+      <span style={{ fontSize: 13, color: T.muted }}>{l}</span>
+    </div>
+  );
+  return (
+    <div style={{ display: "flex", gap: 28, alignItems: "center", flexWrap: "wrap" }}>
+      <Item v={s.posts} l="new theses today" />
+      <Item v={s.people} l="people posting" />
+      <Item v={s.replies} l="replies in total" />
+    </div>
+  );
+}
+
+function FeedEmptyState({ T, session, onStart, onLoginRequired, filter }) {
+  const copy = filter === "saved" ? ["Nothing saved yet", "Tap the bookmark on any thesis to keep it here.", "Browse theses"]
+    : filter === "mine" ? ["You haven't posted yet", "Share a quick take. It takes ten seconds.", "Post your first take"]
+    : ["Be the first to start the discussion", "Pick a stock you follow and say why you like or dislike it.", "Post your first take"];
+  return (
+    <div style={{ textAlign: "center", padding: "64px 24px", background: T.surface, border: `1px dashed ${T.borderStrong}`, borderRadius: R.xl }}>
+      <div style={{ display: "inline-flex", width: 48, height: 48, alignItems: "center", justifyContent: "center", borderRadius: "50%", background: T.mutedFill, marginBottom: 16 }}>
+        <Icon name="pulse" size={20} color={T.muted} strokeWidth={1.7} />
+      </div>
+      <div style={{ fontFamily: SERIF, fontSize: 20, fontWeight: 700, color: T.text, marginBottom: 6, letterSpacing: "-0.01em" }}>{copy[0]}</div>
+      <div style={{ fontSize: 14, color: T.muted, marginBottom: 20 }}>{copy[1]}</div>
+      {filter !== "saved" && (
+        <button onClick={session ? onStart : onLoginRequired} style={{ padding: "10px 24px", background: T.text, color: T.bg, border: "none", borderRadius: R.sm, fontSize: 14, fontWeight: 700, cursor: "pointer" }}>
+          {copy[2]}
+        </button>
+      )}
     </div>
   );
 }
@@ -775,89 +1036,83 @@ const ThreadCard = memo(function ThreadCard({ thread, onClick, session, userVote
   const [hov, setHov] = useState(false);
   const myVote = userVotes?.[thread.id] ?? 0;
   const images = (thread.media_urls || []).filter(m => m.type === "image");
-  const bodyPreview = stripMarkdown(thread.body).slice(0, isMobile ? 100 : 160) + (thread.body?.length > (isMobile ? 100 : 160) ? "…" : "");
+  const bodyPreview = stripMarkdown(thread.body);
   const railColor = (TAG_META[thread.thesis_type] || {}).color || T.border;
   const metrics = [
     thread.target_price ? { icon: "target", label: "Target", value: `₹${Number(thread.target_price).toLocaleString("en-IN")}` } : null,
     thread.expected_cagr ? { icon: "trendUp", label: "Exp. CAGR", value: `${thread.expected_cagr}%`, color: T.green } : null,
     thread.time_horizon ? { icon: "clock", label: "Horizon", value: thread.time_horizon } : null,
   ].filter(Boolean);
+  const clamp = (n) => ({ display: "-webkit-box", WebkitLineClamp: n, WebkitBoxOrient: "vertical", overflow: "hidden" });
 
   return (
-    <div
+    <article
       onClick={onClick}
       onMouseEnter={() => setHov(true)}
       onMouseLeave={() => setHov(false)}
       style={{
         cursor: "pointer", background: T.surface, display: "flex", flexDirection: "column",
         border: `1px solid ${hov ? T.borderStrong : T.border}`,
-        borderRadius: isMobile ? 12 : 14, marginBottom: 12,
+        borderRadius: isMobile ? R.lg : R.xl, marginBottom: 14, overflow: "hidden",
         transition: `border-color ${MOTION.base}, box-shadow ${MOTION.base}, transform ${MOTION.base}`,
         boxShadow: hov ? elevate(T, 2) : elevate(T, 1),
         transform: hov ? "translateY(-1px)" : "translateY(0)",
-        overflow: "hidden",
         fontFamily: "'IBM Plex Sans', sans-serif",
       }}
     >
-      {/* Thin top hairline in the thesis color — a quiet signal, not a highlighter stripe */}
-      <div style={{ height: 2, flexShrink: 0, background: withAlpha(railColor, 0.55) }} />
+      <div style={{ height: 2, flexShrink: 0, background: `linear-gradient(90deg, ${withAlpha(railColor, 0.75)}, ${withAlpha(railColor, 0)} 75%)` }} />
 
-      <div style={{ flex: 1, minWidth: 0, padding: isMobile ? "14px 16px" : "18px 22px" }}>
-        {/* Top row: instrument + classification strip */}
-        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
+      <div style={{ flex: 1, minWidth: 0, padding: isMobile ? "16px 18px" : "20px 26px 18px" }}>
+        {/* Classification row */}
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 14, flexWrap: "wrap" }}>
           {thread.ticker && <TickerBadge ticker={thread.ticker} T={T} onTickerClick={onTickerClick} />}
-          {thread.thesis_type && <ThesisTypeBadge type={thread.thesis_type} T={T} />}
-          {(thread.tags || []).slice(0, 2).map(tag => {
-            const tm = TAG_META[tag] || {};
-            return <span key={tag} style={{ fontSize: 9, fontWeight: 700, color: T.muted, borderRadius: 4, padding: "3px 8px", border: `1px solid ${T.border}`, letterSpacing: "0.03em" }}>{tag}</span>;
-          })}
+          {thread.thesis_type && <ThesisTypeBadge type={thread.thesis_type} T={T} compact />}
+          {(thread.tags || []).slice(0, 2).map(tag => (
+            <span key={tag} style={{ fontSize: 12, fontWeight: 500, color: T.muted }}>#{tag.toLowerCase()}</span>
+          ))}
           {thread.is_pinned && (
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 4, marginLeft: "auto", fontSize: 9, fontWeight: 800, color: T.muted, letterSpacing: "0.08em", textTransform: "uppercase" }}>
-              <Icon name="pin" size={10} color={T.muted} /> Pinned
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 5, marginLeft: "auto", fontSize: 12, fontWeight: 600, color: T.muted }}>
+              <Icon name="pin" size={11} color={T.muted} /> Pinned
             </span>
           )}
         </div>
 
-        {/* Main content row */}
-        <div style={{ display: "flex", gap: 14, alignItems: "flex-start" }}>
+        <div style={{ display: "flex", gap: 18, alignItems: "flex-start" }}>
           <div style={{ flex: 1, minWidth: 0 }}>
-            {/* Title */}
-            <div style={{ fontSize: isMobile ? 15 : 16.5, fontWeight: 700, color: T.text, marginBottom: 7, lineHeight: 1.35, letterSpacing: "-0.015em" }}>{thread.title}</div>
+            <h2 style={{ margin: "0 0 10px", fontFamily: SERIF, fontSize: isMobile ? 18 : 20.5, fontWeight: 700, color: T.text, lineHeight: 1.32, letterSpacing: "-0.012em" }}>{thread.title}</h2>
 
-            {/* Structured preview: Bull vs Bear, framed as a two-column research panel */}
             {thread.bull_case ? (
-              <div style={{ display: "flex", flexDirection: isMobile ? "column" : "row", border: `1px solid ${T.border}`, borderRadius: 9, overflow: "hidden", marginBottom: metrics.length ? 10 : 3 }}>
-                <div style={{ flex: 1, minWidth: 0, padding: "10px 13px", borderLeft: `2px solid ${T.green}` }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 9, fontWeight: 800, color: T.green, letterSpacing: "0.07em", textTransform: "uppercase", marginBottom: 4 }}>
-                    <Icon name="trendUp" size={10} color={T.green} strokeWidth={2.2} /> Bull case
+              <div style={{ display: "flex", flexDirection: isMobile ? "column" : "row", border: `1px solid ${T.border}`, borderRadius: R.md, overflow: "hidden", background: T.bg }}>
+                <div style={{ flex: 1, minWidth: 0, padding: "12px 15px", background: withAlpha(T.green, 0.04), boxShadow: `inset 2px 0 0 ${T.green}` }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12, fontWeight: 700, color: T.green, marginBottom: 5 }}>
+                    <Icon name="trendUp" size={11} color={T.green} strokeWidth={2.3} /> Bull case
                   </div>
-                  <div style={{ fontSize: 12.5, color: T.subtext, lineHeight: 1.55 }}>{stripMarkdown(thread.bull_case).slice(0, 90)}…</div>
+                  <div style={{ fontSize: 13, color: T.subtext, lineHeight: 1.6, ...clamp(3) }}>{stripMarkdown(thread.bull_case)}</div>
                 </div>
                 {thread.bear_case && (
                   <>
                     <div style={{ width: isMobile ? "100%" : 1, height: isMobile ? 1 : "auto", background: T.border }} />
-                    <div style={{ flex: 1, minWidth: 0, padding: "10px 13px", borderLeft: isMobile ? "none" : `2px solid ${T.red}` }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 9, fontWeight: 800, color: T.red, letterSpacing: "0.07em", textTransform: "uppercase", marginBottom: 4 }}>
-                        <Icon name="trendDown" size={10} color={T.red} strokeWidth={2.2} /> Bear case
+                    <div style={{ flex: 1, minWidth: 0, padding: "12px 15px", background: withAlpha(T.red, 0.035), boxShadow: isMobile ? "none" : `inset 2px 0 0 ${T.red}` }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12, fontWeight: 700, color: T.red, marginBottom: 5 }}>
+                        <Icon name="trendDown" size={11} color={T.red} strokeWidth={2.3} /> Bear case
                       </div>
-                      <div style={{ fontSize: 12.5, color: T.subtext, lineHeight: 1.55 }}>{stripMarkdown(thread.bear_case).slice(0, 90)}…</div>
+                      <div style={{ fontSize: 13, color: T.subtext, lineHeight: 1.6, ...clamp(3) }}>{stripMarkdown(thread.bear_case)}</div>
                     </div>
                   </>
                 )}
               </div>
             ) : (
-              <div style={{ fontSize: 13, color: T.subtext, lineHeight: 1.6, marginBottom: metrics.length ? 10 : 3 }}>{bodyPreview}</div>
+              <div style={{ fontSize: 14, color: T.subtext, lineHeight: 1.65, ...clamp(3) }}>{bodyPreview}</div>
             )}
 
-            {/* Metric strip — Target / CAGR / Horizon as a quote-box, not loose chips */}
             {metrics.length > 0 && (
-              <div style={{ display: "flex", border: `1px solid ${T.border}`, borderRadius: 9, overflow: "hidden", width: "fit-content", maxWidth: "100%" }}>
+              <div style={{ display: "flex", flexWrap: "wrap", marginTop: 14 }}>
                 {metrics.map((m, i) => (
-                  <div key={m.label} style={{ display: "flex", flexDirection: "column", gap: 2, padding: "7px 15px", borderLeft: i > 0 ? `1px solid ${T.border}` : "none" }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 9, color: T.muted, fontWeight: 700, letterSpacing: "0.05em", textTransform: "uppercase" }}>
-                      <Icon name={m.icon} size={10} color={T.muted} /> {m.label}
+                  <div key={m.label} style={{ display: "flex", flexDirection: "column", gap: 3, padding: i === 0 ? "0 18px 0 0" : "0 18px", borderLeft: i > 0 ? `1px solid ${T.border}` : "none" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12, color: T.muted, fontWeight: 500 }}>
+                      <Icon name={m.icon} size={11} color={T.muted} /> {m.label}
                     </div>
-                    <div style={{ fontSize: 13, fontWeight: 700, color: m.color || T.text, fontFamily: "'IBM Plex Mono', monospace" }}>{m.value}</div>
+                    <div style={{ fontSize: 14.5, fontWeight: 600, color: m.color || T.text, fontFamily: "'IBM Plex Mono', monospace", letterSpacing: "-0.01em" }}>{m.value}</div>
                   </div>
                 ))}
               </div>
@@ -865,18 +1120,19 @@ const ThreadCard = memo(function ThreadCard({ thread, onClick, session, userVote
           </div>
 
           {images.length > 0 && !isMobile && (
-            <img src={images[0].url} alt="" style={{ width: 92, height: 70, borderRadius: 8, objectFit: "cover", border: `1px solid ${T.border}`, flexShrink: 0 }} />
+            <img src={images[0].url} alt="" style={{ width: 112, height: 84, borderRadius: R.md, objectFit: "cover", border: `1px solid ${T.border}`, flexShrink: 0 }} />
           )}
         </div>
 
         {/* Footer */}
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 15, paddingTop: 13, borderTop: `1px solid ${T.borderSubtle}` }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 9, minWidth: 0 }}>
-            <Avatar name={thread.author_display_name} size={22} T={T} />
-            <span style={{ fontSize: 12.5, fontWeight: 600, color: T.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{thread.author_display_name || "Anon"}</span>
-            <span style={{ fontSize: 11, color: T.muted, flexShrink: 0 }}>· {timeAgo(thread.created_at)}</span>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginTop: 18, paddingTop: 14, borderTop: `1px solid ${T.borderSubtle}`, flexWrap: "wrap" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+            <Avatar name={thread.author_display_name} size={26} T={T} />
+            <span style={{ fontSize: 13, fontWeight: 600, color: T.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{thread.author_display_name || "Anon"}</span>
+            <span style={{ fontSize: 12.5, color: T.muted, flexShrink: 0 }}>{timeAgo(thread.created_at)}</span>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
+            <NeedsTake thread={thread} T={T} />
             <div onClick={e => e.stopPropagation()}>
               <VoteButton upvotes={thread.upvotes} downvotes={thread.downvotes} userVote={myVote} onVote={session ? (v) => onVote(thread.id, "thread", v) : null} onLoginRequired={onLoginRequired} T={T} compact />
             </div>
@@ -888,7 +1144,7 @@ const ThreadCard = memo(function ThreadCard({ thread, onClick, session, userVote
           </div>
         </div>
       </div>
-    </div>
+    </article>
   );
 });
 
@@ -996,7 +1252,7 @@ function ReplyComposer({ threadId, parentReplyId, parentAuthor, session, onSubmi
 
   return (
     <div style={{ fontFamily: "'IBM Plex Sans', sans-serif", position: "relative" }}>
-      <div style={{ border: `1px solid ${withAlpha(T.accent, 0.2)}`, borderRadius: 12, overflow: "visible", background: T.surface, position: "relative" }}>
+      <div onFocusCapture={e => { e.currentTarget.style.borderColor = withAlpha(T.accent, 0.5); e.currentTarget.style.boxShadow = `0 0 0 3px ${withAlpha(T.accent, 0.1)}`; }} onBlurCapture={e => { e.currentTarget.style.borderColor = T.border; e.currentTarget.style.boxShadow = "none"; }} style={{ border: `1px solid ${T.border}`, borderRadius: R.lg, overflow: "visible", background: T.surface, position: "relative", transition: `border-color ${MOTION.fast}, box-shadow ${MOTION.fast}` }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "4px 6px 4px 0", borderRadius: "12px 12px 0 0", overflow: "hidden" }}>
           <MarkdownToolbar textareaRef={textRef} value={body} onChange={setBody} T={T} />
           <div style={{ display: "flex", background: T.mutedFill, borderRadius: 6, padding: 2, marginRight: 8 }}>
@@ -1043,13 +1299,13 @@ function ReplyComposer({ threadId, parentReplyId, parentAuthor, session, onSubmi
       <MediaPreview items={mediaItems} T={T} />
       {participants.length > 0 && !mentionOpen && !previewMode && (
         <div style={{ marginTop: 6, fontSize: 11, color: T.muted }}>
-          💡 Type <span style={{ fontWeight: 700, color: T.accent }}>@</span> to mention a participant
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><Icon name="bulb" size={12} color={T.muted} /> Type <span style={{ fontWeight: 700, color: T.accent }}>@</span> to mention a participant</span>
         </div>
       )}
       <div style={{ display: "flex", gap: 8, marginTop: 10, justifyContent: "flex-end", alignItems: "center" }}>
-        {error && <span style={{ fontSize: 12, color: T.red, flex: 1 }}>⚠ {error}</span>}
+        {error && <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, color: T.red, flex: 1 }}><Icon name="alert" size={12} color={T.red} />{error}</span>}
         {onCancel && <button onClick={onCancel} type="button" style={{ padding: "8px 16px", background: "none", border: `1px solid ${withAlpha(T.text, 0.12)}`, borderRadius: 8, color: T.subtext, cursor: "pointer", fontSize: 13, fontWeight: 600 }}>Cancel</button>}
-        <button onClick={submit} disabled={submitting || !body.trim()} type="button" style={{ padding: "9px 24px", background: T.accent, color: "#fff", border: "none", borderRadius: 8, cursor: submitting || !body.trim() ? "not-allowed" : "pointer", fontSize: 13, fontWeight: 800, opacity: submitting || !body.trim() ? 0.5 : 1 }}>
+        <button onClick={submit} disabled={submitting || !body.trim()} type="button" style={{ padding: "9px 24px", background: T.text, color: T.bg, border: "none", borderRadius: R.sm, cursor: submitting || !body.trim() ? "not-allowed" : "pointer", fontSize: 13.5, fontWeight: 700, opacity: submitting || !body.trim() ? 0.4 : 1 }}>
           {submitting ? "Posting…" : "Post Reply"}
         </button>
       </div>
@@ -1058,7 +1314,18 @@ function ReplyComposer({ threadId, parentReplyId, parentAuthor, session, onSubmi
 }
 
 // ─── Reply Card ───────────────────────────────────────────────────────────────
-const ReplyCard = memo(function ReplyCard({ reply, threadId, depth = 0, session, userVotes, onVote, onLoginRequired, onReplyPosted, onReplyDeleted, onReplyUpdated, T, isMobile = false, postIndex, totalPosts, refCallback }) {
+const GhostAction = ({ icon, label, onClick, color, T, disabled }) => (
+  <button
+    onClick={onClick} disabled={disabled}
+    onMouseEnter={e => { e.currentTarget.style.background = withAlpha(color || T.text, 0.07); }}
+    onMouseLeave={e => { e.currentTarget.style.background = "transparent"; }}
+    style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "5px 10px", background: "transparent", border: "none", borderRadius: R.sm, cursor: "pointer", color: color || T.subtext, fontSize: 12.5, fontWeight: 600, transition: `background ${MOTION.fast}` }}
+  >
+    <Icon name={icon} size={12} color="currentColor" strokeWidth={1.9} /> {label}
+  </button>
+);
+
+const ReplyCard = memo(function ReplyCard({ reply, threadId, depth = 0, session, userVotes, onVote, onLoginRequired, onReplyPosted, onReplyDeleted, onReplyUpdated, T, isMobile = false, postIndex, totalPosts, refCallback, opAuthorId }) {
   const getToken = useToken();
   const [showComposer, setShowComposer] = useState(false);
   const [hov, setHov] = useState(false);
@@ -1071,6 +1338,7 @@ const ReplyCard = memo(function ReplyCard({ reply, threadId, depth = 0, session,
   const editRef = useRef();
   const myVote = userVotes?.[reply.id] ?? 0;
   const isOwner = session?.user?.id && reply.author_id === session.user.id;
+  const isOp = opAuthorId && reply.author_id === opAuthorId;
 
   const handleDelete = async () => {
     setDeleting(true);
@@ -1095,81 +1363,75 @@ const ReplyCard = memo(function ReplyCard({ reply, threadId, depth = 0, session,
     finally { setEditSaving(false); }
   };
 
-  return (
-    <div ref={refCallback} data-post-index={postIndex} style={{ marginLeft: depth > 0 ? (isMobile ? 16 : 32) : 0, position: "relative", fontFamily: "'IBM Plex Sans', sans-serif" }}>
-      {depth > 0 && <div style={{ position: "absolute", left: isMobile ? -10 : -18, top: 0, bottom: 0, width: 2, background: `linear-gradient(to bottom, ${withAlpha(T.accent, 0.2)}, ${withAlpha(T.accent, 0.03)})`, borderRadius: 2 }} />}
-      <div onMouseEnter={() => setHov(true)} onMouseLeave={() => setHov(false)} style={{ background: T.surface, border: `1px solid ${hov ? withAlpha(T.accent, 0.18) : withAlpha(T.text, 0.06)}`, borderRadius: isMobile ? 14 : 16, padding: isMobile ? "16px" : "20px 24px", transition: "border-color 0.15s, box-shadow 0.15s", boxShadow: hov ? `0 4px 20px ${withAlpha(T.accent, 0.06)}` : "none", position: "relative", overflow: "hidden" }}>
-        <div style={{ position: "absolute", top: 0, left: 0, right: 0, height: 2, background: hov ? `linear-gradient(90deg, ${T.accent}, transparent)` : "transparent", transition: "background 0.2s" }} />
+  const indent = isMobile ? 14 : 28;
 
+  return (
+    <div ref={refCallback} data-post-index={postIndex} style={{ marginLeft: depth > 0 ? indent : 0, position: "relative", fontFamily: "'IBM Plex Sans', sans-serif" }}>
+      {depth > 0 && <div style={{ position: "absolute", left: -(indent / 2), top: -10, bottom: 18, width: 1.5, background: T.border, borderRadius: 2 }} />}
+      <div
+        onMouseEnter={() => setHov(true)} onMouseLeave={() => setHov(false)}
+        style={{ background: T.surface, border: `1px solid ${hov ? T.borderStrong : T.border}`, borderRadius: isMobile ? R.lg : R.xl, padding: isMobile ? "16px 18px" : "20px 24px", transition: `border-color ${MOTION.base}, box-shadow ${MOTION.base}`, boxShadow: hov ? elevate(T, 1) : "none" }}
+      >
         {/* Header */}
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 12 }}>
-          <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-            <Avatar name={reply.author_display_name} size={isMobile ? 28 : 32} T={T} />
-            <div>
-              <div style={{ fontSize: isMobile ? 13 : 14, fontWeight: 700, color: T.text }}>{reply.author_display_name || "Anon"}</div>
-              <div style={{ fontSize: 11, color: T.muted }}>{timeAgo(reply.created_at)}{postIndex != null ? ` · #${postIndex}/${totalPosts}` : ""}</div>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, marginBottom: 12 }}>
+          <div style={{ display: "flex", gap: 11, alignItems: "center", minWidth: 0 }}>
+            <Avatar name={reply.author_display_name} size={isMobile ? 30 : 34} T={T} />
+            <div style={{ minWidth: 0 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span style={{ fontSize: 14, fontWeight: 600, color: T.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{reply.author_display_name || "Anon"}</span>
+                {isOp && <span style={{ fontSize: 11, fontWeight: 600, color: T.accent, background: withAlpha(T.accent, 0.1), padding: "1px 8px", borderRadius: R.pill }}>Author</span>}
+              </div>
+              <div style={{ fontSize: 12, color: T.muted, marginTop: 1 }}>{timeAgo(reply.created_at)}</div>
             </div>
           </div>
-          {isOwner && !editing && (
-            confirmDelete
-              ? <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                  <span style={{ fontSize: 11, color: T.muted }}>Delete this reply?</span>
-                  <button onClick={handleDelete} disabled={deleting} style={{ padding: "5px 12px", background: T.red, color: "#fff", border: "none", borderRadius: 7, fontSize: 12, fontWeight: 800, cursor: "pointer" }}>{deleting ? "…" : "Delete"}</button>
-                  <button onClick={() => setConfirmDelete(false)} style={{ padding: "5px 10px", background: "none", border: `1px solid ${withAlpha(T.text, 0.1)}`, borderRadius: 7, fontSize: 12, color: T.subtext, cursor: "pointer" }}>Cancel</button>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+            {isOwner && !editing && (confirmDelete
+              ? <>
+                  <span style={{ fontSize: 12, color: T.muted }}>Delete this reply?</span>
+                  <button onClick={handleDelete} disabled={deleting} style={{ padding: "5px 12px", background: T.red, color: "#fff", border: "none", borderRadius: R.sm, fontSize: 12, fontWeight: 700, cursor: "pointer" }}>{deleting ? "…" : "Delete"}</button>
+                  <button onClick={() => setConfirmDelete(false)} style={{ padding: "5px 10px", background: "none", border: `1px solid ${T.border}`, borderRadius: R.sm, fontSize: 12, fontWeight: 600, color: T.subtext, cursor: "pointer" }}>Cancel</button>
+                </>
+              : <div style={{ display: "flex", gap: 2, opacity: hov || isMobile ? 1 : 0.55, transition: `opacity ${MOTION.fast}` }}>
+                  <GhostAction icon="edit" label="Edit" T={T} onClick={() => { setEditing(true); setEditBody(reply.body); }} />
+                  <GhostAction icon="trash" label="Delete" T={T} color={T.red} onClick={() => setConfirmDelete(true)} />
                 </div>
-              : <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                  <button
-                    onClick={() => { setEditing(true); setEditBody(reply.body); }}
-                    style={{ display: "flex", alignItems: "center", gap: 5, padding: "5px 11px", background: T.mutedFill, border: `1px solid ${withAlpha(T.text, 0.1)}`, borderRadius: 7, cursor: "pointer", color: T.subtext, fontSize: 12, fontWeight: 600 }}
-                  >
-                    <Icon name="edit" size={11} color={T.subtext} strokeWidth={1.8} /> Edit
-                  </button>
-                  <button
-                    onClick={() => setConfirmDelete(true)}
-                    style={{ display: "flex", alignItems: "center", gap: 5, padding: "5px 11px", background: withAlpha(T.red, 0.07), border: `1px solid ${withAlpha(T.red, 0.18)}`, borderRadius: 7, cursor: "pointer", color: T.red, fontSize: 12, fontWeight: 600 }}
-                  >
-                    🗑 Delete
-                  </button>
-                </div>
-          )}
+            )}
+            {postIndex != null && <span style={{ fontSize: 12, color: T.muted, fontFamily: "'IBM Plex Mono', monospace" }}>#{postIndex}</span>}
+          </div>
         </div>
 
-        {/* Body or Edit mode */}
+        {/* Body or edit mode */}
         {editing ? (
           <div style={{ marginBottom: 12 }}>
             <textarea
-              ref={editRef}
-              value={editBody}
-              onChange={e => setEditBody(e.target.value)}
-              style={{ width: "100%", minHeight: 100, border: `1px solid ${withAlpha(T.accent, 0.3)}`, borderRadius: 10, padding: "10px 14px", fontSize: 14, color: T.text, background: T.mutedFill, resize: "vertical", fontFamily: "inherit", lineHeight: 1.7, outline: "none", boxSizing: "border-box" }}
+              ref={editRef} value={editBody} onChange={e => setEditBody(e.target.value)}
+              style={{ width: "100%", minHeight: 110, border: `1px solid ${withAlpha(T.accent, 0.4)}`, borderRadius: R.md, padding: "12px 14px", fontSize: 14.5, color: T.text, background: T.bg, resize: "vertical", fontFamily: "inherit", lineHeight: 1.7, outline: "none", boxSizing: "border-box" }}
             />
-            {editError && <div style={{ fontSize: 12, color: T.red, marginTop: 4 }}>⚠ {editError}</div>}
-            <div style={{ display: "flex", gap: 8, marginTop: 8, justifyContent: "flex-end" }}>
-              <button onClick={() => { setEditing(false); setEditError(""); }} style={{ padding: "7px 14px", background: "none", border: `1px solid ${withAlpha(T.text, 0.12)}`, borderRadius: 8, color: T.subtext, cursor: "pointer", fontSize: 13, fontWeight: 600 }}>Cancel</button>
-              <button onClick={handleEditSave} disabled={editSaving || !editBody.trim()} style={{ padding: "7px 18px", background: T.accent, color: "#fff", border: "none", borderRadius: 8, cursor: editSaving ? "not-allowed" : "pointer", fontSize: 13, fontWeight: 800, opacity: editSaving ? 0.6 : 1 }}>{editSaving ? "Saving…" : "Save"}</button>
+            {editError && <div style={{ fontSize: 12.5, color: T.red, marginTop: 6 }}>{editError}</div>}
+            <div style={{ display: "flex", gap: 8, marginTop: 10, justifyContent: "flex-end" }}>
+              <button onClick={() => { setEditing(false); setEditError(""); }} style={{ padding: "8px 16px", background: "none", border: `1px solid ${T.border}`, borderRadius: R.sm, color: T.subtext, cursor: "pointer", fontSize: 13, fontWeight: 600 }}>Cancel</button>
+              <button onClick={handleEditSave} disabled={editSaving || !editBody.trim()} style={{ padding: "8px 20px", background: T.text, color: T.bg, border: "none", borderRadius: R.sm, cursor: editSaving ? "not-allowed" : "pointer", fontSize: 13, fontWeight: 700, opacity: editSaving ? 0.6 : 1 }}>{editSaving ? "Saving…" : "Save"}</button>
             </div>
           </div>
         ) : (
           <>
-            <div style={{ fontSize: isMobile ? 13 : 14, color: T.text, lineHeight: 1.7, opacity: 0.9 }} dangerouslySetInnerHTML={{ __html: renderMarkdown(reply.body) }} />
+            <div dangerouslySetInnerHTML={{ __html: renderMarkdown(reply.body) }} />
             <MediaPreview items={reply.media_urls || []} T={T} />
           </>
         )}
 
         {/* Footer */}
         {!editing && (
-          <div style={{ display: "flex", alignItems: "center", gap: 14, marginTop: 14, paddingTop: 12, borderTop: `1px solid ${withAlpha(T.text, 0.05)}` }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 16 }}>
             <VoteButton upvotes={reply.upvotes} downvotes={reply.downvotes} userVote={myVote} onVote={session ? (v) => onVote(reply.id, "reply", v) : null} onLoginRequired={onLoginRequired} T={T} compact />
             {depth < 4 && session && (
-              <button onClick={() => setShowComposer(!showComposer)} style={{ background: "none", border: "none", color: showComposer ? T.accent : T.subtext, cursor: "pointer", fontSize: 12, fontWeight: 700, padding: "4px 8px", borderRadius: 6, display: "flex", alignItems: "center", gap: 5 }}>
-                ↩ Reply
-              </button>
+              <GhostAction icon="reply" label="Reply" T={T} color={showComposer ? T.accent : undefined} onClick={() => setShowComposer(!showComposer)} />
             )}
           </div>
         )}
 
         {showComposer && !editing && (
-          <div style={{ marginTop: 14, paddingTop: 14, borderTop: `1px solid ${withAlpha(T.text, 0.06)}` }}>
+          <div style={{ marginTop: 16, paddingTop: 16, borderTop: `1px solid ${T.borderSubtle}` }}>
             <ReplyComposer threadId={threadId} parentReplyId={reply.id} parentAuthor={reply.author_display_name} session={session} T={T} isMobile={isMobile} onSubmitted={() => { setShowComposer(false); onReplyPosted?.(); }} onCancel={() => setShowComposer(false)} />
           </div>
         )}
@@ -1181,7 +1443,7 @@ const ReplyCard = memo(function ReplyCard({ reply, threadId, depth = 0, session,
             reply={child} threadId={threadId} depth={depth + 1} session={session}
             userVotes={userVotes} onVote={onVote} onLoginRequired={onLoginRequired}
             onReplyPosted={onReplyPosted} onReplyDeleted={onReplyDeleted} onReplyUpdated={onReplyUpdated}
-            T={T} isMobile={isMobile}
+            T={T} isMobile={isMobile} opAuthorId={opAuthorId}
           />
         </div>
       ))}
@@ -1466,9 +1728,282 @@ function ThreadComposer({ session, T, onClose, onPosted }) {
   );
 }
 
+// ─── Case card (bull / bear / risks) ──────────────────────────────────────────
+function CaseCard({ id, title, icon, color, text, T, span }) {
+  return (
+    <div id={id} style={{ gridColumn: span ? "1 / -1" : "auto", background: withAlpha(color, 0.04), border: `1px solid ${T.border}`, boxShadow: `inset 3px 0 0 ${color}`, borderRadius: R.md, padding: "18px 22px" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10, fontSize: 14, fontWeight: 700, color }}>
+        <Icon name={icon} size={13} color={color} strokeWidth={2.3} />{title}
+      </div>
+      <div dangerouslySetInnerHTML={{ __html: renderMarkdown(text) }} />
+    </div>
+  );
+}
+
+// ─── Thesis article ───────────────────────────────────────────────────────────
+function ThesisArticle({ thread, T, isMobile, onTickerClick, myVote, onVote, onToggleBookmark, onLoginRequired, session }) {
+  const railColor = (TAG_META[thread.thesis_type] || {}).color || T.accent;
+  const words = [thread.body, thread.bull_case, thread.bear_case, thread.risks].join(" ").split(/\s+/).filter(Boolean).length;
+  const mins = Math.max(1, Math.round(words / 210));
+  const pad = isMobile ? "0 20px" : "0 56px";
+  const metrics = [
+    thread.target_price ? { icon: "target", label: "Target price", value: `₹${Number(thread.target_price).toLocaleString("en-IN")}` } : null,
+    thread.time_horizon ? { icon: "clock", label: "Time horizon", value: thread.time_horizon } : null,
+    thread.expected_cagr ? { icon: "trendUp", label: "Expected CAGR", value: `~${thread.expected_cagr}%`, color: T.green } : null,
+  ].filter(Boolean);
+  const hasCases = thread.bull_case || thread.bear_case || thread.risks;
+
+  return (
+    <article
+      style={{
+        background: T.surface, border: `1px solid ${T.border}`, borderRadius: R.xxl, boxShadow: elevate(T, 2),
+        overflow: "hidden", marginBottom: 20, fontFamily: "'IBM Plex Sans', sans-serif",
+      }}
+    >
+      <div style={{ height: 3, background: `linear-gradient(90deg, ${withAlpha(railColor, 0.8)}, ${withAlpha(railColor, 0)} 80%)` }} />
+
+      <header style={{ padding: isMobile ? "24px 20px 0" : "44px 56px 0" }}>
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+          {thread.ticker && <TickerBadge ticker={thread.ticker} T={T} onTickerClick={onTickerClick} size="lg" />}
+          {thread.thesis_type && <ThesisTypeBadge type={thread.thesis_type} T={T} />}
+          {(thread.tags || []).map(tag => (
+            <span key={tag} style={{ fontSize: 12.5, fontWeight: 500, color: T.muted }}>#{tag.toLowerCase()}</span>
+          ))}
+        </div>
+        <h1 style={{ margin: "22px 0 24px", fontSize: isMobile ? 27 : 38, lineHeight: 1.18, fontWeight: 700, letterSpacing: "-0.024em", color: T.text, fontFamily: SERIF }}>
+          {thread.title}
+        </h1>
+        <div style={{ display: "flex", alignItems: "center", gap: 12, paddingBottom: 26 }}>
+          <Avatar name={thread.author_display_name} size={40} T={T} />
+          <div>
+            <div style={{ fontSize: 14.5, fontWeight: 600, color: T.text }}>{thread.author_display_name || "Anonymous"}</div>
+            <div style={{ fontSize: 13, color: T.muted, marginTop: 1 }}>{timeAgo(thread.created_at)}, {mins} min read</div>
+          </div>
+        </div>
+      </header>
+
+      {metrics.length > 0 && (
+        <div style={{ padding: pad, marginBottom: 8 }}>
+          <div style={{ display: "grid", gridTemplateColumns: `repeat(${isMobile ? 1 : metrics.length}, 1fr)`, border: `1px solid ${T.border}`, borderRadius: R.lg, overflow: "hidden", background: T.bg }}>
+            {metrics.map((m, i) => (
+              <div key={m.label} style={{ padding: "16px 22px", borderLeft: !isMobile && i > 0 ? `1px solid ${T.border}` : "none", borderTop: isMobile && i > 0 ? `1px solid ${T.border}` : "none" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: T.muted, marginBottom: 6 }}>
+                  <Icon name={m.icon} size={12} color={T.muted} /> {m.label}
+                </div>
+                <div style={{ fontSize: 25, fontWeight: 600, color: m.color || T.text, fontFamily: "'IBM Plex Mono', monospace", letterSpacing: "-0.025em" }}>{m.value}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div style={{ padding: isMobile ? "24px 20px 8px" : "32px 56px 8px" }}>
+        <div dangerouslySetInnerHTML={{ __html: renderMarkdown(thread.body, { article: true }) }} />
+        <MediaPreview items={thread.media_urls || []} T={T} />
+      </div>
+
+      {hasCases && (
+        <section id="h-cases" style={{ padding: isMobile ? "24px 20px 8px" : "28px 56px 8px", scrollMarginTop: 24 }}>
+          <h2 style={{ margin: "0 0 16px", fontSize: 21, fontWeight: 700, letterSpacing: "-0.015em", color: T.text, fontFamily: SERIF }}>Bull, bear and risks</h2>
+          <div style={{ display: "grid", gridTemplateColumns: isMobile || !(thread.bull_case && thread.bear_case) ? "1fr" : "1fr 1fr", gap: 14 }}>
+            {thread.bull_case && <CaseCard title="Bull case" icon="trendUp" color={T.green} text={thread.bull_case} T={T} />}
+            {thread.bear_case && <CaseCard title="Bear case" icon="trendDown" color={T.red} text={thread.bear_case} T={T} />}
+            {thread.risks && <CaseCard title="Key risks" icon="alert" color={T.amber} text={thread.risks} T={T} span />}
+          </div>
+        </section>
+      )}
+
+      <footer style={{ margin: isMobile ? "24px 20px 0" : "32px 56px 0", padding: "18px 0 24px", borderTop: `1px solid ${T.border}`, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+        <VoteButton upvotes={thread.upvotes} downvotes={thread.downvotes} userVote={myVote} onVote={session ? onVote : null} onLoginRequired={onLoginRequired} T={T} />
+        <BookmarkButton isSaved={!!thread.is_saved} onToggle={session ? onToggleBookmark : null} onLoginRequired={onLoginRequired} T={T} />
+        <div style={{ marginLeft: "auto", display: "flex", gap: 16 }}>
+          <StatPill icon="message" value={thread.reply_count || 0} T={T} />
+          {thread.view_count > 0 && <StatPill icon="eye" value={thread.view_count} T={T} />}
+        </div>
+      </footer>
+    </article>
+  );
+}
+
+// ─── Sticky rail: contents + join-the-discussion nudge (desktop only) ─────────
+function ThesisRail({ thread, replyCount, T, onJoin }) {
+  const heads = useMemo(() => extractHeadings(thread.body), [thread.body]);
+  const items = [
+    ...heads,
+    ...((thread.bull_case || thread.bear_case || thread.risks) ? [{ id: "h-cases", text: "Bull, bear and risks" }] : []),
+    { id: "discussion", text: `Discussion (${replyCount})` },
+  ];
+  const [active, setActive] = useState(items[0]?.id);
+
+  useEffect(() => {
+    const els = items.map(i => document.getElementById(i.id)).filter(Boolean);
+    if (!els.length) return;
+    const io = new IntersectionObserver(entries => {
+      const hit = entries.filter(e => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
+      if (hit) setActive(hit.target.id);
+    }, { rootMargin: "-8% 0px -70% 0px" });
+    els.forEach(e => io.observe(e));
+    return () => io.disconnect();
+  }, [thread.id, items.length]); // eslint-disable-line
+
+  const go = id => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+
+  return (
+    <aside style={{ position: "sticky", top: 24, display: "flex", flexDirection: "column", gap: 16, fontFamily: "'IBM Plex Sans', sans-serif" }}>
+      <nav style={{ background: T.surface, border: `1px solid ${T.border}`, borderRadius: R.lg, padding: "16px 8px 10px", boxShadow: elevate(T, 1) }}>
+        <div style={{ fontSize: 13.5, fontWeight: 700, color: T.text, padding: "0 12px 10px" }}>In this thesis</div>
+        {items.map(it => {
+          const on = active === it.id;
+          return (
+            <button key={it.id} onClick={() => go(it.id)}
+              onMouseEnter={e => { if (!on) e.currentTarget.style.color = T.text; }}
+              onMouseLeave={e => { if (!on) e.currentTarget.style.color = T.muted; }}
+              style={{ display: "block", width: "100%", textAlign: "left", padding: "7px 12px", border: "none", background: "transparent", cursor: "pointer", fontSize: 13, lineHeight: 1.45, color: on ? T.text : T.muted, fontWeight: on ? 600 : 500, borderLeft: `2px solid ${on ? T.accent : "transparent"}`, transition: `color ${MOTION.fast}, border-color ${MOTION.fast}` }}>
+              {it.text}
+            </button>
+          );
+        })}
+      </nav>
+
+      <div style={{ background: T.surface, border: `1px solid ${T.border}`, borderRadius: R.lg, padding: "18px 18px 16px", boxShadow: elevate(T, 1) }}>
+        <div style={{ fontSize: 14.5, fontWeight: 700, color: T.text, marginBottom: 6, fontFamily: SERIF }}>Agree or disagree?</div>
+        <div style={{ fontSize: 13, color: T.muted, lineHeight: 1.55, marginBottom: 14 }}>
+          Share your view, or challenge the assumptions. The best replies add a number or a source.
+        </div>
+        <button onClick={onJoin} style={{ width: "100%", padding: "10px 14px", background: T.text, color: T.bg, border: "none", borderRadius: R.sm, fontSize: 13.5, fontWeight: 700, cursor: "pointer" }}>
+          Add your take
+        </button>
+      </div>
+    </aside>
+  );
+}
+
+// ─── Thread View: render ──────────────────────────────────────────────────────
+function ThreadViewBody({ thread, replies, loadingReplies, displayedReplies, replySort, setReplySort, session, userVotes, myThreadVote, T, isMobile, wide, isAuthor, confirmDeleteThread, setConfirmDeleteThread, deletingThread, onBack, onLoginRequired, onTickerClick, handleVote, handleToggleBookmark, handleDeleteThread, loadReplies, setReplies, addToast, setShowEditComposer }) {
+  const sorts = [{ id: "oldest", label: "Oldest" }, { id: "newest", label: "Newest" }, { id: "top", label: "Top" }];
+  const ghost = (extra = {}) => ({ display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 14px", background: "transparent", border: `1px solid ${T.border}`, borderRadius: R.sm, color: T.subtext, cursor: "pointer", fontSize: 13, fontWeight: 600, transition: `border-color ${MOTION.fast}, color ${MOTION.fast}, background ${MOTION.fast}`, ...extra });
+
+  return (
+    <>
+      {/* Back + author actions */}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 24 }}>
+        <button
+          onClick={onBack}
+          style={{ display: "inline-flex", alignItems: "center", gap: 8, padding: "7px 14px 7px 10px", background: T.surface, border: `1px solid ${T.border}`, borderRadius: R.pill, color: T.subtext, cursor: "pointer", fontSize: 13, fontWeight: 600, transition: `color ${MOTION.fast}, border-color ${MOTION.fast}` }}
+          onMouseEnter={e => { e.currentTarget.style.color = T.text; e.currentTarget.style.borderColor = T.borderStrong; }}
+          onMouseLeave={e => { e.currentTarget.style.color = T.subtext; e.currentTarget.style.borderColor = T.border; }}
+        >
+          <span style={{ display: "inline-flex", transform: "rotate(180deg)" }}><Icon name="chevronRight" size={11} strokeWidth={2.2} /></span>
+          Back to research
+        </button>
+        {isAuthor && (
+          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <button
+              onClick={() => setShowEditComposer(true)} style={ghost()}
+              onMouseEnter={e => { e.currentTarget.style.borderColor = T.borderStrong; e.currentTarget.style.color = T.text; }}
+              onMouseLeave={e => { e.currentTarget.style.borderColor = T.border; e.currentTarget.style.color = T.subtext; }}
+            >
+              <Icon name="edit" size={12} strokeWidth={2} /> Edit
+            </button>
+            {confirmDeleteThread
+              ? <>
+                  <button onClick={handleDeleteThread} disabled={deletingThread} style={{ padding: "7px 14px", background: T.red, color: "#fff", border: "none", borderRadius: R.sm, cursor: "pointer", fontSize: 13, fontWeight: 700 }}>{deletingThread ? "…" : "Confirm delete"}</button>
+                  <button onClick={() => setConfirmDeleteThread(false)} style={ghost()}>Cancel</button>
+                </>
+              : <button
+                  onClick={() => setConfirmDeleteThread(true)}
+                  style={ghost({ color: T.red, borderColor: withAlpha(T.red, 0.25) })}
+                  onMouseEnter={e => { e.currentTarget.style.background = withAlpha(T.red, 0.07); }}
+                  onMouseLeave={e => { e.currentTarget.style.background = "transparent"; }}
+                >
+                  <Icon name="trash" size={12} strokeWidth={2} /> Delete
+                </button>
+            }
+          </div>
+        )}
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: wide ? "minmax(0,1fr) 280px" : "minmax(0,1fr)", gap: 40, alignItems: "start" }}>
+        <div style={{ minWidth: 0 }}>
+          <ThesisArticle
+            thread={thread} T={T} isMobile={isMobile} session={session}
+            onTickerClick={onTickerClick} onLoginRequired={onLoginRequired}
+            myVote={myThreadVote} onVote={(v) => handleVote(thread.id, "thread", v)}
+            onToggleBookmark={handleToggleBookmark}
+          />
+
+          {/* Reply composer */}
+          {session && (
+            <div id="discussion" style={{ scrollMarginTop: 24, background: T.surface, border: `1px solid ${T.border}`, borderRadius: R.xl, padding: isMobile ? "18px" : "22px 26px", marginBottom: 24, boxShadow: elevate(T, 1) }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 14 }}>
+                <Avatar name={session.user.user_metadata?.full_name || session.user.email} size={30} T={T} />
+                <div style={{ fontSize: 15, fontWeight: 700, color: T.text, fontFamily: SERIF }}>Add to the discussion</div>
+              </div>
+              <ReplyComposer threadId={thread.id} session={session} T={T} isMobile={isMobile} onSubmitted={() => { loadReplies(); addToast("Reply posted"); }} />
+            </div>
+          )}
+
+          {/* Replies */}
+          {(replies.length > 0 || loadingReplies) && (
+            <section>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+                <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: T.text, fontFamily: SERIF, letterSpacing: "-0.01em" }}>
+                  {replies.length} {replies.length === 1 ? "reply" : "replies"}
+                </h2>
+                <div style={{ display: "flex", background: T.mutedFill, borderRadius: R.sm, padding: 3 }}>
+                  {sorts.map(s => (
+                    <button key={s.id} onClick={() => setReplySort(s.id)} style={{ padding: "5px 13px", borderRadius: R.xs, border: "none", background: replySort === s.id ? T.surface : "transparent", color: replySort === s.id ? T.text : T.subtext, boxShadow: replySort === s.id ? elevate(T, 1) : "none", fontSize: 12.5, fontWeight: 600, cursor: "pointer", transition: `background ${MOTION.fast}, color ${MOTION.fast}` }}>{s.label}</button>
+                  ))}
+                </div>
+              </div>
+
+              {loadingReplies ? [1, 2].map(i => <SkeletonCard key={i} T={T} />) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                  {displayedReplies.map((reply, idx) => (
+                    <ReplyCard
+                      key={reply.id} reply={reply} threadId={thread.id} session={session}
+                      userVotes={userVotes} onVote={handleVote} onLoginRequired={onLoginRequired}
+                      T={T} isMobile={isMobile} postIndex={idx + 2} totalPosts={1 + replies.length}
+                      opAuthorId={thread.author_id}
+                      onReplyPosted={() => { loadReplies(); }}
+                      onReplyDeleted={(id) => setReplies(rs => rs.filter(r => r.id !== id))}
+                      onReplyUpdated={(id, newBody) => setReplies(rs => rs.map(r => r.id === id ? { ...r, body: newBody } : r))}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          {session && replies.length === 0 && !loadingReplies && (
+            <div style={{ textAlign: "center", padding: "28px 24px", border: `1px dashed ${T.borderStrong}`, borderRadius: R.xl, color: T.muted, fontSize: 14 }}>
+              No replies yet. Add the first take above.
+            </div>
+          )}
+
+          {!session && (
+            <div id="discussion" style={{ scrollMarginTop: 24, textAlign: "center", padding: "36px 28px", background: T.surface, borderRadius: R.xl, border: `1px solid ${T.border}`, boxShadow: elevate(T, 1) }}>
+              <div style={{ fontFamily: SERIF, fontSize: 19, fontWeight: 700, color: T.text, marginBottom: 6 }}>Join the discussion</div>
+              <div style={{ fontSize: 14, color: T.muted, marginBottom: 18 }}>Log in to reply, vote and save theses.</div>
+              <button onClick={onLoginRequired} style={{ padding: "10px 28px", background: T.text, color: T.bg, border: "none", borderRadius: R.sm, fontSize: 14, fontWeight: 700, cursor: "pointer" }}>Log in to reply</button>
+            </div>
+          )}
+        </div>
+
+        {wide && (
+          <ThesisRail
+            thread={thread} replyCount={replies.length} T={T}
+            onJoin={() => document.getElementById("discussion")?.scrollIntoView({ behavior: "smooth", block: "start" })}
+          />
+        )}
+      </div>
+    </>
+  );
+}
+
 // ─── Thread View ──────────────────────────────────────────────────────────────
 function ThreadView({ thread: initialThread, session, onBack, onLoginRequired, onTickerClick, addToast, T }) {
-  const { isMobile } = useViewport(); const getToken = useToken();
+  const { isMobile, isTablet } = useViewport(); const wide = !isMobile && !isTablet; const getToken = useToken();
   const [thread, setThread] = useState(initialThread);
   const [replies, setReplies] = useState([]);
   const [loadingReplies, setLoadingReplies] = useState(true);
@@ -1575,200 +2110,21 @@ function ThreadView({ thread: initialThread, session, onBack, onLoginRequired, o
 
   return (
     <div style={{ flex: 1, overflowY: "auto", background: T.bg, fontFamily: "'IBM Plex Sans', sans-serif" }}>
-      <div style={{ maxWidth: 1100, margin: "0 auto", padding: isMobile ? "16px 16px 140px" : "32px 32px 80px" }}>
-        {/* Back + Actions */}
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 28 }}>
-          <button
-            onClick={onBack}
-            style={{ display: "flex", alignItems: "center", gap: 7, padding: "6px 4px", background: "transparent", border: "none", borderRadius: 6, color: T.subtext, cursor: "pointer", fontSize: 12.5, fontWeight: 600, letterSpacing: "0.01em", transition: `color ${MOTION.fast}` }}
-            onMouseEnter={e => { e.currentTarget.style.color = T.text; }}
-            onMouseLeave={e => { e.currentTarget.style.color = T.subtext; }}
-          >
-            <span style={{ display: "inline-flex", transform: "rotate(180deg)" }}><Icon name="chevronRight" size={11} strokeWidth={2.2} /></span>
-            Back to Research
-          </button>
-          {isAuthor && (
-            <div style={{ display: "flex", gap: 8 }}>
-              <button
-                onClick={() => setShowEditComposer(true)}
-                style={{ display: "flex", alignItems: "center", gap: 6, padding: "7px 14px", background: "transparent", border: `1px solid ${withAlpha(T.text, 0.14)}`, borderRadius: 7, color: T.subtext, cursor: "pointer", fontSize: 12, fontWeight: 700, letterSpacing: "0.02em", transition: `border-color ${MOTION.fast}, color ${MOTION.fast}` }}
-                onMouseEnter={e => { e.currentTarget.style.borderColor = withAlpha(T.text, 0.28); e.currentTarget.style.color = T.text; }}
-                onMouseLeave={e => { e.currentTarget.style.borderColor = withAlpha(T.text, 0.14); e.currentTarget.style.color = T.subtext; }}
-              >
-                <Icon name="edit" size={11} strokeWidth={2} /> Edit
-              </button>
-              {confirmDeleteThread
-                ? <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                    <button onClick={handleDeleteThread} disabled={deletingThread} style={{ padding: "7px 14px", background: T.red, color: "#fff", border: "none", borderRadius: 7, cursor: "pointer", fontSize: 12, fontWeight: 700, letterSpacing: "0.02em" }}>{deletingThread ? "…" : "Confirm Delete"}</button>
-                    <button onClick={() => setConfirmDeleteThread(false)} style={{ padding: "7px 12px", background: "transparent", border: `1px solid ${withAlpha(T.text, 0.12)}`, borderRadius: 7, color: T.subtext, cursor: "pointer", fontSize: 12, fontWeight: 600 }}>Cancel</button>
-                  </div>
-                : <button
-                    onClick={() => setConfirmDeleteThread(true)}
-                    style={{ display: "flex", alignItems: "center", gap: 6, padding: "7px 14px", background: "transparent", border: `1px solid ${withAlpha(T.red, 0.2)}`, borderRadius: 7, color: T.red, cursor: "pointer", fontSize: 12, fontWeight: 700, letterSpacing: "0.02em", transition: `background ${MOTION.fast}` }}
-                    onMouseEnter={e => { e.currentTarget.style.background = withAlpha(T.red, 0.07); }}
-                    onMouseLeave={e => { e.currentTarget.style.background = "transparent"; }}
-                  >
-                    <Icon name="trash" size={11} strokeWidth={2} /> Delete
-                  </button>
-              }
-            </div>
-          )}
-        </div>
-
-        {/* OP Card */}
-        <div style={{ background: T.surface, border: `1px solid ${withAlpha(T.text, 0.08)}`, borderRadius: 16, marginBottom: 20, overflow: "hidden", position: "relative", boxShadow: elevate(T, 2) }}>
-          {/* Top accent bar */}
-          <div style={{ height: 2, background: T.accent }} />
-
-          <div style={{ padding: isMobile ? "22px 20px" : "36px 40px" }}>
-            {/* Tags row */}
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 20, alignItems: "center" }}>
-              {thread.ticker && <TickerBadge ticker={thread.ticker} T={T} onTickerClick={onTickerClick} size="lg" />}
-              {thread.thesis_type && <ThesisTypeBadge type={thread.thesis_type} T={T} />}
-              {(thread.tags || []).map(tag => {
-                const tm = TAG_META[tag] || {};
-                const c = tm.color || T.subtext;
-                return (
-                  <span key={tag} style={{ fontSize: 9.5, fontWeight: 700, color: c, background: "transparent", border: `1px solid ${withAlpha(c, 0.28)}`, borderRadius: R.xs, padding: "3px 9px", letterSpacing: "0.05em", textTransform: "uppercase" }}>
-                    {tag}
-                  </span>
-                );
-              })}
-            </div>
-
-            {/* Title */}
-            <h1 style={{ fontSize: isMobile ? 22 : 29, fontWeight: 700, color: T.text, margin: "0 0 20px", lineHeight: 1.32, letterSpacing: "-0.012em", fontFamily: "Georgia, 'Iowan Old Style', 'Palatino Linotype', 'Times New Roman', serif" }}>{thread.title}</h1>
-
-            {/* Author row */}
-            <div style={{ display: "flex", alignItems: "center", gap: 11, marginBottom: 24, paddingBottom: 20, borderBottom: `1px solid ${withAlpha(T.text, 0.07)}` }}>
-              <Avatar name={thread.author_display_name} size={34} T={T} />
-              <div>
-                <div style={{ fontSize: 13.5, fontWeight: 700, color: T.text, letterSpacing: "-0.005em" }}>{thread.author_display_name || "Anonymous"}</div>
-                <div style={{ fontSize: 11, color: T.muted, marginTop: 1 }}>{timeAgo(thread.created_at)}</div>
-              </div>
-            </div>
-
-            {/* Structured Thesis Sections */}
-            {(thread.bull_case || thread.bear_case || thread.risks) && (
-              <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : (thread.bull_case && thread.bear_case ? "1fr 1fr" : "1fr"), gap: 14, marginBottom: 24 }}>
-                {thread.bull_case && (
-                  <div style={{ background: T.surface, border: `1px solid ${withAlpha(T.text, 0.08)}`, borderLeft: `3px solid ${T.green}`, borderRadius: 10, padding: "18px 20px" }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 7, marginBottom: 12 }}>
-                      <Icon name="trendUp" size={12} color={T.green} strokeWidth={2.4} />
-                      <span style={{ fontSize: 10.5, fontWeight: 800, color: T.green, letterSpacing: "0.1em", textTransform: "uppercase" }}>Bull Case</span>
-                    </div>
-                    <div style={{ fontSize: 13.5, color: T.text, lineHeight: 1.74 }} dangerouslySetInnerHTML={{ __html: renderMarkdown(thread.bull_case) }} />
-                  </div>
-                )}
-                {thread.bear_case && (
-                  <div style={{ background: T.surface, border: `1px solid ${withAlpha(T.text, 0.08)}`, borderLeft: `3px solid ${T.red}`, borderRadius: 10, padding: "18px 20px" }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 7, marginBottom: 12 }}>
-                      <Icon name="trendDown" size={12} color={T.red} strokeWidth={2.4} />
-                      <span style={{ fontSize: 10.5, fontWeight: 800, color: T.red, letterSpacing: "0.1em", textTransform: "uppercase" }}>Bear Case</span>
-                    </div>
-                    <div style={{ fontSize: 13.5, color: T.text, lineHeight: 1.74 }} dangerouslySetInnerHTML={{ __html: renderMarkdown(thread.bear_case) }} />
-                  </div>
-                )}
-                {thread.risks && (
-                  <div style={{ background: T.surface, border: `1px solid ${withAlpha(T.text, 0.08)}`, borderLeft: `3px solid ${T.amber}`, borderRadius: 10, padding: "18px 20px", gridColumn: isMobile ? "1" : "1 / -1" }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 7, marginBottom: 12 }}>
-                      <Icon name="alert" size={12} color={T.amber} strokeWidth={2.4} />
-                      <span style={{ fontSize: 10.5, fontWeight: 800, color: T.amber, letterSpacing: "0.1em", textTransform: "uppercase" }}>Key Risks</span>
-                    </div>
-                    <div style={{ fontSize: 13.5, color: T.text, lineHeight: 1.74 }} dangerouslySetInnerHTML={{ __html: renderMarkdown(thread.risks) }} />
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Main body */}
-            <div style={{ fontSize: isMobile ? 14 : 15, color: T.text, lineHeight: 1.78 }} dangerouslySetInnerHTML={{ __html: renderMarkdown(thread.body) }} />
-
-            <MediaPreview items={thread.media_urls || []} T={T} />
-
-            {/* Target metrics row */}
-            {(thread.target_price || thread.time_horizon || thread.expected_cagr) && (
-              <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 20, paddingTop: 16, borderTop: `1px solid ${withAlpha(T.text, 0.06)}` }}>
-                {thread.target_price && (
-                  <div style={{ background: T.mutedFill, borderRadius: 10, padding: "10px 14px" }}>
-                    <div style={{ fontSize: 9, fontWeight: 800, color: T.muted, textTransform: "uppercase", letterSpacing: "0.07em", marginBottom: 3 }}>Target Price</div>
-                    <div style={{ fontSize: 16, fontWeight: 900, color: T.accent, fontFamily: "'IBM Plex Mono', monospace" }}>₹{Number(thread.target_price).toLocaleString("en-IN")}</div>
-                  </div>
-                )}
-                {thread.time_horizon && (
-                  <div style={{ background: T.mutedFill, borderRadius: 10, padding: "10px 14px" }}>
-                    <div style={{ fontSize: 9, fontWeight: 800, color: T.muted, textTransform: "uppercase", letterSpacing: "0.07em", marginBottom: 3 }}>Horizon</div>
-                    <div style={{ fontSize: 14, fontWeight: 800, color: T.text }}>{thread.time_horizon}</div>
-                  </div>
-                )}
-                {thread.expected_cagr && (
-                  <div style={{ background: T.posFill, borderRadius: 10, padding: "10px 14px", border: `1px solid ${withAlpha(T.green, 0.15)}` }}>
-                    <div style={{ fontSize: 9, fontWeight: 800, color: T.green, textTransform: "uppercase", letterSpacing: "0.07em", marginBottom: 3 }}>Expected CAGR</div>
-                    <div style={{ fontSize: 16, fontWeight: 900, color: T.green, fontFamily: "'IBM Plex Mono', monospace" }}>~{thread.expected_cagr}%</div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Footer actions */}
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 20, paddingTop: 16, borderTop: `1px solid ${withAlpha(T.text, 0.06)}` }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                <VoteButton upvotes={thread.upvotes} downvotes={thread.downvotes} userVote={myThreadVote} onVote={session ? (v) => handleVote(thread.id, "thread", v) : null} onLoginRequired={onLoginRequired} T={T} />
-                <BookmarkButton isSaved={!!thread.is_saved} onToggle={session ? handleToggleBookmark : null} onLoginRequired={onLoginRequired} T={T} />
-                <StatPill icon="message" value={thread.reply_count || 0} T={T} />
-                {thread.view_count > 0 && <StatPill icon="eye" value={thread.view_count} T={T} />}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Reply Composer */}
-        {session && (
-          <div style={{ background: T.surface, border: `1px solid ${withAlpha(T.text, 0.08)}`, borderRadius: 14, padding: isMobile ? "16px" : "20px 24px", marginBottom: 20 }}>
-            <div style={{ fontSize: 12, fontWeight: 800, color: T.muted, textTransform: "uppercase", letterSpacing: "0.07em", marginBottom: 12 }}>Add to Discussion</div>
-            <ReplyComposer threadId={thread.id} session={session} T={T} isMobile={isMobile} onSubmitted={() => { loadReplies(); addToast("Reply posted! ✓"); }} />
-          </div>
-        )}
-
-        {/* Replies section */}
-        {(replies.length > 0 || loadingReplies) && (
-          <div>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-              <div style={{ fontSize: 14, fontWeight: 800, color: T.text }}>{replies.length} {replies.length === 1 ? "Reply" : "Replies"}</div>
-              <select value={replySort} onChange={e => setReplySort(e.target.value)} style={{ background: T.surface, color: T.text, border: `1px solid ${withAlpha(T.text, 0.1)}`, borderRadius: 8, padding: "6px 12px", fontSize: 12, fontWeight: 600, outline: "none", cursor: "pointer" }}>
-                <option value="oldest">Oldest</option>
-                <option value="newest">Newest</option>
-                <option value="top">Top Voted</option>
-              </select>
-            </div>
-
-            {loadingReplies ? [1, 2].map(i => <SkeletonCard key={i} T={T} />) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                {displayedReplies.map((reply, idx) => (
-                  <ReplyCard
-                    key={reply.id} reply={reply} threadId={thread.id} session={session}
-                    userVotes={userVotes} onVote={handleVote} onLoginRequired={onLoginRequired}
-                    T={T} isMobile={isMobile} postIndex={idx + 2} totalPosts={1 + replies.length}
-                    onReplyPosted={() => { loadReplies(); }}
-                    onReplyDeleted={(id) => setReplies(rs => rs.filter(r => r.id !== id))}
-                    onReplyUpdated={(id, newBody) => setReplies(rs => rs.map(r => r.id === id ? { ...r, body: newBody } : r))}
-                  />
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        {!session && (
-          <div style={{ textAlign: "center", padding: "32px", background: T.surface, borderRadius: 14, border: `1px solid ${withAlpha(T.text, 0.07)}` }}>
-            <div style={{ fontSize: 14, color: T.subtext, marginBottom: 12 }}>Join the discussion</div>
-            <button onClick={onLoginRequired} style={{ padding: "10px 28px", background: T.accent, color: "#fff", border: "none", borderRadius: 10, fontSize: 14, fontWeight: 800, cursor: "pointer" }}>Log In to Reply</button>
-          </div>
-        )}
+      <div style={{ maxWidth: 1360, margin: "0 auto", padding: isMobile ? "20px 16px 140px" : "36px clamp(24px, 3vw, 48px) 96px" }}>
+        <ThreadViewBody
+          thread={thread} replies={replies} loadingReplies={loadingReplies} displayedReplies={displayedReplies}
+          replySort={replySort} setReplySort={setReplySort} session={session} userVotes={userVotes}
+          myThreadVote={myThreadVote} T={T} isMobile={isMobile} wide={wide} isAuthor={isAuthor}
+          confirmDeleteThread={confirmDeleteThread} setConfirmDeleteThread={setConfirmDeleteThread}
+          deletingThread={deletingThread} onBack={onBack} onLoginRequired={onLoginRequired}
+          onTickerClick={onTickerClick} handleVote={handleVote} handleToggleBookmark={handleToggleBookmark}
+          handleDeleteThread={handleDeleteThread} loadReplies={loadReplies} setReplies={setReplies}
+          addToast={addToast} setShowEditComposer={setShowEditComposer}
+        />
       </div>
 
       {showEditComposer && (
-        <EditThreadComposer thread={thread} session={session} T={T} onClose={() => setShowEditComposer(false)} onSaved={(updated) => { setThread(t => ({ ...t, ...updated })); addToast("Updated ✓"); }} />
+        <EditThreadComposer thread={thread} session={session} T={T} onClose={() => setShowEditComposer(false)} onSaved={(updated) => { setThread(t => ({ ...t, ...updated })); addToast("Updated"); }} />
       )}
     </div>
   );
@@ -1962,6 +2318,7 @@ function ForumFeed({ session, onViewThread, onNewThread, onLoginRequired, onTick
   const [filter, setFilter] = useState("all"); const [sort, setSort] = useState("latest");
   const [search, setSearch] = useState(""); const [searchDebounced, setSearchDebounced] = useState("");
   const [page, setPage] = useState(1); const [userVotes, setUserVotes] = useState({});
+  const [prefill, setPrefill] = useState("");
   const searchTimer = useRef();
   // Mirror of `threads` so callbacks can read the latest list without listing
   // `threads` as a dependency (which would rebuild them on every fetch and
@@ -2016,7 +2373,7 @@ function ForumFeed({ session, onViewThread, onNewThread, onLoginRequired, onTick
       } else {
         let qs = `forum_threads?select=*&order=is_pinned.desc,${orderMap[sort] || "created_at.desc"}`;
         if (filter === "mine" && userId) qs += `&author_id=eq.${userId}`;
-        if (filter === "trending") qs += `&upvotes=gt.0`;
+        if (filter === "trending") qs += `&created_at=gte.${new Date(Date.now() - 7 * 864e5).toISOString()}`;
         const data = await sbFetch(qs, {}, token);
         threads = Array.isArray(data) ? data : [];
       }
@@ -2145,93 +2502,114 @@ function ForumFeed({ session, onViewThread, onNewThread, onLoginRequired, onTick
   const paged = displayed.slice(0, page * PAGE_SIZE);
   const hasMore = displayed.length > page * PAGE_SIZE;
   const showSidebars = !isMobile && !isTablet;
+  const showEngagement = filter !== "saved" && !searchDebounced.trim();
+  const tabs = [{ id: "all", label: "All", icon: null }, { id: "trending", label: "Hot", icon: "flame" }, { id: "new", label: "New", icon: "bolt" }, ...(session ? [{ id: "mine", label: "My posts", icon: null }] : [])];
+  const selectStyle = { appearance: "none", WebkitAppearance: "none", background: T.surface, color: T.text, border: `1px solid ${T.border}`, borderRadius: R.md, padding: "9px 34px 9px 14px", fontSize: 13, fontWeight: 600, outline: "none", cursor: "pointer" };
 
   return (
     <div style={{ flex: 1, overflowY: "auto", background: T.bg, fontFamily: "'IBM Plex Sans', sans-serif" }}>
-      <div style={{ maxWidth: 1400, margin: "0 auto", padding: isMobile ? "16px 16px 100px" : "32px 32px 80px" }}>
+      <div style={{ maxWidth: 1640, margin: "0 auto", padding: isMobile ? "20px 16px 100px" : "40px clamp(24px, 3vw, 48px) 80px" }}>
         {/* Page header */}
-        <div style={{ marginBottom: isMobile ? 22 : 30, paddingBottom: isMobile ? 18 : 24, borderBottom: `1px solid ${T.borderSubtle}` }}>
-          <div style={{ fontSize: 10.5, fontWeight: 700, color: T.muted, letterSpacing: "0.14em", textTransform: "uppercase", marginBottom: 8 }}>Community Research</div>
-          <h1 style={{ fontSize: isMobile ? 23 : 27, fontWeight: 700, color: T.text, margin: 0, letterSpacing: "-0.02em", lineHeight: 1.25 }}>Investment theses from the community</h1>
-          <p style={{ fontSize: 13, color: T.muted, marginTop: 7, letterSpacing: "0.01em" }}>Structured research · Peer review · Signal over noise</p>
-        </div>
+        <header style={{ marginBottom: isMobile ? 20 : 28, paddingBottom: isMobile ? 20 : 26, borderBottom: `1px solid ${T.borderSubtle}` }}>
+          <h1 style={{ fontFamily: SERIF, fontSize: isMobile ? 29 : 40, fontWeight: 700, color: T.text, margin: 0, letterSpacing: "-0.026em", lineHeight: 1.12 }}>What investors are saying</h1>
+          <p style={{ fontSize: isMobile ? 14 : 15.5, color: T.muted, margin: "10px 0 18px", maxWidth: 620, lineHeight: 1.55 }}>Structured theses with a bull case, a bear case and a price target. Challenge them, or add your own.</p>
+          <ActivityStrip threads={threads} T={T} />
+        </header>
 
         {/* Sticky filter bar */}
-        <div style={{ display: "flex", gap: 10, marginBottom: 22, alignItems: "center", flexWrap: "wrap", position: "sticky", top: 0, zIndex: 20, background: `${withAlpha(T.bg, 0.94)}`, backdropFilter: "blur(20px)", padding: "12px 0", borderBottom: `1px solid ${T.borderSubtle}` }}>
-          {/* Search */}
-          <div style={{ position: "relative", flex: isMobile ? "1 1 100%" : "0 0 260px" }}>
-            <span style={{ position: "absolute", left: 13, top: "50%", transform: "translateY(-50%)", display: "flex" }}><Icon name="search" size={13} color={T.muted} strokeWidth={1.8} /></span>
-            <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search tickers, theses, tags…" style={{ width: "100%", padding: "9px 14px 9px 36px", borderRadius: 9, background: T.surface, border: `1px solid ${T.border}`, color: T.text, fontSize: 13, outline: "none", boxSizing: "border-box" }} />
+        <div style={{ display: "flex", gap: 10, marginBottom: 24, alignItems: "center", flexWrap: "wrap", position: "sticky", top: 0, zIndex: 20, background: withAlpha(T.bg, 0.92), backdropFilter: "blur(20px)", WebkitBackdropFilter: "blur(20px)", padding: "12px 0", borderBottom: `1px solid ${T.borderSubtle}` }}>
+          <div style={{ position: "relative", flex: isMobile ? "1 1 100%" : "0 0 300px" }}>
+            <span style={{ position: "absolute", left: 14, top: "50%", transform: "translateY(-50%)", display: "flex", pointerEvents: "none" }}><Icon name="search" size={14} color={T.muted} strokeWidth={1.8} /></span>
+            <input
+              value={search} onChange={e => setSearch(e.target.value)} placeholder="Search tickers, theses, tags…"
+              onFocus={e => { e.currentTarget.style.borderColor = withAlpha(T.accent, 0.55); e.currentTarget.style.boxShadow = `0 0 0 3px ${withAlpha(T.accent, 0.1)}`; }}
+              onBlur={e => { e.currentTarget.style.borderColor = T.border; e.currentTarget.style.boxShadow = "none"; }}
+              style={{ width: "100%", padding: "10px 14px 10px 38px", borderRadius: R.md, background: T.surface, border: `1px solid ${T.border}`, color: T.text, fontSize: 13.5, outline: "none", boxSizing: "border-box", transition: `border-color ${MOTION.fast}, box-shadow ${MOTION.fast}` }}
+            />
           </div>
 
-          {/* Sort/filter tabs */}
-          <div style={{ display: "flex", background: T.mutedFill, borderRadius: 9, padding: 2, overflowX: "auto", flexShrink: 0 }}>
-            {[{ id: "all", label: "All", icon: null }, { id: "trending", label: "Hot", icon: "flame" }, { id: "new", label: "New", icon: "bolt" }, ...(session ? [{ id: "mine", label: "My Posts", icon: null }] : [])].map(f => (
-              <button key={f.id} onClick={() => { setFilter(f.id); setPage(1); }} style={{ display: "flex", alignItems: "center", gap: 5, padding: "7px 14px", borderRadius: 7, border: "none", fontSize: 12, fontWeight: 700, cursor: "pointer", background: filter === f.id ? T.surface : "transparent", color: filter === f.id ? T.text : T.subtext, transition: `background ${MOTION.fast}, color ${MOTION.fast}, box-shadow ${MOTION.fast}`, whiteSpace: "nowrap", boxShadow: filter === f.id ? elevate(T, 1) : "none" }}>
-                {f.icon && <Icon name={f.icon} size={11} color={filter === f.id ? T.text : T.subtext} strokeWidth={1.8} />}
+          <div style={{ display: "flex", background: T.mutedFill, borderRadius: R.md, padding: 3, overflowX: "auto", flexShrink: 0 }}>
+            {tabs.map(f => (
+              <button key={f.id} onClick={() => { setFilter(f.id); setPage(1); }} style={{ display: "flex", alignItems: "center", gap: 6, padding: "7px 15px", borderRadius: R.sm, border: "none", fontSize: 13, fontWeight: 600, cursor: "pointer", background: filter === f.id ? T.surface : "transparent", color: filter === f.id ? T.text : T.subtext, transition: `background ${MOTION.fast}, color ${MOTION.fast}, box-shadow ${MOTION.fast}`, whiteSpace: "nowrap", boxShadow: filter === f.id ? elevate(T, 1) : "none" }}>
+                {f.icon && <Icon name={f.icon} size={12} color={filter === f.id ? T.text : T.subtext} strokeWidth={1.8} />}
                 {f.label}
               </button>
             ))}
           </div>
 
-          {/* Sort select */}
-          <select value={sort} onChange={e => { setSort(e.target.value); setPage(1); }} style={{ background: T.surface, color: T.text, border: `1px solid ${T.border}`, borderRadius: 9, padding: "7px 12px", fontSize: 12, fontWeight: 600, outline: "none", cursor: "pointer" }}>
-            <option value="latest">Latest</option>
-            <option value="top">Top Voted</option>
-            <option value="discussed">Most Discussed</option>
-          </select>
+          <div style={{ position: "relative", display: "flex" }}>
+            <select value={sort} onChange={e => { setSort(e.target.value); setPage(1); }} style={selectStyle} aria-label="Sort theses">
+              <option value="latest">Latest</option>
+              <option value="top">Top voted</option>
+              <option value="discussed">Most discussed</option>
+            </select>
+            <span style={{ position: "absolute", right: 12, top: "50%", transform: "translateY(-50%)", display: "flex", pointerEvents: "none" }}><Icon name="chevronDown" size={12} color={T.muted} strokeWidth={2} /></span>
+          </div>
 
-          {/* Mobile new thesis */}
           {isMobile && (
-            <button onClick={session ? onNewThread : onLoginRequired} style={{ marginLeft: "auto", padding: "8px 16px", background: T.text, color: T.bg, border: "none", borderRadius: 8, fontSize: 13, fontWeight: 700, cursor: "pointer" }}>+ Thesis</button>
+            <button onClick={session ? onNewThread : onLoginRequired} style={{ marginLeft: "auto", padding: "9px 16px", background: T.text, color: T.bg, border: "none", borderRadius: R.sm, fontSize: 13, fontWeight: 700, cursor: "pointer" }}>New thesis</button>
           )}
         </div>
 
         {/* Main layout */}
-        <div style={{ display: "flex", gap: 28, alignItems: "flex-start" }}>
-          {/* Left sidebar */}
+        <div style={{ display: "flex", gap: 36, alignItems: "flex-start" }}>
           {showSidebars && (
-            <LeftSidebar session={session} filter={filter} onFilterChange={(f) => { setFilter(f); setPage(1); }} onNewThread={onNewThread} onLoginRequired={onLoginRequired} T={T} />
+            <LeftSidebar session={session} filter={filter} onFilterChange={(f) => { setFilter(f); setPage(1); }} onNewThread={onNewThread} onLoginRequired={onLoginRequired} onTickerClick={onTickerClick} T={T} />
           )}
 
-          {/* Feed */}
           <div style={{ flex: 1, minWidth: 0 }}>
+            {showEngagement && (
+              <>
+                <QuickComposer
+                  session={session} T={T} prefill={prefill}
+                  onLoginRequired={onLoginRequired} onExpand={onNewThread}
+                  onPosted={(t) => { if (t) { setThreads(ts => ts.find(x => x.id === t.id) ? ts : [t, ...ts]); addToast("Posted"); } }}
+                />
+                <DailyPrompt T={T} onPick={setPrefill} />
+              </>
+            )}
+
             {loading && page === 1 ? (
               [1, 2, 3].map(i => <SkeletonCard key={i} T={T} />)
             ) : error ? (
-              <div style={{ textAlign: "center", padding: 60, color: T.red }}>Error loading threads. {error}</div>
+              <div style={{ textAlign: "center", padding: "48px 24px", background: T.surface, border: `1px solid ${T.border}`, borderRadius: R.xl }}>
+                <div style={{ display: "inline-flex", width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: "50%", background: withAlpha(T.red, 0.1), marginBottom: 14 }}><Icon name="alert" size={18} color={T.red} strokeWidth={1.8} /></div>
+                <div style={{ fontFamily: SERIF, fontSize: 19, fontWeight: 700, color: T.text, marginBottom: 6 }}>Couldn't load theses</div>
+                <div style={{ fontSize: 13.5, color: T.muted, marginBottom: 18, wordBreak: "break-word" }}>{error}</div>
+                <button onClick={() => loadThreads()} style={{ padding: "9px 22px", background: T.text, color: T.bg, border: "none", borderRadius: R.sm, fontSize: 13.5, fontWeight: 700, cursor: "pointer" }}>Try again</button>
+              </div>
             ) : (
               <>
                 {paged.map(t => (
                   <ThreadCard key={t.id} thread={t} T={T} session={session} userVotes={userVotes} onVote={handleVote} onLoginRequired={onLoginRequired} onTickerClick={onTickerClick} onToggleBookmark={handleToggleBookmark} onClick={() => onViewThread(t)} isMobile={isMobile} />
                 ))}
                 {hasMore && (
-                  <div style={{ textAlign: "center", marginTop: 28, paddingBottom: 48 }}>
-                    <button onClick={() => setPage(p => p + 1)} style={{ padding: "11px 36px", background: T.surface, border: `1px solid ${T.border}`, borderRadius: 9, color: T.text, fontWeight: 700, cursor: "pointer", fontSize: 13 }}>Load More</button>
+                  <div style={{ textAlign: "center", marginTop: 24, paddingBottom: 48 }}>
+                    <button
+                      onClick={() => setPage(p => p + 1)}
+                      onMouseEnter={e => { e.currentTarget.style.borderColor = T.borderStrong; }}
+                      onMouseLeave={e => { e.currentTarget.style.borderColor = T.border; }}
+                      style={{ padding: "11px 36px", background: T.surface, border: `1px solid ${T.border}`, borderRadius: R.md, color: T.text, fontWeight: 600, cursor: "pointer", fontSize: 13.5, boxShadow: elevate(T, 1), transition: `border-color ${MOTION.fast}` }}
+                    >Load more</button>
                   </div>
                 )}
                 {displayed.length === 0 && (
-                  <div style={{ textAlign: "center", padding: "80px 24px" }}>
-                    <div style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: 44, height: 44, borderRadius: "50%", border: `1px solid ${T.border}`, marginBottom: 16 }}>
-                      <Icon name="doc" size={17} color={T.muted} strokeWidth={1.6} />
-                    </div>
-                    <div style={{ fontSize: 15, color: T.muted }}>{filter === "saved" && session ? "No saved posts yet." : "No discussions found."}</div>
-                    {session && <button onClick={onNewThread} style={{ marginTop: 16, padding: "10px 24px", background: T.text, color: T.bg, border: "none", borderRadius: 9, fontSize: 14, fontWeight: 700, cursor: "pointer" }}>Start a Discussion</button>}
-                  </div>
+                  searchDebounced.trim()
+                    ? <div style={{ textAlign: "center", padding: "56px 24px", color: T.muted, fontSize: 14.5 }}>No theses match "{searchDebounced.trim()}".</div>
+                    : <FeedEmptyState T={T} session={session} filter={filter} onStart={onNewThread} onLoginRequired={onLoginRequired} />
                 )}
               </>
             )}
           </div>
 
-          {/* Right sidebar */}
           {showSidebars && <RightSidebar threads={threads} T={T} onTickerClick={onTickerClick} />}
         </div>
       </div>
 
-      {/* Mobile FAB */}
       {isMobile && (
         <button
           onClick={session ? onNewThread : onLoginRequired}
+          aria-label="New thesis"
           style={{ position: "fixed", bottom: 24, right: 20, width: 54, height: 54, borderRadius: "50%", background: T.text, color: T.bg, border: "none", display: "flex", alignItems: "center", justifyContent: "center", boxShadow: elevate(T, 3), zIndex: 100, cursor: "pointer" }}
         >
           <Icon name="edit" size={19} color={T.bg} strokeWidth={2} />
@@ -2269,13 +2647,13 @@ export default function ForumModule({ T, session, getToken: getTokenProp, onTick
 
   return (
     <TokenContext.Provider value={getToken}>
-      <style>{`
+      <style>{GLOBAL_CSS + ARTICLE_CSS + `
         @keyframes slideInBottom {
           from { opacity: 0; transform: translateY(16px); }
           to   { opacity: 1; transform: translateY(0); }
         }
       `}</style>
-      <div style={{ display: "flex", flexDirection: "column", flex: 1, background: T.bg, minHeight: "100vh", position: "relative", fontFamily: "'IBM Plex Sans', sans-serif" }}>
+      <div className="te-forum" style={{ "--md-text": T.text, "--md-sub": T.subtext, "--md-muted": T.muted, "--md-border": T.border, "--md-accent": T.accent, "--md-fill": T.mutedFill, "--te-focus": T.accent, display: "flex", flexDirection: "column", flex: 1, background: T.bg, minHeight: "100vh", position: "relative", fontFamily: "'IBM Plex Sans', sans-serif" }}>
         {view === "feed" && (
           <ForumFeed
             session={session} onViewThread={handleViewThread}

@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, Fragment, createContext, useContext, Component, memo, lazy, Suspense } from "react";
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, Fragment, createContext, useContext, Component, memo, lazy, Suspense, Children, cloneElement } from "react";
 import { createPortal } from "react-dom";
 import ForumModule from "./ForumModule";
 import FuturesJournal, { useFutData, FutDashboardSection, FutPortfolio, SegmentedTabs, FutTaxTable, calcFutFYRows } from "./FuturesJournal";
@@ -18144,6 +18144,16 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
         whiteSpace: "nowrap",
     };
 
+    const heroUp = isDark ? "#4ade80" : "#059669";
+    const heroDown = isDark ? "#f87171" : "#dc2626";
+    const heroAvg3m = (() => {
+        const v = filteredRows.filter(r => r.ret_3m != null && !isNaN(Number(r.ret_3m))).map(r => Number(r.ret_3m));
+        return v.length ? v.reduce((x, y) => x + y, 0) / v.length : null;
+    })();
+    const sortLabel = sortKey === scoreKey
+        ? (scoreLabel || sortKey)
+        : ((ALL_COLUMNS.find(c => c.key === sortKey) || {}).label || sortKey);
+
     return (
         <div className="sdv-outer" ref={outerRef} style={{
             display: "flex", flexDirection: "column", width: "100%", height: "100%",
@@ -18151,25 +18161,24 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
         }}>
             <style>{`
         .sdv-shell { width:min(100%, 1400px); margin:0 auto; display:flex; flex-direction:column; flex:1; min-height:0; padding:16px 18px 20px; gap:14px; }
-        .sdv-topcard {
-          border:1px solid ${T.border}; border-radius:24px; overflow:hidden;
-          background:${isDark
-                    ? "linear-gradient(180deg, rgba(15,23,42,0.94) 0%, rgba(10,15,28,0.98) 100%)"
-                    : "linear-gradient(180deg, rgba(255,255,255,0.96) 0%, rgba(245,247,255,0.98) 100%)"};
-          box-shadow:${isDark ? "0 24px 60px rgba(0,0,0,0.28)" : "0 24px 60px rgba(148,163,184,0.18)"};
-        }
-        .sdv-hero {
-          padding:18px 20px 16px; display:grid; grid-template-columns:minmax(0, 1.2fr) minmax(280px, .9fr); gap:14px;
-          border-bottom:1px solid ${T.border};
-          background:${isDark ? "linear-gradient(135deg, rgba(99,102,241,0.10) 0%, rgba(15,23,42,0) 60%)" : "linear-gradient(135deg, rgba(79,70,229,0.08) 0%, rgba(255,255,255,0) 60%)"};
-        }
-        .sdv-summary-grid { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:10px; }
-        .sdv-summary-card {
-          padding:12px 14px; border-radius:16px; border:1px solid ${isDark ? "rgba(148,163,184,0.14)" : "rgba(148,163,184,0.18)"};
-          background:${isDark ? "rgba(255,255,255,0.03)" : "rgba(255,255,255,0.72)"};
-        }
-        .sdv-summary-card b { display:block; font-family:${mono}; font-size:18px; color:${T.text}; }
-        .sdv-summary-card span { display:block; margin-top:5px; font-size:10.5px; text-transform:uppercase; letter-spacing:.08em; color:${T.muted}; }
+        .sdv-topcard { border:1px solid ${T.border}; border-radius:14px; overflow:hidden; background:${D.panelBg}; box-shadow:${D.shadowMd}; }
+        .sdv-hero { padding:20px 22px 18px; display:flex; align-items:flex-end; justify-content:space-between; gap:24px; flex-wrap:wrap; border-bottom:1px solid ${T.border}; }
+        .sdv-hero-main { min-width:0; flex:1 1 420px; }
+        .sdv-hero-title { display:flex; align-items:center; gap:10px; }
+        .sdv-hero-title::before { content:""; width:3px; height:22px; border-radius:2px; background:${accentOrFallback}; flex-shrink:0; }
+        .sdv-hero-title h1 { margin:0; font-size:22px; font-weight:700; letter-spacing:-.02em; line-height:1.2; color:${T.text}; font-family:${sans}; }
+        .sdv-hero-sum { margin:6px 0 0; font-size:13.5px; line-height:1.55; color:${T.subtext}; max-width:680px; }
+        .sdv-how { margin-top:8px; max-width:760px; }
+        .sdv-how summary { cursor:pointer; list-style:none; display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:600; color:${T.subtext}; }
+        .sdv-how summary::-webkit-details-marker { display:none; }
+        .sdv-how summary::before { content:"+"; width:14px; text-align:center; font-family:${mono}; }
+        .sdv-how[open] summary { color:${T.text}; }
+        .sdv-how[open] summary::before { content:"\u2212"; }
+        .sdv-how p { margin:8px 0 0; padding:10px 12px; border:1px solid ${T.border}; border-radius:10px; background:${D.pillBg}; font-size:12.5px; line-height:1.6; color:${T.subtext}; }
+        .sdv-hero-stats { display:flex; gap:28px; flex-shrink:0; flex-wrap:wrap; }
+        .sdv-hero-stats > div { display:flex; flex-direction:column; gap:3px; }
+        .sdv-hero-stats b { font-family:${mono}; font-size:18px; font-weight:700; line-height:1.2; font-variant-numeric:tabular-nums; color:${T.text}; }
+        .sdv-hero-stats span { font-size:11.5px; color:${T.muted}; }
         .sdv-toolbar { flex-shrink:0; background:transparent; border-bottom:1px solid ${T.border}; padding:0 16px 0 18px; display:flex; align-items:center; flex-wrap:wrap; min-height:48px; gap:0; overflow-x:auto; }
         .sdv-filterbar {
           flex-shrink:0; border:1px solid ${T.border}; border-radius:20px; padding:10px 14px; display:flex; align-items:center;
@@ -18177,52 +18186,32 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
           overflow-x:auto; -webkit-overflow-scrolling:touch;
         }
         .sdv-table-shell {
-          flex:1; min-height:0; display:flex; flex-direction:column; overflow:hidden; border:1px solid ${T.border}; border-radius:24px;
-          background:${isDark ? "rgba(2,6,23,0.58)" : "rgba(255,255,255,0.92)"};
-          box-shadow:${isDark ? "0 24px 48px rgba(0,0,0,0.18)" : "0 18px 40px rgba(148,163,184,0.14)"};
+          flex:1; min-height:0; display:flex; flex-direction:column; overflow:hidden; border:1px solid ${T.border}; border-radius:14px;
+          background:${D.panelBg}; box-shadow:${D.shadowMd};
         }
         .sdv-table-topline {
           padding:12px 16px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;
           border-bottom:1px solid ${T.border}; background:${isDark ? "rgba(255,255,255,0.03)" : "rgba(248,250,252,0.92)"};
         }
-        /* Premium "Copy tickers" pill */
+        /* "Copy tickers" button: flat, same language as the rest of the app */
         .sdv-copy-btn {
-          position:relative; overflow:hidden; display:inline-flex; align-items:center; gap:9px;
-          height:34px; padding:0 5px 0 12px; border-radius:999px; cursor:pointer;
-          font-family:${sans}; font-size:12px; font-weight:700; letter-spacing:.01em; line-height:1;
-          color:${T.text}; white-space:nowrap;
-          border:1px solid ${accentOrFallback}${isDark ? "66" : "55"};
-          background:linear-gradient(135deg, ${accentOrFallback}${isDark ? "33" : "1f"} 0%, ${accentOrFallback}${isDark ? "0f" : "08"} 100%);
-          box-shadow:inset 0 1px 0 rgba(255,255,255,${isDark ? ".08" : ".75"}), 0 8px 20px -10px ${accentOrFallback}aa;
-          transition:transform .15s ease, box-shadow .2s ease, border-color .2s ease, background .25s ease, color .2s ease;
+          display:inline-flex; align-items:center; gap:8px; height:32px; padding:0 5px 0 11px; border-radius:9px; cursor:pointer;
+          font-family:${sans}; font-size:12px; font-weight:600; line-height:1; color:${T.text}; white-space:nowrap;
+          border:1px solid ${T.border}; background:transparent;
+          transition:border-color .15s ease, color .15s ease;
         }
-        .sdv-copy-btn::after {
-          content:""; position:absolute; inset:0; border-radius:inherit; pointer-events:none;
-          background:linear-gradient(110deg, transparent 30%, rgba(255,255,255,${isDark ? ".16" : ".6"}) 50%, transparent 70%);
-          transform:translateX(-120%); transition:transform .65s ease;
-        }
-        .sdv-copy-btn:hover:not(:disabled) {
-          transform:translateY(-1px); border-color:${accentOrFallback}aa;
-          box-shadow:inset 0 1px 0 rgba(255,255,255,${isDark ? ".1" : ".85"}), 0 12px 24px -10px ${accentOrFallback}cc;
-        }
-        .sdv-copy-btn:hover:not(:disabled)::after { transform:translateX(120%); }
-        .sdv-copy-btn:active:not(:disabled) { transform:translateY(0) scale(.97); }
+        .sdv-copy-btn:hover:not(:disabled) { border-color:${accentOrFallback}88; }
         .sdv-copy-btn:focus-visible { outline:2px solid ${accentOrFallback}; outline-offset:2px; }
         .sdv-copy-btn:disabled { opacity:.45; cursor:not-allowed; }
-        .sdv-copy-ico { display:inline-flex; align-items:center; justify-content:center; color:${accentOrFallback}; }
+        .sdv-copy-ico { display:inline-flex; align-items:center; justify-content:center; color:${T.subtext}; }
         .sdv-copy-count {
-          display:inline-flex; align-items:center; justify-content:center; min-width:24px; height:24px; padding:0 7px;
-          border-radius:999px; font-family:${mono}; font-size:11px; font-weight:700; color:#fff;
-          background:${accentOrFallback}; box-shadow:0 2px 6px -2px ${accentOrFallback}cc;
-          font-variant-numeric:tabular-nums; transition:background .25s ease;
+          display:inline-flex; align-items:center; justify-content:center; min-width:24px; height:22px; padding:0 7px; border-radius:6px;
+          font-family:${mono}; font-size:11px; font-weight:700; color:${T.subtext}; background:${D.pillBg}; font-variant-numeric:tabular-nums;
         }
-        .sdv-copy-btn.is-copied {
-          color:${isDark ? "#4ade80" : "#15803d"}; border-color:${isDark ? "#4ade8099" : "#16a34a88"};
-          background:linear-gradient(135deg, ${isDark ? "#4ade8030" : "#16a34a22"} 0%, ${isDark ? "#4ade800d" : "#16a34a0d"} 100%);
-          box-shadow:inset 0 1px 0 rgba(255,255,255,${isDark ? ".08" : ".75"}), 0 8px 20px -10px #16a34aaa;
-        }
+        .sdv-copy-btn.is-copied { color:${isDark ? "#4ade80" : "#15803d"}; border-color:${isDark ? "#4ade8099" : "#16a34a88"}; }
         .sdv-copy-btn.is-copied .sdv-copy-ico { color:inherit; }
-        .sdv-copy-btn.is-copied .sdv-copy-count { background:#16a34a; box-shadow:0 2px 6px -2px #16a34acc; }
+        .sdv-copy-btn.is-copied .sdv-copy-count { background:#16a34a; color:#fff; }
+        .sdv-copy-btn.is-error .sdv-copy-count { color:#fff; }
         .sdv-copy-btn.is-error { color:${T.neg}; border-color:${T.neg}88; }
         .sdv-copy-btn.is-error .sdv-copy-count { background:${T.neg}; }
         .sdv-copy-pop { animation:sdvCopyPop .35s cubic-bezier(.2,1.4,.4,1) both; }
@@ -18233,6 +18222,8 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
           .sdv-outer { overflow-y:auto !important; overflow-x:hidden !important; }
           .sdv-shell { flex:0 0 auto; }
           .sdv-table-shell { flex:0 0 auto; }
+          /* Pinned header: the table scrolls inside this box so the column headers stay visible.
+             To restore full-page table scrolling, delete the max-height line and use overflow-y:hidden. */
           .sdv-table-wrap { flex:0 0 auto !important; overflow-x:auto !important; overflow-y:hidden !important; min-height:260px; }
         }
         @media (max-width:900px) {
@@ -18295,38 +18286,35 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
 
                 <div className="sdv-topcard">
                     <div className="sdv-hero">
-                        <div>
-                            <div style={{
-                                display: "inline-flex", alignItems: "center", gap: 8, padding: "7px 11px", borderRadius: 999,
-                                border: `1px solid ${accentOrFallback}22`, background: `${accentOrFallback}12`, color: accentOrFallback,
-                                fontSize: 10.5, fontWeight: 700, letterSpacing: ".1em", textTransform: "uppercase"
-                            }}>
-                                <span style={{ width: 7, height: 7, borderRadius: "50%", background: accentOrFallback, boxShadow: `0 0 0 5px ${accentOrFallback}16` }} />
-                                Screen detail
-                            </div>
-                            <div style={{ marginTop: 14, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                                <div style={{ width: 4, height: 20, borderRadius: 999, background: accentOrFallback, flexShrink: 0 }} />
-                                <div style={{ fontSize: 26, fontWeight: 800, letterSpacing: "-.04em", color: T.text, lineHeight: 1.08 }}>{title}</div>
-                            </div>
-                            {subtitle && (
-                                <div style={{ marginTop: 8, fontSize: 13.5, color: T.subtext, lineHeight: 1.65, maxWidth: 760 }}>
-                                    {subtitle}
-                                </div>
+                        <div className="sdv-hero-main">
+                            <div className="sdv-hero-title"><h1>{title}</h1></div>
+                            {(detail.summary || subtitle) && <p className="sdv-hero-sum">{detail.summary || subtitle}</p>}
+                            {detail.criteria && (
+                                <details className="sdv-how">
+                                    <summary>How this screen works</summary>
+                                    <p>{detail.criteria}</p>
+                                </details>
                             )}
                         </div>
-                        <div className="sdv-summary-grid">
-                            <div className="sdv-summary-card">
-                                <b>{filteredRows.length.toLocaleString("en-IN")}</b>
-                                <span>Visible stocks</span>
-                            </div>
-                            <div className="sdv-summary-card">
-                                <b>{filters.length}</b>
-                                <span>Active filters</span>
-                            </div>
-                            <div className="sdv-summary-card">
-                                <b>{scoreKey && filteredRows[0] ? (formatVal ? formatVal(Number(filteredRows[0][scoreKey] ?? 0), filteredRows[0]) : Number(filteredRows[0][scoreKey] ?? 0).toFixed(2)) : "--"}</b>
-                                <span>{scoreLabel || "Primary score"}</span>
-                            </div>
+                        <div className="sdv-hero-stats">
+                            {heroAvg3m != null && (
+                                <div>
+                                    <b style={{ color: heroAvg3m >= 0 ? heroUp : heroDown }}>{`${heroAvg3m >= 0 ? "+" : ""}${heroAvg3m.toFixed(1)}%`}</b>
+                                    <span>avg 3M return</span>
+                                </div>
+                            )}
+                            {detail.newCount > 0 && (
+                                <div>
+                                    <b style={{ color: heroUp }}>{`+${detail.newCount.toLocaleString("en-IN")}`}</b>
+                                    <span>{detail.newDate ? `new since ${detail.newDate}` : "new since last visit"}</span>
+                                </div>
+                            )}
+                            {dataUpdatedAt != null && (
+                                <div>
+                                    <b style={{ fontSize: 13, fontWeight: 600, paddingTop: 4 }}>{fmtUpdatedAt(dataUpdatedAt)}</b>
+                                    <span>data updated</span>
+                                </div>
+                            )}
                         </div>
                     </div>
 
@@ -18350,18 +18338,7 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
                             Screens
                         </button>
 
-                        <div style={{ display: "flex", alignItems: "center", gap: 10, flex: 1, minWidth: 0 }}>
-                            <div style={{ width: 3, height: 16, borderRadius: 2, background: accentOrFallback, flexShrink: 0 }} />
-                            <span style={{ fontSize: 13, fontWeight: 700, color: T.text, whiteSpace: "nowrap" }}>{title}</span>
-                            {subtitle && (
-                                <span className="sdv-subtitle" style={{
-                                    fontSize: 12, color: T.subtext, overflow: "hidden",
-                                    textOverflow: "ellipsis", whiteSpace: "nowrap"
-                                }}>
-                                    {subtitle}
-                                </span>
-                            )}
-                        </div>
+                        <div style={{ flex: 1, minWidth: 0 }} />
 
                         {/* Pivot TF selector  shown in pivotMode and retestMode */}
                         {(pivotMode || retestMode) && detail.pivotTFOptions && (
@@ -18531,7 +18508,7 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
                             <span className="sdv-topline-desc" style={{ fontSize: 12, color: T.subtext }}></span>
                         </div>
                         <div className="sdv-topline-sort" style={{ fontFamily: mono, fontSize: 11.5, color: T.subtext }}>
-                            {sortKey ? <>Sorted by <strong style={{ color: T.text, fontWeight: 700 }}>{sortKey}</strong> / {sortDir}</> : "Default sort"}
+                            {sortKey ? <>Sorted by <strong style={{ color: T.text, fontWeight: 700 }}>{sortLabel}</strong>{sortDir === "desc" ? ", high to low" : ", low to high"}</> : "Default sort"}
                         </div>
                     </div>
                     <div ref={tableRef} className="sdv-table-wrap" style={{
@@ -18563,16 +18540,14 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
                                     }}>
                                         <th style={{
                                             padding: isMobileTable ? "8px 0 8px 8px" : "11px 0 11px 16px", textAlign: "left",
-                                            fontSize: isMobileTable ? 9.5 : 12, fontWeight: 800, textTransform: "uppercase",
-                                            letterSpacing: ".12em", color: T.muted,
+                                            fontSize: isMobileTable ? 9.5 : 12, fontWeight: 600, letterSpacing: ".01em", color: T.muted,
                                             position: "sticky", left: 0, zIndex: 11,
                                             background: D.tableHeadBg, borderRight: `1px solid ${D.panelBorder}`,
                                             width: isMobileTable ? 26 : 40, whiteSpace: "nowrap"
                                         }}>#</th>
                                         <th style={{
                                             padding: isMobileTable ? "8px 8px 8px 6px" : "11px 16px 11px 10px", textAlign: "left",
-                                            fontSize: isMobileTable ? 9.5 : 12, fontWeight: 800, textTransform: "uppercase",
-                                            letterSpacing: ".12em", color: T.muted,
+                                            fontSize: isMobileTable ? 9.5 : 12, fontWeight: 600, letterSpacing: ".01em", color: T.muted,
                                             position: "sticky", left: isMobileTable ? 26 : 40, zIndex: 11,
                                             background: D.tableHeadBg, borderRight: `1px solid ${D.panelBorder}`,
                                             minWidth: isMobileTable ? 100 : 170, whiteSpace: "nowrap"
@@ -18582,8 +18557,7 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
                                             <th onClick={() => handleSort("close")}
                                                 style={{
                                                     padding: isMobileTable ? "8px 8px" : "11px 16px", textAlign: "right",
-                                                    fontSize: isMobileTable ? 9.5 : 12, fontWeight: 800, textTransform: "uppercase",
-                                                    letterSpacing: ".12em", whiteSpace: "nowrap",
+                                                    fontSize: isMobileTable ? 9.5 : 12, fontWeight: 600, letterSpacing: ".01em", whiteSpace: "nowrap",
                                                     cursor: "pointer", userSelect: "none",
                                                     color: sortKey === "close" ? accentOrFallback : T.muted,
                                                     background: sortKey === "close" ? (isDark ? `${accentOrFallback}0d` : `${accentOrFallback}07`) : D.tableHeadBg,
@@ -18596,8 +18570,7 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
                                             <th onClick={() => handleSort(scoreKey)}
                                                 style={{
                                                     padding: isMobileTable ? "8px 8px" : "11px 16px", textAlign: "right",
-                                                    fontSize: isMobileTable ? 9.5 : 12, fontWeight: 800, textTransform: "uppercase",
-                                                    letterSpacing: ".12em", whiteSpace: "nowrap",
+                                                    fontSize: isMobileTable ? 9.5 : 12, fontWeight: 600, letterSpacing: ".01em", whiteSpace: "nowrap",
                                                     cursor: "pointer", userSelect: "none", color: accentOrFallback,
                                                     background: isDark ? `${accentOrFallback}0d` : `${accentOrFallback}07`,
                                                     borderBottom: `2px solid ${accentOrFallback}`,
@@ -18610,8 +18583,7 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
                                             <th key={c.key} onClick={() => handleSort(c.key)}
                                                 style={{
                                                     padding: isMobileTable ? "8px 8px" : "11px 16px", textAlign: "right",
-                                                    fontSize: isMobileTable ? 9.5 : 12, fontWeight: 800, textTransform: "uppercase",
-                                                    letterSpacing: ".12em", whiteSpace: "nowrap",
+                                                    fontSize: isMobileTable ? 9.5 : 12, fontWeight: 600, letterSpacing: ".01em", whiteSpace: "nowrap",
                                                     cursor: "pointer", userSelect: "none",
                                                     color: sortKey === c.key ? accentOrFallback : T.muted,
                                                     background: sortKey === c.key ? (isDark ? `${accentOrFallback}0d` : `${accentOrFallback}07`) : D.tableHeadBg,
@@ -18629,7 +18601,10 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
                                             padding: "60px 20px", textAlign: "center",
                                             color: T.muted, fontSize: 13
                                         }}>
-                                            No stocks match the current filters
+                                            <div>No stocks match the current filters</div>
+                                            {filters.length > 0 && (
+                                                <button type="button" onClick={() => setFilters([])} style={{ ...chipBtn, margin: "14px auto 0" }}>Clear filters</button>
+                                            )}
                                         </td></tr>
                                     ) : pagedRows.map((row, i) => {
                                         const idx = pageStart + i;
@@ -18886,6 +18861,11 @@ function PatternFilterModule({ T, onBack, initialTab, industryMap, universe, uni
     const mono = "'IBM Plex Mono', monospace";
     const D = useMemo(() => buildDashboardTheme(T), [T]);
     const ACCENT = isDark ? "#6366f1" : "#4f46e5";
+    // Same mobile breakpoint ScreenDetailView's table uses
+    const isMobileTable = useViewportBelow(640);
+    const [tickerCopyState, setTickerCopyState] = useState("idle"); // idle | copied | error
+    const copyTimerRef = useRef(null);
+    useEffect(() => () => clearTimeout(copyTimerRef.current), []);
 
     const [activeTab, setActiveTab] = useState(initialTab || PATTERN_FILTER_TABS[0].id);
     const [rowsByTab, setRowsByTab] = useState({});
@@ -19077,24 +19057,45 @@ function PatternFilterModule({ T, onBack, initialTab, industryMap, universe, uni
         ? <span style={{ opacity: .2, marginLeft: 2, fontSize: 8 }}></span>
         : <span style={{ marginLeft: 2, color: ACCENT, fontSize: 8 }}>{sortDir === "desc" ? "" : ""}</span>;
 
+    const sortLabel = (columns.find(c => c.key === sortKey) || {}).label || sortKey;
+
+    // Copy every ticker on the current page, comma-separated (same as ScreenDetailView)
+    const handleCopyTickers = async () => {
+        const text = pagedRows.map(r => r.ticker).filter(Boolean).join(",");
+        if (!text) return;
+        let ok = false;
+        try {
+            if (navigator.clipboard && window.isSecureContext) {
+                await navigator.clipboard.writeText(text);
+                ok = true;
+            }
+        } catch (_) { /* fall through to the legacy path */ }
+        if (!ok) {
+            try {
+                const ta = document.createElement("textarea");
+                ta.value = text;
+                ta.setAttribute("readonly", "");
+                ta.style.cssText = "position:fixed;top:-1000px;opacity:0";
+                document.body.appendChild(ta);
+                ta.select();
+                ok = document.execCommand("copy");
+                document.body.removeChild(ta);
+            } catch (_) { ok = false; }
+        }
+        setTickerCopyState(ok ? "copied" : "error");
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = setTimeout(() => setTickerCopyState("idle"), 2200);
+    };
+
     return (
         <div className="pfv-outer" ref={outerRef} style={{
             display: "flex", flexDirection: "column", width: "100%", height: "100%",
             background: T.bg, color: T.text, fontFamily: sans, flex: 1, minHeight: 0, overflow: "hidden"
         }}>
             <style>{`
-        .pfv-shell { width:min(100%, 1400px); margin:0 auto; display:flex; flex-direction:column; flex:1; min-height:0; padding:16px 18px 20px; gap:14px; overflow:hidden; }
-        .pfv-topcard {
-          border:1px solid ${T.border}; border-radius:24px; overflow:hidden;
-          display:flex; flex-direction:column; flex:1; min-height:0;
-          background:${isDark
-                    ? "linear-gradient(180deg, rgba(15,23,42,0.94) 0%, rgba(10,15,28,0.98) 100%)"
-                    : "linear-gradient(180deg, rgba(255,255,255,0.96) 0%, rgba(245,247,255,0.98) 100%)"};
-          box-shadow:${isDark ? "0 24px 60px rgba(0,0,0,0.28)" : "0 24px 60px rgba(148,163,184,0.18)"};
-        }
-        .pfv-hero { flex-shrink:0; padding:18px 20px 16px; border-bottom:1px solid ${T.border};
-          background:${isDark ? "linear-gradient(135deg, rgba(99,102,241,0.10) 0%, rgba(15,23,42,0) 60%)" : "linear-gradient(135deg, rgba(79,70,229,0.08) 0%, rgba(255,255,255,0) 60%)"};
-        }
+        .pfv-shell { width:min(100%, 1400px); margin:0 auto; display:flex; flex-direction:column; flex:1; min-height:0; padding:16px 18px 20px; gap:14px; }
+        .pfv-topcard { flex-shrink:0; border:1px solid ${T.border}; border-radius:14px; overflow:hidden; background:${D.panelBg}; box-shadow:${D.shadowMd}; }
+        .pfv-hero { padding:20px 22px 18px; border-bottom:1px solid ${T.border}; }
         .pfv-tabbar { flex-shrink:0; display:flex; align-items:center; gap:8px; padding:12px 20px; flex-wrap:wrap; border-bottom:1px solid ${T.border}; }
         .pfv-tab {
           padding:8px 14px; border-radius:10px; border:1px solid ${T.border}; background:${T.card};
@@ -19102,43 +19103,58 @@ function PatternFilterModule({ T, onBack, initialTab, industryMap, universe, uni
           transition:.12s; white-space:nowrap;
         }
         .pfv-tab.active { background:${ACCENT}; border-color:${ACCENT}; color:#fff; }
-        .pfv-table-shell { flex:1; min-height:0; display:flex; flex-direction:column; overflow:hidden; }
-        .pfv-table-wrap { flex:1; min-height:0; overflow:auto; }
-        table.pfv-table { width:100%; border-collapse:collapse; font-family:${sans}; }
-        table.pfv-table th { padding:11px 16px; text-align:left; font-size:12px; font-weight:800; color:${T.muted};
-          text-transform:uppercase; letter-spacing:.12em; background:${D.tableHeadBg}; border-bottom:1px solid ${D.panelBorder};
-          position:sticky; top:0; z-index:1; cursor:pointer; white-space:nowrap; }
-        table.pfv-table td { padding:12px 16px; font-size:15.5px; border-bottom:1px solid ${D.panelBorder}; white-space:nowrap; }
-        table.pfv-table tbody tr:hover { background:${isDark ? "rgba(255,255,255,0.025)" : "rgba(15,23,42,0.02)"}; }
-        .pfv-pagination { flex-shrink:0; }
-        /* Desktop: the whole view scrolls (scrollbar at the far right of the screen);
-           the table keeps its width but grows to its full height. Mobile untouched. */
+        .pfv-table-shell {
+          flex:1; min-height:0; display:flex; flex-direction:column; overflow:hidden; border:1px solid ${T.border}; border-radius:14px;
+          background:${D.panelBg}; box-shadow:${D.shadowMd};
+        }
+        .pfv-table-topline {
+          padding:12px 16px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;
+          border-bottom:1px solid ${T.border}; background:${isDark ? "rgba(255,255,255,0.03)" : "rgba(248,250,252,0.92)"};
+        }
+        .pfv-copy-btn {
+          display:inline-flex; align-items:center; gap:8px; height:32px; padding:0 5px 0 11px; border-radius:9px; cursor:pointer;
+          font-family:${sans}; font-size:12px; font-weight:600; line-height:1; color:${T.text}; white-space:nowrap;
+          border:1px solid ${T.border}; background:transparent; transition:border-color .15s ease, color .15s ease;
+        }
+        .pfv-copy-btn:hover:not(:disabled) { border-color:${ACCENT}88; }
+        .pfv-copy-btn:focus-visible { outline:2px solid ${ACCENT}; outline-offset:2px; }
+        .pfv-copy-btn:disabled { opacity:.45; cursor:not-allowed; }
+        .pfv-copy-ico { display:inline-flex; align-items:center; justify-content:center; color:${T.subtext}; }
+        .pfv-copy-count {
+          display:inline-flex; align-items:center; justify-content:center; min-width:24px; height:22px; padding:0 7px; border-radius:6px;
+          font-family:${mono}; font-size:11px; font-weight:700; color:${T.subtext}; background:${D.pillBg}; font-variant-numeric:tabular-nums;
+        }
+        .pfv-copy-btn.is-copied { color:${isDark ? "#4ade80" : "#15803d"}; border-color:${isDark ? "#4ade8099" : "#16a34a88"}; }
+        .pfv-copy-btn.is-copied .pfv-copy-ico { color:inherit; }
+        .pfv-copy-btn.is-copied .pfv-copy-count { background:#16a34a; color:#fff; }
+        .pfv-copy-btn.is-error { color:${T.neg}; border-color:${T.neg}88; }
+        .pfv-copy-btn.is-error .pfv-copy-count { background:${T.neg}; color:#fff; }
+        .pfv-copy-pop { animation:pfvCopyPop .35s cubic-bezier(.2,1.4,.4,1) both; }
+        @keyframes pfvCopyPop { 0% { transform:scale(.3); opacity:0; } 100% { transform:scale(1); opacity:1; } }
+        /* Desktop: whole view scrolls; table scrolls inside a pinned-header box (same as ScreenDetailView). */
         @media (min-width:601px) {
           .pfv-outer { overflow-y:auto !important; overflow-x:hidden !important; }
           .pfv-shell { flex:0 0 auto; }
-          .pfv-topcard { flex:0 0 auto; }
           .pfv-table-shell { flex:0 0 auto; }
-          .pfv-table-wrap { flex:0 0 auto; overflow-x:auto; overflow-y:hidden; min-height:260px; }
+          .pfv-table-wrap { flex:0 0 auto !important; overflow-x:auto !important; overflow-y:hidden !important; min-height:260px; }
         }
         .pfv-mobile-back { display:none; }
         @media (max-width:600px) {
-          /* On mobile the hero/badge/description ate most of the screen and
-             .pfv-shell has overflow:hidden (no page scroll), so the table
-             was squeezed into a sliver with no way to reveal more of it.
-             Mirror ScreenDetailView's mobile pattern: collapse the header
-             chrome down to a slim back bar and let the table take the rest. */
+          .pfv-outer { overflow:hidden; }
           .pfv-shell { padding:0; gap:0; width:100%; }
-          .pfv-topcard { border-radius:0; border:none; }
+          .pfv-topcard { border-radius:0; border:none; box-shadow:none; border-bottom:1px solid ${T.border}; }
           .pfv-hero { display:none !important; }
           .pfv-mobile-back {
             display:flex; align-items:center; gap:10px; flex-shrink:0;
             padding:0 14px; height:46px;
             background:${T.surface}; border-bottom:1px solid ${T.border};
           }
-          .pfv-tabbar { flex-wrap:nowrap; overflow-x:auto; -webkit-overflow-scrolling:touch; padding:10px 14px; }
+          .pfv-tabbar { flex-wrap:nowrap; overflow-x:auto; -webkit-overflow-scrolling:touch; padding:10px 14px; border-bottom:none; }
           .pfv-tab { flex-shrink:0; }
-          .pfv-filterbar { flex-wrap:nowrap !important; overflow-x:auto; -webkit-overflow-scrolling:touch; padding:8px 14px !important; }
-          .pfv-table-shell { border-radius:0; }
+          .pfv-filterbar { flex-wrap:nowrap !important; overflow-x:auto; -webkit-overflow-scrolling:touch; padding:8px 14px !important; border-bottom:none !important; }
+          .pfv-table-topline { padding:8px 12px; }
+          .pfv-topline-sort { display:none !important; }
+          .pfv-table-shell { flex:1; min-height:0; border-radius:0; border:none; border-top:1px solid ${T.border}; box-shadow:none; }
         }
       `}</style>
 
@@ -19180,7 +19196,7 @@ function PatternFilterModule({ T, onBack, initialTab, industryMap, universe, uni
                         </div>
                         <div style={{ marginTop: 14, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
                             <div style={{ width: 4, height: 20, borderRadius: 999, background: ACCENT, flexShrink: 0 }} />
-                            <div style={{ fontSize: 26, fontWeight: 800, letterSpacing: "-.04em", color: T.text, lineHeight: 1.08 }}>
+                            <div style={{ fontSize: 22, fontWeight: 700, letterSpacing: "-.02em", color: T.text, lineHeight: 1.2 }}>
                                 Pattern Filters
                             </div>
                         </div>
@@ -19351,127 +19367,281 @@ function PatternFilterModule({ T, onBack, initialTab, industryMap, universe, uni
                         </button>
                     </div>
 
-                    <div className="pfv-table-shell">
-                        <div className="pfv-table-wrap" ref={tableRef}>
-                            {isLoading ? (
-                                <div style={{ padding: 40, textAlign: "center", color: T.subtext, fontSize: 13 }}>
-                                    Loading {activeMeta?.label} scan
-                                </div>
-                            ) : error ? (
-                                <div style={{ padding: 40, textAlign: "center", color: negClr, fontSize: 13 }}>
-                                    {error}
-                                </div>
-                            ) : sortedRows.length === 0 ? (
-                                <div style={{ padding: 40, textAlign: "center", color: T.subtext, fontSize: 13 }}>
+                </div>
+
+                <div className="pfv-table-shell">
+                    <div className="pfv-table-topline">
+                        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                            <button type="button"
+                                className={`pfv-copy-btn${tickerCopyState === "copied" ? " is-copied" : tickerCopyState === "error" ? " is-error" : ""}`}
+                                onClick={handleCopyTickers}
+                                disabled={pagedRows.length === 0}
+                                title="Copy all tickers on this page as a comma-separated list"
+                                aria-label={`Copy ${pagedRows.length} tickers as a comma-separated list`}>
+                                <span className="pfv-copy-ico">
+                                    {tickerCopyState === "copied" ? (
+                                        <svg className="pfv-copy-pop" width="14" height="14" viewBox="0 0 16 16" fill="none"
+                                            stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                            <path d="M3 8.5l3.2 3.2L13 4.8" />
+                                        </svg>
+                                    ) : (
+                                        <svg width="14" height="14" viewBox="0 0 16 16" fill="none"
+                                            stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                                            <rect x="5.5" y="5.5" width="8" height="8" rx="1.8" />
+                                            <path d="M10.5 5.5V4a1.8 1.8 0 0 0-1.8-1.8H4A1.8 1.8 0 0 0 2.2 4v4.7A1.8 1.8 0 0 0 4 10.5h1.5" />
+                                        </svg>
+                                    )}
+                                </span>
+                                <span>{tickerCopyState === "copied" ? "Copied" : tickerCopyState === "error" ? "Couldn't copy" : "Copy tickers"}</span>
+                                <span className="pfv-copy-count">{pagedRows.length}</span>
+                            </button>
+                            <span role="status" aria-live="polite"
+                                style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>
+                                {tickerCopyState === "copied" ? `${pagedRows.length} tickers copied` : ""}
+                            </span>
+                        </div>
+                        <div className="pfv-topline-sort" style={{ fontFamily: mono, fontSize: 11.5, color: T.subtext }}>
+                            {sortKey ? <>Sorted by <strong style={{ color: T.text, fontWeight: 700 }}>{sortLabel}</strong>{sortDir === "desc" ? ", high to low" : ", low to high"}</> : "Default sort"}
+                        </div>
+                    </div>
+
+                    <div ref={tableRef} className="pfv-table-wrap" style={{
+                        flex: 1, overflow: "auto", scrollbarWidth: "thin",
+                        scrollbarColor: `${T.border} transparent`,
+                        WebkitOverflowScrolling: "touch"
+                    }}>
+                        {isLoading ? (
+                            <div style={{
+                                display: "flex", alignItems: "center", justifyContent: "center",
+                                height: "100%", minHeight: 240, gap: 10, color: T.subtext
+                            }}>
+                                <div style={{
+                                    width: 16, height: 16, border: `1.5px solid ${T.border}`,
+                                    borderTopColor: ACCENT, borderRadius: "50%",
+                                    animation: "finspin .7s linear infinite"
+                                }} />
+                                <span style={{ fontSize: 12, fontFamily: sans }}>Loading</span>
+                            </div>
+                        ) : error ? (
+                            <div style={{ padding: "60px 20px", textAlign: "center", color: negClr, fontSize: 13 }}>
+                                {error}
+                            </div>
+                        ) : sortedRows.length === 0 ? (
+                            <div style={{ padding: "60px 20px", textAlign: "center", color: T.muted, fontSize: 13 }}>
+                                <div>
                                     {filters.length > 0 || exchangeFilter !== "ALL"
-                                        ? "No stocks match the current filters."
-                                        : "No stocks currently match this pattern."}
+                                        ? "No stocks match the current filters"
+                                        : "No stocks currently match this pattern"}
                                 </div>
-                            ) : (
-                                <table className="pfv-table">
-                                    <thead>
-                                        <tr>
-                                            {columns.map(c => (
-                                                <th key={c.key} onClick={() => handleSort(c.key)}
-                                                    style={{
-                                                        textAlign: c.align,
-                                                        background: sortKey === c.key ? (isDark ? `${ACCENT}0d` : `${ACCENT}07`) : D.tableHeadBg
-                                                    }}>
-                                                    {c.label}<SortArrow k={c.key} />
-                                                </th>
-                                            ))}
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {pagedRows.map((row, i) => (
+                            </div>
+                        ) : (
+                            <table style={{
+                                width: "max-content", minWidth: "100%",
+                                borderCollapse: "collapse", fontFamily: sans
+                            }}>
+                                <thead>
+                                    <tr style={{
+                                        position: "sticky", top: 0, zIndex: 10,
+                                        background: D.tableHeadBg, borderBottom: `1px solid ${D.panelBorder}`
+                                    }}>
+                                        <th style={{
+                                            padding: isMobileTable ? "8px 0 8px 8px" : "11px 0 11px 16px", textAlign: "left",
+                                            fontSize: isMobileTable ? 9.5 : 12, fontWeight: 600, letterSpacing: ".01em", color: T.muted,
+                                            position: "sticky", left: 0, zIndex: 11,
+                                            background: D.tableHeadBg, borderRight: `1px solid ${D.panelBorder}`,
+                                            width: isMobileTable ? 26 : 40, whiteSpace: "nowrap"
+                                        }}>#</th>
+                                        <th onClick={() => handleSort("name")}
+                                            style={{
+                                                padding: isMobileTable ? "8px 8px 8px 6px" : "11px 16px 11px 10px", textAlign: "left",
+                                                fontSize: isMobileTable ? 9.5 : 12, fontWeight: 600, letterSpacing: ".01em",
+                                                color: (sortKey === "name" || sortKey === "ticker") ? ACCENT : T.muted,
+                                                cursor: "pointer", userSelect: "none",
+                                                position: "sticky", left: isMobileTable ? 26 : 40, zIndex: 11,
+                                                background: D.tableHeadBg, borderRight: `1px solid ${D.panelBorder}`,
+                                                minWidth: isMobileTable ? 100 : 170, whiteSpace: "nowrap"
+                                            }}>
+                                            Company <SortArrow k="name" />
+                                        </th>
+                                        {columns.filter(c => c.key !== "ticker" && c.key !== "name").map(c => (
+                                            <th key={c.key} onClick={() => handleSort(c.key)}
+                                                style={{
+                                                    padding: isMobileTable ? "8px 8px" : "11px 16px", textAlign: "right",
+                                                    fontSize: isMobileTable ? 9.5 : 12, fontWeight: 600, letterSpacing: ".01em", whiteSpace: "nowrap",
+                                                    cursor: "pointer", userSelect: "none",
+                                                    color: sortKey === c.key ? ACCENT : T.muted,
+                                                    background: sortKey === c.key ? (isDark ? `${ACCENT}0d` : `${ACCENT}07`) : D.tableHeadBg,
+                                                    borderBottom: sortKey === c.key ? `2px solid ${ACCENT}` : "none",
+                                                    transition: "background .1s, color .1s"
+                                                }}>
+                                                {c.label} <SortArrow k={c.key} />
+                                            </th>
+                                        ))}
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {pagedRows.map((row, i) => {
+                                        const idx = pageStart + i;
+                                        const tk = String(row.ticker || "");
+                                        const hue = tk.split("").reduce((h, ch) => h + ch.charCodeAt(0) * 37, 0) % 360;
+                                        const badgeBg = isDark ? `hsl(${hue},18%,18%)` : `hsl(${hue},28%,90%)`;
+                                        const badgeColor = isDark ? `hsl(${hue},40%,62%)` : `hsl(${hue},35%,32%)`;
+                                        const stickyBg = isDark ? T.bg : T.card;
+                                        const rowHoverBg = isDark ? "rgba(255,255,255,0.035)" : "rgba(248,250,252,0.85)";
+                                        return (
                                             <tr key={row.id || `${row.ticker}-${i}`}
-                                                style={{ cursor: "pointer" }}
+                                                style={{
+                                                    borderTop: `1px solid ${isDark ? "rgba(51,65,85,0.5)" : "rgba(226,232,240,0.7)"}`,
+                                                    transition: "background .12s ease", cursor: "pointer"
+                                                }}
                                                 onMouseEnter={e => {
                                                     if (window.matchMedia("(hover: none)").matches) return;
-                                                    const rect = e.currentTarget.getBoundingClientRect();
-                                                    setHoveredRow({ ticker: row.ticker, row, anchorRect: rect });
+                                                    e.currentTarget.style.background = rowHoverBg;
+                                                    e.currentTarget.querySelectorAll("[data-sticky]").forEach(td => td.style.background = rowHoverBg);
+                                                    const companyTd = e.currentTarget.querySelectorAll("[data-sticky]")[1];
+                                                    if (companyTd) {
+                                                        const rect = companyTd.getBoundingClientRect();
+                                                        setHoveredRow({ ticker: row.ticker, row, anchorRect: rect });
+                                                    }
                                                 }}
-                                                onMouseLeave={() => {
+                                                onMouseLeave={e => {
                                                     if (window.matchMedia("(hover: none)").matches) return;
+                                                    e.currentTarget.style.background = "";
+                                                    e.currentTarget.querySelectorAll("[data-sticky]").forEach(td => td.style.background = stickyBg);
                                                     setHoveredRow(null);
                                                 }}
                                                 onClick={e => {
-                                                    // Touch devices: tap to toggle preview
+                                                    // Touch devices: tap to toggle preview; tap same row again to dismiss
                                                     if (!window.matchMedia("(hover: none)").matches) return;
+                                                    const companyTd = e.currentTarget.querySelectorAll("[data-sticky]")[1];
+                                                    if (!companyTd) return;
                                                     if (hoveredRow?.ticker === row.ticker) { setHoveredRow(null); return; }
-                                                    const rect = e.currentTarget.getBoundingClientRect();
+                                                    const rect = companyTd.getBoundingClientRect();
                                                     setHoveredRow({ ticker: row.ticker, row, anchorRect: rect });
                                                 }}>
-                                                {columns.map(c => (
-                                                    <td key={c.key} style={{
-                                                        textAlign: c.align,
-                                                        fontFamily: ["ticker", "week_end", "close", "ret_3m", "ret_6m", "ret_12m"].includes(c.key) ? mono : sans,
-                                                        fontWeight: ["ticker", "close", "ret_3m", "ret_6m", "ret_12m"].includes(c.key) ? 600 : (c.key === "name" ? 600 : 400),
-                                                        fontVariantNumeric: ["close", "ret_3m", "ret_6m", "ret_12m"].includes(c.key) ? "tabular-nums" : undefined,
-                                                        color: cellColor(c.key, row[c.key])
-                                                    }}>
-                                                        {fmtCell(row, c.key) ?? <span style={{ color: T.muted }}>{"\u2013"}</span>}
-                                                    </td>
-                                                ))}
+                                                <td data-sticky="1" style={{
+                                                    padding: isMobileTable ? "8px 0 8px 8px" : "12px 0 12px 16px",
+                                                    fontSize: isMobileTable ? 10.5 : 13.5, color: T.muted, fontFamily: mono,
+                                                    fontVariantNumeric: "tabular-nums", textAlign: "left",
+                                                    position: "sticky", left: 0, background: stickyBg, zIndex: 2,
+                                                    borderRight: `1px solid ${D.panelBorder}`, width: isMobileTable ? 26 : 40
+                                                }}>
+                                                    {idx + 1}
+                                                </td>
+                                                <td data-sticky="1" style={{
+                                                    padding: isMobileTable ? "8px 8px 8px 6px" : "12px 16px 12px 10px",
+                                                    position: "sticky", left: isMobileTable ? 26 : 40, background: stickyBg, zIndex: 2,
+                                                    borderRight: `1px solid ${D.panelBorder}`, minWidth: isMobileTable ? 100 : 170
+                                                }}>
+                                                    <div style={{ display: "flex", alignItems: "center", gap: isMobileTable ? 5 : 8 }}>
+                                                        <div style={{
+                                                            flexShrink: 0, minWidth: isMobileTable ? 24 : 34, height: isMobileTable ? 16 : 22, borderRadius: 4,
+                                                            background: badgeBg, display: "flex", alignItems: "center",
+                                                            justifyContent: "center", padding: isMobileTable ? "0 3px" : "0 5px", fontSize: isMobileTable ? 7 : 8.5,
+                                                            fontWeight: 700, letterSpacing: ".04em", color: badgeColor,
+                                                            fontFamily: mono, textTransform: "uppercase"
+                                                        }}>
+                                                            {tk.slice(0, 5)}
+                                                        </div>
+                                                        {(row.stock_name || row.name) ? (
+                                                            <div style={{ display: "flex", flexDirection: "column", minWidth: 0, lineHeight: 1.25 }}>
+                                                                <span style={{
+                                                                    fontSize: isMobileTable ? 10.5 : 14, fontWeight: 600, color: T.text,
+                                                                    whiteSpace: "nowrap", overflow: "hidden",
+                                                                    textOverflow: "ellipsis", maxWidth: isMobileTable ? 85 : 150,
+                                                                    fontFamily: sans, letterSpacing: "0"
+                                                                }}>
+                                                                    {row.stock_name || row.name}
+                                                                </span>
+                                                                <span style={{
+                                                                    fontSize: isMobileTable ? 9 : 11, fontWeight: 500, color: T.muted,
+                                                                    fontFamily: mono, letterSpacing: ".02em"
+                                                                }}>
+                                                                    {row.ticker}
+                                                                </span>
+                                                            </div>
+                                                        ) : (
+                                                            <span style={{
+                                                                fontSize: isMobileTable ? 11 : 15.5, fontWeight: 600, color: T.text,
+                                                                whiteSpace: "nowrap", overflow: "hidden",
+                                                                textOverflow: "ellipsis", maxWidth: isMobileTable ? 75 : 120,
+                                                                fontFamily: sans, letterSpacing: "0"
+                                                            }}>
+                                                                {row.ticker}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                </td>
+                                                {columns.filter(c => c.key !== "ticker" && c.key !== "name").map(c => {
+                                                    const v = row[c.key];
+                                                    const fmt = fmtCell(row, c.key);
+                                                    const isRet = ["ret_3m", "ret_6m", "ret_12m"].includes(c.key);
+                                                    const strong = isRet || c.key === "close";
+                                                    return (
+                                                        <td key={c.key} style={{
+                                                            padding: isMobileTable ? "8px 8px" : "12px 16px", fontFamily: mono,
+                                                            fontSize: isMobileTable ? 11.5 : 15.5, fontWeight: strong ? 600 : 400,
+                                                            textAlign: "right", fontVariantNumeric: "tabular-nums",
+                                                            color: fmt == null ? T.muted : (isRet ? cellColor(c.key, v) : (c.key === "close" ? T.text : T.subtext)),
+                                                            whiteSpace: "nowrap"
+                                                        }}>
+                                                            {fmt ?? ""}
+                                                        </td>
+                                                    );
+                                                })}
                                             </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
-                            )}
-                        </div>
+                                        );
+                                    })}
+                                </tbody>
+                            </table>
+                        )}
+                    </div>
+
+                    {/* ── SOURCE + PAGINATION FOOTER (same as ScreenDetailView) ── */}
+                    <div style={{
+                        flexShrink: 0, borderTop: `1px solid ${T.border}`,
+                        padding: "5px 16px", display: "flex", alignItems: "center",
+                        justifyContent: "space-between", flexWrap: "wrap", gap: 8,
+                        background: T.surface || T.card
+                    }}>
+                        <span style={{ fontSize: 11, color: T.subtext, fontFamily: mono }}>
+                            Weekly candles (EOD){sortedRows[0]?.week_end ? ` \u00B7 Week ending ${String(sortedRows[0].week_end).slice(0, 10)}` : ""}
+                        </span>
 
                         {sortedRows.length > 0 && (
-                            <div className="pfv-pagination" style={{
-                                display: "flex", alignItems: "center", justifyContent: "space-between",
-                                padding: "12px 20px", borderTop: `1px solid ${T.border}`, flexWrap: "wrap", gap: 10
-                            }}>
-                                <span style={{ fontSize: 11, color: T.subtext, fontFamily: mono }}>
-                                    Loaded directly from pattern_filters — week ending {sortedRows[0]?.week_end ? String(sortedRows[0].week_end).slice(0, 10) : "--"}
+                            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                                <span style={{ fontSize: 11.5, color: T.subtext, fontFamily: mono, fontVariantNumeric: "tabular-nums" }}>
+                                    {pageStart + 1}{"\u2013"}{Math.min(pageStart + PAGE_SIZE, sortedRows.length)} of {sortedRows.length}
                                 </span>
-                                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                                    <span style={{ fontSize: 11.5, color: T.subtext, fontFamily: mono, fontVariantNumeric: "tabular-nums" }}>
-                                        {pageStart + 1}{"\u2013"}{Math.min(pageStart + PAGE_SIZE, sortedRows.length)} of {sortedRows.length}
+                                <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                                    <button
+                                        onClick={() => goToPage(page - 1)}
+                                        disabled={page <= 1}
+                                        style={{
+                                            padding: "4px 10px", fontSize: 11.5, fontWeight: 700, fontFamily: sans,
+                                            borderRadius: 6, border: `1px solid ${D.panelBorder}`,
+                                            background: "transparent", color: page <= 1 ? T.muted : T.text,
+                                            cursor: page <= 1 ? "default" : "pointer", opacity: page <= 1 ? 0.5 : 1
+                                        }}>
+                                        Prev
+                                    </button>
+                                    <span style={{
+                                        fontSize: 11.5, color: T.text, fontFamily: mono, fontWeight: 600,
+                                        padding: "0 6px", fontVariantNumeric: "tabular-nums"
+                                    }}>
+                                        {page} / {totalPages}
                                     </span>
-                                    <div style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
-                                        <button onClick={() => goToPage(page - 1)} disabled={page <= 1}
-                                            style={{
-                                                padding: "6px 12px", fontSize: 11.5, fontWeight: 600, fontFamily: sans,
-                                                borderRadius: 999, border: `1px solid ${D.panelBorder}`,
-                                                background: isDark ? "rgba(255,255,255,0.03)" : "rgba(255,255,255,0.92)",
-                                                color: page <= 1 ? T.muted : T.text,
-                                                cursor: page <= 1 ? "not-allowed" : "pointer", opacity: page <= 1 ? 0.4 : 1
-                                            }}>
-                                            Prev
-                                        </button>
-                                        {(() => {
-                                            let s = Math.max(1, page - 3); let e = Math.min(totalPages, s + 6); s = Math.max(1, e - 6);
-                                            const pages = []; for (let p = s; p <= e; p++) pages.push(p);
-                                            return pages.map(p => (
-                                                <button key={p} onClick={() => goToPage(p)}
-                                                    style={{
-                                                        padding: "6px 10px", minWidth: 34, fontSize: 11.5,
-                                                        fontWeight: p === page ? 700 : 500, fontFamily: mono,
-                                                        borderRadius: 999,
-                                                        border: `1px solid ${p === page ? ACCENT + "55" : D.panelBorder}`,
-                                                        background: p === page ? withAlpha(ACCENT, isDark ? 0.18 : 0.10) : (isDark ? "rgba(255,255,255,0.03)" : "rgba(255,255,255,0.92)"),
-                                                        color: p === page ? ACCENT : T.subtext,
-                                                        cursor: "pointer", fontVariantNumeric: "tabular-nums"
-                                                    }}>
-                                                    {p}
-                                                </button>
-                                            ));
-                                        })()}
-                                        <button onClick={() => goToPage(page + 1)} disabled={page >= totalPages}
-                                            style={{
-                                                padding: "6px 12px", fontSize: 11.5, fontWeight: 600, fontFamily: sans,
-                                                borderRadius: 999, border: `1px solid ${D.panelBorder}`,
-                                                background: isDark ? "rgba(255,255,255,0.03)" : "rgba(255,255,255,0.92)",
-                                                color: page >= totalPages ? T.muted : T.text,
-                                                cursor: page >= totalPages ? "not-allowed" : "pointer", opacity: page >= totalPages ? 0.4 : 1
-                                            }}>
-                                            Next
-                                        </button>
-                                    </div>
+                                    <button
+                                        onClick={() => goToPage(page + 1)}
+                                        disabled={page >= totalPages}
+                                        style={{
+                                            padding: "4px 10px", fontSize: 11.5, fontWeight: 700, fontFamily: sans,
+                                            borderRadius: 6, border: `1px solid ${D.panelBorder}`,
+                                            background: "transparent", color: page >= totalPages ? T.muted : T.text,
+                                            cursor: page >= totalPages ? "default" : "pointer", opacity: page >= totalPages ? 0.5 : 1
+                                        }}>
+                                        Next
+                                    </button>
                                 </div>
                             </div>
                         )}
@@ -19489,6 +19659,99 @@ function PatternFilterModule({ T, onBack, initialTab, industryMap, universe, uni
                     industryMap={industryMap}
                 />
             )}
+        </div>
+    );
+}
+
+// ── Screens page helpers: category list, anchors and "new since last visit" snapshots.
+// The snapshot lives in localStorage (per browser): it remembers which tickers each
+// screen held the last time the page was opened on an earlier day, so cards can show
+// how many matches are new. A server-side daily snapshot would make this cross-device.
+const SCR_CATS = ["Market Leaders", "Momentum Screens", "Breakouts", "Gap Screens", "Pullbacks", "Tight Bases", "Legend Screens", "Chart Patterns", "Bearish Screens"];
+const scrCatId = n => "scr-cat-" + String(n).toLowerCase().replace(/[^a-z0-9]+/g, "-");
+const SCR_SNAP_KEY = "tradeedge_screens_snap_v1";
+const scrSnap = { loaded: false, timer: null, notify: null, listeners: new Set(), data: { date: "", prevDate: "", prev: {}, cur: {} } };
+const scrMeta = {}; // in-memory: snapshot key -> { title, bearish } (titles are not persisted)
+const scrToday = () => { try { return new Date().toLocaleDateString("en-CA"); } catch (e) { return ""; } };
+const scrSnapLoad = () => {
+    if (scrSnap.loaded) return;
+    scrSnap.loaded = true;
+    try {
+        const raw = JSON.parse(localStorage.getItem(SCR_SNAP_KEY) || "null");
+        if (raw && raw.date && raw.cur) scrSnap.data = { date: raw.date, prevDate: raw.prevDate || "", prev: raw.prev || {}, cur: raw.cur };
+    } catch (e) { /* ignore corrupt snapshot */ }
+    const today = scrToday();
+    if (scrSnap.data.date && scrSnap.data.date !== today) {
+        scrSnap.data = { date: today, prevDate: scrSnap.data.date, prev: scrSnap.data.cur, cur: {} };
+    } else if (!scrSnap.data.date) {
+        scrSnap.data.date = today;
+    }
+};
+const scrSnapRecord = (key, tickers, meta) => {
+    scrSnapLoad();
+    scrSnap.data.cur[key] = tickers;
+    if (meta) scrMeta[key] = meta;
+    clearTimeout(scrSnap.notify);
+    scrSnap.notify = setTimeout(() => scrSnap.listeners.forEach(fn => fn()), 250);
+    clearTimeout(scrSnap.timer);
+    scrSnap.timer = setTimeout(() => {
+        try { localStorage.setItem(SCR_SNAP_KEY, JSON.stringify(scrSnap.data)); } catch (e) { /* quota */ }
+    }, 800);
+};
+// Returns null when there is no earlier snapshot to compare with.
+const scrSnapNew = (key, tickers) => {
+    scrSnapLoad();
+    const prev = scrSnap.data.prev[key];
+    if (!prev) return null;
+    const seen = new Set(prev);
+    let n = 0;
+    for (const t of tickers) if (!seen.has(t)) n++;
+    return n;
+};
+
+// Stocks that appear on the most bullish screens at once. Built from the same per-screen
+// ticker lists the cards record for the "new" counts, so it needs no extra fetches.
+function ScreensConfluence({ universe, ready }) {
+    const [, force] = useState(0);
+    const [copied, setCopied] = useState(false);
+    useEffect(() => {
+        const fn = () => force(n => n + 1);
+        scrSnap.listeners.add(fn);
+        return () => { scrSnap.listeners.delete(fn); };
+    }, []);
+    if (!ready) return null;
+    scrSnapLoad();
+    const prefix = universe + ":";
+    const byTicker = {};
+    let screens = 0;
+    Object.keys(scrSnap.data.cur).forEach(k => {
+        const meta = scrMeta[k];
+        if (!k.startsWith(prefix) || !meta || meta.bearish) return;
+        screens++;
+        (scrSnap.data.cur[k] || []).forEach(t => { (byTicker[t] = byTicker[t] || []).push(meta.title); });
+    });
+    const ranked = Object.keys(byTicker).filter(t => byTicker[t].length >= 3)
+        .sort((a, b) => byTicker[b].length - byTicker[a].length || a.localeCompare(b)).slice(0, 10);
+    if (!ranked.length) return null;
+    const copy = async () => {
+        try { await navigator.clipboard.writeText(ranked.join(",")); setCopied(true); setTimeout(() => setCopied(false), 1600); } catch (e) { /* ignore */ }
+    };
+    return (
+        <div className="scr-conf">
+            <div className="scr-conf-head">
+                <span className="scr-conf-title">Strongest confluence</span>
+                <span className="scr-conf-sub">Stocks on the most bullish screens right now, out of {screens}</span>
+                <button type="button" className="scr-conf-copy" onClick={copy}>{copied ? "Copied" : "Copy tickers"}</button>
+            </div>
+            <div className="scr-conf-grid">
+                {ranked.map(t => (
+                    <div className="scr-conf-row" key={t}>
+                        <span className="scr-conf-tk">{t}</span>
+                        <span className="scr-conf-n">{byTicker[t].length} screens</span>
+                        <span className="scr-conf-names">{byTicker[t].slice(0, 3).join(", ")}{byTicker[t].length > 3 ? `, +${byTicker[t].length - 3}` : ""}</span>
+                    </div>
+                ))}
+            </div>
         </div>
     );
 }
@@ -20655,6 +20918,62 @@ function ScreensModule({ T: themeTokens, onTechnoFundaScan }) {
     }, [pendingScreen, tablesLoading, dRsRating,
         dVolBreakout, d52wBreakout, dPivotBreakout, dFreshBreakout, dPb50dma, dPbShallow, dPbWeekly, dPbVolDryup]);
 
+    // Screens page controls: filter text, Grid/List view, rail scroll-spy
+    const [scrQuery, setScrQuery] = useState("");
+    const [scrView, setScrView] = useState(() => {
+        try { return localStorage.getItem("tradeedge_screens_view") === "list" ? "list" : "grid"; } catch (e) { return "grid"; }
+    });
+    const [scrActiveCat, setScrActiveCat] = useState("");
+    const scrRootRef = useRef(null);
+    const scrSearchRef = useRef(null);
+    const changeScrView = v => { setScrView(v); try { localStorage.setItem("tradeedge_screens_view", v); } catch (e) { /* ignore */ } };
+    // Pinned screens (by rowKey), kept in this browser's localStorage
+    const [scrPins, setScrPins] = useState(() => {
+        try { const v = JSON.parse(localStorage.getItem("tradeedge_screens_pins_v1") || "[]"); return Array.isArray(v) ? v : []; } catch (e) { return []; }
+    });
+    const togglePin = key => setScrPins(p => {
+        const n = p.includes(key) ? p.filter(k => k !== key) : [...p, key];
+        try { localStorage.setItem("tradeedge_screens_pins_v1", JSON.stringify(n)); } catch (e) { /* ignore */ }
+        return n;
+    });
+
+    // "/" focuses the filter box (ignored while typing elsewhere or when the page is hidden)
+    useEffect(() => {
+        const onKey = e => {
+            if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey) return;
+            const t = e.target, tag = t && t.tagName;
+            if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (t && t.isContentEditable)) return;
+            const el = scrSearchRef.current;
+            if (!el || el.offsetParent === null) return;
+            e.preventDefault();
+            el.focus();
+        };
+        window.addEventListener("keydown", onKey);
+        return () => window.removeEventListener("keydown", onKey);
+    }, []);
+
+    // Scroll-spy for the category rail. Reads the DOM at scroll time (sections are
+    // re-created on re-render, so an IntersectionObserver would lose its targets).
+    useEffect(() => {
+        const root = scrRootRef.current;
+        if (!root) return;
+        let raf = 0;
+        const onScroll = () => {
+            cancelAnimationFrame(raf);
+            raf = requestAnimationFrame(() => {
+                const blocks = root.querySelectorAll(".scr-cat-block");
+                if (!blocks.length) return;
+                const line = root.getBoundingClientRect().top + 130;
+                let cur = blocks[0].dataset.cat;
+                blocks.forEach(b => { if (b.getBoundingClientRect().top <= line) cur = b.dataset.cat; });
+                setScrActiveCat(p => (p === cur ? p : cur));
+            });
+        };
+        root.addEventListener("scroll", onScroll, { passive: true });
+        onScroll();
+        return () => { root.removeEventListener("scroll", onScroll); cancelAnimationFrame(raf); };
+    }, [screenDetail, patternFilterOpen, tablesLoading, scrQuery, scrView]);
+
     // Accent  a neutral blue separate from the app's green
     const ACCENT = isDark ? "#6366f1" : "#4f46e5";
 
@@ -20698,37 +21017,145 @@ function ScreensModule({ T: themeTokens, onTechnoFundaScan }) {
     .scr-cat-count {
       font-family:${mono}; font-size:10px; font-weight:700; padding:1px 7px; border-radius:999px; letter-spacing:.03em;
     }
-    .scr-card-grid {
-      display:grid; grid-template-columns:repeat(auto-fill, minmax(248px, 1fr)); gap:14px;
-    }
+    .scr-card-grid { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:14px; }
     .scr-screen-card {
       position:relative; text-align:left; cursor:pointer; width:100%; font-family:inherit;
       border-radius:14px; border:1px solid ${D.panelBorder};
       background:${D.panelBg};
-      padding:18px; display:flex; flex-direction:column; gap:14px; min-height:180px;
+      padding:18px 18px 14px; display:flex; flex-direction:column; gap:10px; min-height:172px;
       box-shadow:${D.shadowMd};
-      transition:transform .15s ease, box-shadow .15s ease, border-color .15s ease;
+      transition:box-shadow .15s ease, border-color .15s ease, opacity .15s ease;
     }
-    .scr-screen-card:hover {
-      transform:translateY(-2px);
-      box-shadow:${D.shadowLg};
-      border-color:${D.borderStrong || D.panelBorder};
+    /* short accent tick = category identity, instead of a repeated icon tile */
+    .scr-screen-card::before {
+      content:""; position:absolute; left:18px; top:-1px; width:26px; height:3px;
+      border-radius:0 0 3px 3px; background:var(--scr-accent);
     }
-    .scr-screen-card:hover .scr-card-arrow { opacity:1; transform:translateX(2px); }
-    .scr-card-icon {
-      width:36px; height:36px; border-radius:10px; flex-shrink:0;
+    .scr-screen-card:hover { box-shadow:${D.shadowLg}; border-color:${D.borderStrong || D.panelBorder}; }
+    .scr-screen-card:focus-visible { outline:2px solid ${ACCENT}; outline-offset:2px; }
+    .scr-screen-card:hover .scr-card-arrow, .scr-screen-card:focus-visible .scr-card-arrow { opacity:.8; transform:translateX(0); }
+    .scr-screen-card.scr-empty { opacity:.6; }
+    .scr-card-arrow { position:absolute; top:16px; right:16px; opacity:0; transform:translateX(-3px); transition:all .15s ease; pointer-events:none; }
+    .scr-card-head { display:flex; align-items:center; gap:8px; padding-right:22px; min-height:20px; }
+    .scr-card-body { position:relative; display:flex; flex-direction:column; gap:6px; }
+    .scr-card-title { font-size:14px; font-weight:700; color:${D.text}; letter-spacing:-0.005em; line-height:1.3; font-family:${sans}; }
+    .scr-tf-tag {
+      font-family:${mono}; font-size:9.5px; font-weight:600; line-height:1; padding:3px 6px; border-radius:5px; flex-shrink:0;
+      color:${D.subtext}; border:1px solid ${D.panelBorder}; background:${D.pillBg};
+    }
+    .scr-card-sub { font-size:12px; color:${D.subtext}; line-height:1.5; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+    .scr-info { margin-left:auto; flex-shrink:0; }
+    .scr-info-btn {
+      width:18px; height:18px; border-radius:50%; border:1px solid ${D.panelBorder}; background:transparent; color:${D.subtext};
+      font-family:${mono}; font-size:10px; font-weight:700; line-height:1; cursor:help; opacity:.55; padding:0;
       display:flex; align-items:center; justify-content:center;
     }
-    .scr-card-arrow { opacity:.4; transform:translateX(0); transition:all .15s ease; flex-shrink:0; margin-top:4px; }
-    .scr-card-body { position:relative; flex:1; }
-    .scr-card-title { font-size:14px; font-weight:700; color:${D.text}; letter-spacing:-0.005em; margin-bottom:4px; line-height:1.3; font-family:${sans}; }
-    .scr-card-sub { font-size:11.5px; color:${D.subtext}; line-height:1.5; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
-    .scr-card-footer { display:flex; align-items:flex-end; gap:14px; position:relative; padding-top:12px; border-top:1px solid ${D.panelBorder}; }
+    .scr-info-btn:hover, .scr-info-btn:focus-visible { opacity:1; }
+    .scr-info-pop {
+      display:none; position:absolute; left:12px; right:12px; top:44px; z-index:6;
+      background:${D.panelBg}; border:1px solid ${D.borderStrong || D.panelBorder}; border-radius:10px;
+      box-shadow:${D.shadowLg}; padding:10px 12px; font-size:11.5px; line-height:1.55; color:${D.subtext};
+      font-family:${sans}; font-weight:500; cursor:default;
+    }
+    .scr-info-pop b { display:block; color:${D.text}; font-size:11px; font-weight:700; margin-bottom:3px; }
+    .scr-info:hover .scr-info-pop, .scr-info:focus-within .scr-info-pop { display:block; }
+    .scr-top-row {
+      display:flex; align-items:center; gap:10px; margin-top:auto; white-space:nowrap; overflow:hidden;
+      font-family:${mono}; font-size:10.5px; color:${D.subtext}; min-height:14px;
+    }
+    .scr-top-row span { overflow:hidden; text-overflow:ellipsis; }
+    .scr-top-more { color:${D.muted || D.subtext}; opacity:.75; flex-shrink:0; }
+    .scr-card-footer { display:flex; align-items:flex-end; gap:14px; position:relative; padding-top:10px; border-top:1px solid ${D.panelBorder}; }
+    .scr-stat-num { font-family:${mono}; font-weight:700; font-variant-numeric:tabular-nums; }
+    .scr-stat-label { font-size:10.5px; color:${D.muted || D.subtext}; margin-top:1px; }
+    .scr-cat-meta { font-family:${mono}; font-size:11px; color:${D.muted || D.subtext}; }
     .scr-inline-controls { display:flex; align-items:center; gap:4px; flex-wrap:wrap; position:relative; }
+    .scr-new { font-family:${mono}; font-size:10.5px; font-weight:700; color:${isDark ? "#4ade80" : "#059669"}; margin-left:6px; }
+    .scr-cat-block { scroll-margin-top:112px; }
+    .scr-ctrl-tools { margin-left:auto; display:flex; align-items:center; gap:10px; padding:6px 0; }
+    .scr-search-wrap { position:relative; }
+    .scr-search-ico { position:absolute; left:10px; top:50%; transform:translateY(-50%); pointer-events:none; }
+    .scr-search {
+      height:32px; width:220px; padding:0 30px 0 32px; border-radius:10px; box-sizing:border-box;
+      border:1px solid ${D.panelBorder}; background:${D.pillBg}; color:${D.text};
+      font-family:${sans}; font-size:12.5px; outline:none; transition:border-color .12s;
+    }
+    .scr-search:focus { border-color:${ACCENT}; }
+    .scr-search::placeholder { color:${D.muted || D.subtext}; }
+    .scr-search-clear {
+      position:absolute; right:6px; top:50%; transform:translateY(-50%); width:20px; height:20px; border:none; border-radius:6px;
+      background:transparent; color:${D.subtext}; cursor:pointer; font-size:14px; line-height:1; padding:0;
+    }
+    .scr-view { display:flex; align-items:center; gap:2px; padding:3px; border:1px solid ${D.panelBorder}; border-radius:10px; background:${D.pillBg}; }
+    .scr-view button {
+      width:30px; height:26px; border:none; border-radius:7px; background:transparent; color:${D.muted || D.subtext};
+      display:flex; align-items:center; justify-content:center; cursor:pointer; padding:0;
+    }
+    .scr-view button.on { background:${D.panelBg}; color:${D.text}; box-shadow:0 1px 2px rgba(0,0,0,.14); }
+    .scr-rail { width:min(100%, 1400px); margin:0 auto; padding:0 24px 10px; display:flex; gap:4px; overflow-x:auto; scrollbar-width:none; box-sizing:border-box; }
+    .scr-rail::-webkit-scrollbar { display:none; }
+    .scr-rail-chip {
+      flex-shrink:0; height:26px; padding:0 11px; border-radius:999px; border:1px solid transparent; background:transparent;
+      color:${D.subtext}; font-family:${sans}; font-size:12px; font-weight:600; cursor:pointer; white-space:nowrap; transition:color .12s, background .12s;
+    }
+    .scr-rail-chip:hover { color:${D.text}; }
+    .scr-rail-chip.on { color:${D.text}; background:${D.pillBg}; border-color:${D.panelBorder}; }
+    .scr-noresult { padding:56px 0; text-align:center; color:${D.subtext}; font-size:13px; line-height:1.6; }
+    .scr-sections:has(.scr-cat-block) .scr-noresult { display:none; }
+    .scr-list { display:flex; flex-direction:column; border:1px solid ${D.panelBorder}; border-radius:14px; background:${D.panelBg}; box-shadow:${D.shadowMd}; }
+    .scr-list-head, .scr-row {
+      display:grid; grid-template-columns:minmax(0, 2.4fr) minmax(0, 1.3fr) 70px 64px 92px; align-items:center; column-gap:16px; padding:0 18px;
+    }
+    .scr-list-head { height:32px; font-size:10.5px; color:${D.muted || D.subtext}; border-bottom:1px solid ${D.panelBorder}; }
+    .scr-list-head .r, .scr-row .r { text-align:right; justify-self:end; }
+    .scr-row { position:relative; min-height:56px; padding-top:10px; padding-bottom:10px; cursor:pointer; border-bottom:1px solid ${D.panelBorder}; outline:none; transition:background .12s; }
+    .scr-row:last-child { border-bottom:none; border-radius:0 0 14px 14px; }
+    .scr-row:hover, .scr-row:focus-visible { background:${D.pillBg}; }
+    .scr-row:focus-visible { outline:2px solid ${ACCENT}; outline-offset:-2px; }
+    .scr-row.scr-empty { opacity:.6; }
+    .scr-row::before { content:""; position:absolute; left:0; top:12px; bottom:12px; width:3px; border-radius:0 3px 3px 0; background:var(--scr-accent); }
+    .scr-row-title { display:flex; align-items:center; gap:8px; font-size:13.5px; font-weight:700; color:${D.text}; font-family:${sans}; }
+    .scr-row-sub { font-size:11.5px; color:${D.subtext}; margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .scr-row .scr-top-row { margin-top:0; }
+    .scr-row .scr-info { margin-left:0; }
+    .scr-row .scr-info-pop { left:18px; right:auto; width:min(420px, calc(100% - 36px)); top:calc(100% - 6px); }
+    .scr-pin {
+      flex-shrink:0; width:22px; height:22px; border:none; border-radius:6px; background:transparent; color:${D.subtext};
+      cursor:pointer; padding:0; display:flex; align-items:center; justify-content:center; opacity:0; margin-left:auto;
+      transition:opacity .12s, color .12s, background .12s;
+    }
+    .scr-info + .scr-pin { margin-left:6px; }
+    .scr-row .scr-pin { margin-left:6px; }
+    .scr-screen-card:hover .scr-pin, .scr-row:hover .scr-pin, .scr-pin:focus-visible, .scr-pin.on { opacity:1; }
+    .scr-pin.on { color:${ACCENT}; }
+    .scr-pin:hover { color:${D.text}; background:${D.pillBg}; }
+    @media (hover:none) { .scr-pin { opacity:.6; } .scr-pin.on { opacity:1; } }
+    .scr-conf { border:1px solid ${D.panelBorder}; border-radius:14px; background:${D.panelBg}; box-shadow:${D.shadowMd}; padding:16px 18px 6px; }
+    .scr-conf-head { display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; margin-bottom:10px; }
+    .scr-conf-title { font-size:16px; font-weight:700; letter-spacing:-0.01em; color:${D.text}; font-family:${sans}; }
+    .scr-conf-sub { font-size:12.5px; color:${D.subtext}; }
+    .scr-conf-copy {
+      margin-left:auto; height:28px; padding:0 11px; border-radius:8px; border:1px solid ${D.panelBorder}; background:transparent;
+      color:${D.subtext}; font-family:${sans}; font-size:12px; font-weight:600; cursor:pointer;
+    }
+    .scr-conf-copy:hover { color:${D.text}; border-color:${D.borderStrong || D.panelBorder}; }
+    .scr-conf-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); column-gap:36px; }
+    .scr-conf-row { display:grid; grid-template-columns:104px 78px minmax(0, 1fr); align-items:center; gap:10px; padding:9px 0; border-top:1px solid ${D.panelBorder}; }
+    .scr-conf-tk { font-family:${mono}; font-size:12.5px; font-weight:700; color:${D.text}; }
+    .scr-conf-n { font-family:${mono}; font-size:11.5px; font-weight:700; color:${ACCENT}; }
+    .scr-conf-names { font-size:11.5px; color:${D.subtext}; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    @media (max-width:1100px) { .scr-card-grid { grid-template-columns:repeat(3, minmax(0, 1fr)); } }
     @media (max-width:760px) {
       .scr-page-shell { padding:16px 14px 40px; gap:14px; }
-      .scr-card-grid { grid-template-columns:repeat(auto-fill, minmax(160px, 1fr)); gap:12px; }
+      .scr-card-grid { grid-template-columns:repeat(2, minmax(0, 1fr)); gap:12px; }
       .scr-inline-controls { width:100%; }
+      .scr-ctrl-tools { width:100%; margin-left:0; }
+      .scr-search-wrap { flex:1; }
+      .scr-search { width:100%; }
+      .scr-rail { padding:0 14px 8px; }
+      .scr-list-head, .scr-row { grid-template-columns:minmax(0, 1fr) 56px 76px; column-gap:12px; padding:0 14px; }
+      .scr-list-head .c-tick, .scr-row .c-tick, .scr-list-head .c-new, .scr-row .c-new { display:none; }
+      .scr-conf-grid { grid-template-columns:1fr; }
     }
     @media (max-width:600px) {
       .scr-cat-desc { display:block !important; }
@@ -20738,39 +21165,30 @@ function ScreensModule({ T: themeTokens, onTechnoFundaScan }) {
       .scr-ctrl-universe { width:100%; }
       .scr-ctrl-universe > button { flex:1; }
       .scr-ctrl-summary { width:100%; justify-content:flex-start !important; padding-top:2px; }
-      .scr-card-grid { grid-template-columns:1fr 1fr; gap:10px; }
-      .scr-screen-card { padding:15px; min-height:160px; border-radius:12px; }
+      .scr-card-grid { gap:10px; }
+      .scr-screen-card { padding:15px 14px 12px; min-height:150px; border-radius:12px; }
       .scr-card-title { font-size:13px; }
-      .scr-card-sub { font-size:10.5px; -webkit-line-clamp:2; }
+      .scr-card-sub { font-size:11px; }
+      .scr-top-row { display:none; }
+      .scr-info { display:none; }
+      .scr-cat-block { scroll-margin-top:170px; }
     }
     @media (max-width:420px) {
       .scr-card-grid { grid-template-columns:1fr; }
     }
   `;
 
-    // Quick stats helper  uses ret_3m for avg; falls back gracefully when sparse
-    const quickStats = (rows, scoreKey) => {
+    // Quick stats helper  every card reports the same two numbers: how many
+    // stocks match and their average 3M return. Cards where ret_3m is too sparse
+    // show a dash rather than a different metric, so cards stay comparable.
+    const quickStats = (rows) => {
         if (!rows || rows.length === 0) return null;
         const ret3mVals = rows.map(r => r.ret_3m).filter(v => v != null && !isNaN(Number(v)));
         if (ret3mVals.length >= Math.ceil(rows.length * 0.5)) {
-            // enough ret_3m data  show avg 3M return as usual
             const avg = ret3mVals.reduce((s, v) => s + Number(v), 0) / ret3mVals.length;
-            return { count: rows.length, avg, label: "AVG 3M" };
+            return { count: rows.length, avg };
         }
-        if (scoreKey) {
-            // fallback: avg of the primary score column
-            const sVals = rows.map(r => r[scoreKey]).filter(v => v != null && !isNaN(Number(v)));
-            if (sVals.length) {
-                const avg = sVals.reduce((s, v) => s + Number(v), 0) / sVals.length;
-                // pct_to_breakout (Weinstein Tier-II) is itself a % figure, unlike
-                // rs_rating/mansfield_rs — show it with the same +/-% styling as AVG 3M.
-                if (scoreKey === "pct_to_breakout") {
-                    return { count: rows.length, avg, label: "AVG TO BRK" };
-                }
-                return { count: rows.length, avg, label: "AVG SCORE", noSign: true };
-            }
-        }
-        return { count: rows.length, avg: null, label: null };
+        return { count: rows.length, avg: null };
     };
     const fmtCompact = n => Number(n || 0).toLocaleString("en-IN");
 
@@ -20778,83 +21196,207 @@ function ScreensModule({ T: themeTokens, onTechnoFundaScan }) {
     // don't need to pass a color prop individually.
     const catColorCtx = createContext(ACCENT);
 
-    // Square screen card  replaces the old row + inline preview-table pattern.
-    // Clicking anywhere on the card jumps straight to the full table (ScreenDetailView),
-    // no truncated inline preview anymore.
-    const ScreenCard = ({ rowKey, title, subtitle, rows, scoreKey, scoreLabel, formatScore, tfLabel, loadingOverride, onViewAll, extraControls, detailExtra, bearish }) => {
-        const accentColor = useContext(catColorCtx);
+    // One-line plain-English description per screen. The full filter logic stays
+    // available (hover the i) but is no longer the headline copy.
+    const SCREEN_SUMMARY = {
+        "ml-rsrating": "The market's strongest stocks relative to everything else.",
+        "ml-rsimproving": "Relative strength is climbing week over week.",
+        "ml-powertrend": "Strong uptrend, rising strength and a positive 3M return.",
+        "ml-stage2early": "Fresh uptrends with relative strength building.",
+        "ml-adxdi": "Strong, rising trend with buyers in control, near highs.",
+        "ml-rsimomentum": "Healthy, rising momentum close to 52-week highs.",
+        "mom-volumemomentum": "Volume flow rising into strength.",
+        "bo-vol": "Breaking out on about twice normal volume in an uptrend.",
+        "bo-52w": "Within 7% of the 52-week high with volume and strength.",
+        "bo-pivot": "Closing above a recent pivot high.",
+        "bo-fresh": "Just cleared its 20-day high on heavy volume.",
+        "bo-fresh-weekly": "Weekly close just broke above its breakout level.",
+        "bo-multiyear": "Breaking above its 3-year high.",
+        "bo-multiyear-soon": "Closing in on a multi-year high.",
+        "bo-weekly-breakout-soon": "Weekly close nearing its resistance level.",
+        "gap-fresh-weekly": "Gapped above a prior weekly breakout level.",
+        "gap-post-tight-base-weekly": "Holding tight above a recent gap breakout.",
+        "gap-post-consolidation-weekly": "Consolidating above a recent gap breakout.",
+        "gap-post-extended-weekly": "Has run well past a recent gap breakout.",
+        "pb-50dma": "Leaders resting at their 50-day average.",
+        "pb-pivotretest": "Pulling back to retest a breakout pivot.",
+        "pb-shallow": "Leaders dipping just below their 20-day pivot.",
+        "pb-weekly": "Healthy pullback on the weekly chart.",
+        "pb-voldryup": "Pullback near the 50-day on drying-up volume.",
+        "pb-multiyear": "Pullback after a multi-year-high breakout.",
+        "tb-strict": "Strong stocks in a tight, quiet 20-day range.",
+        "tb-vcp": "Price range and volume shrinking step by step.",
+        "tb-nearbo": "Tight base sitting just below its breakout point.",
+        "tb-weekly": "Tight and tightening weekly base in a strong uptrend.",
+        "tb-htf": "Big run-up, shallow dip, then a tight flag.",
+        "mv-trend": "Meets all 8 Minervini Trend Template criteria.",
+        "tt-7of8": "Meets 7 of the 8 Trend Template criteria.",
+        "weinstein-tier1": "Confirmed Stage 2 advances with improving strength.",
+        "weinstein-tier2": "Near-breakout names heading into Stage 2.",
+        "bs-stage4downtrend": "Below all key averages with weak relative strength.",
+        "bs-freshbreakdown": "Just broke below the 20-day low on volume.",
+        "bs-bearishtightbase": "Tight base sitting just above support.",
+    };
+    const cleanTicker = t => String(t || "").replace(/\.(NS|BO)$/i, "");
+
+    // Screen card (grid) / screen row (list). No per-card icon: identity comes from the
+    // title, a short category-colored tick, the top matches and consistent stats.
+    // Hover/focus behaviour is pure CSS (no React state) so nothing remounts.
+    const ScreenCard = ({ rowKey, title, subtitle, rows, scoreKey, scoreLabel, formatScore, tfLabel, loadingOverride, onViewAll, extraControls, detailExtra, bearish, accent }) => {
+        const ctxAccent = useContext(catColorCtx);
+        const accentColor = accent || ctxAccent;
         const isLoading = loadingOverride !== undefined ? loadingOverride : tablesLoading;
-        const stats = quickStats(rows, scoreKey);
+        const stats = quickStats(rows);
+        const isWeekly = /\(weekly\)\s*$/i.test(title || "");
+        const shownTitle = isWeekly ? title.replace(/\s*\(weekly\)\s*$/i, "") : title;
+        const summary = SCREEN_SUMMARY[rowKey] || subtitle;
+        const hasCriteria = !!subtitle && subtitle !== summary;
+        const allTickers = (rows || []).map(r => cleanTicker(r.ticker)).filter(Boolean);
+        const topTickers = allTickers.slice(0, 3);
+        const moreCount = Math.max(0, allTickers.length - topTickers.length);
+        const isEmpty = !isLoading && (!rows || rows.length === 0);
+        const up = isDark ? "#4ade80" : "#059669";
+        const down = isDark ? "#f87171" : "#dc2626";
+
+        // "+N new" = tickers not present the last time this screen was seen on an earlier day.
+        // Skipped for preview-only cards (chart patterns) and while data is still loading.
+        const canDelta = !!rowKey && !onViewAll && !isLoading && !universeLoading && Array.isArray(rows);
+        const snapKey = `${universe}:${rowKey}`;
+        const newCount = canDelta ? scrSnapNew(snapKey, allTickers) : null;
+        useEffect(() => {
+            if (canDelta) scrSnapRecord(snapKey, allTickers, { title: shownTitle, bearish: !!bearish });
+            // eslint-disable-next-line react-hooks/exhaustive-deps
+        }, [canDelta, snapKey, rows]);
+        const newTitle = `New since your previous visit${scrSnap.data.prevDate ? " (" + scrSnap.data.prevDate + ")" : ""}`;
 
         const open = () => {
             if (onViewAll) onViewAll();
             else openDetail({
                 title, subtitle: "", color: accentColor,
+                summary: SCREEN_SUMMARY[rowKey] || "", criteria: hasCriteria ? subtitle : "",
+                newCount, newDate: scrSnap.data.prevDate,
                 rows, scoreKey, scoreLabel, formatVal: formatScore, ...(detailExtra || {})
             });
         };
+        const onKeyDown = e => {
+            if (e.target !== e.currentTarget) return;
+            if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); }
+        };
+        const shim = w => (
+            <div style={{
+                height: 14, width: w, borderRadius: 4, marginLeft: "auto",
+                background: isDark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.05)",
+                backgroundImage: isDark
+                    ? "linear-gradient(90deg,rgba(255,255,255,0.03) 25%,rgba(255,255,255,0.09) 50%,rgba(255,255,255,0.03) 75%)"
+                    : "linear-gradient(90deg,rgba(0,0,0,0.03) 25%,rgba(0,0,0,0.07) 50%,rgba(0,0,0,0.03) 75%)",
+                backgroundSize: "400px 100%", animation: "scr-shimmer 1.4s ease infinite"
+            }} />
+        );
+        const infoEl = hasCriteria ? (
+            <span className="scr-info" onClick={e => e.stopPropagation()}>
+                <button type="button" className="scr-info-btn" aria-label={`How ${shownTitle} works`}>i</button>
+                <span className="scr-info-pop" role="tooltip"><b>How this screen works</b>{subtitle}</span>
+            </span>
+        ) : null;
+        const isPinned = !!rowKey && scrPins.includes(rowKey);
+        const pinBtn = rowKey ? (
+            <button type="button" className={`scr-pin${isPinned ? " on" : ""}`} aria-pressed={isPinned}
+                aria-label={isPinned ? `Unpin ${shownTitle}` : `Pin ${shownTitle}`} title={isPinned ? "Unpin" : "Pin to top"}
+                onClick={e => { e.stopPropagation(); togglePin(rowKey); }}>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill={isPinned ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M12 17v5" /><path d="M9 3h6l-1 6 3 3v2H7v-2l3-3z" />
+                </svg>
+            </button>
+        ) : null;
+        const avgText = stats && stats.avg != null ? `${stats.avg >= 0 ? "+" : ""}${stats.avg.toFixed(1)}%` : "\u2014";
+        const avgColor = !stats || stats.avg == null ? T.muted : (stats.avg >= 0 ? up : down);
 
-        return (
-            <div className="scr-screen-card" onClick={open}>
-                <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", position: "relative" }}>
-                    <div className="scr-card-icon" style={{
-                        background: `${accentColor}${isDark ? "1c" : "12"}`, border: `1px solid ${accentColor}30`
-                    }}>
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={accentColor} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                            {bearish
-                                ? <><path d="M3 7l6 6 4-4 8 8" /><path d="M15 17h6v-6" /></>
-                                : <><path d="M3 17l6-6 4 4 8-8" /><path d="M15 7h6v6" /></>}
-                        </svg>
+        // ---------- list row ----------
+        if (scrView === "list") {
+            return (
+                <div className={`scr-row${isEmpty ? " scr-empty" : ""}`} role="button" tabIndex={0}
+                    aria-label={`${title}, open screen`} style={{ "--scr-accent": accentColor }}
+                    onClick={open} onKeyDown={onKeyDown}>
+                    <div style={{ minWidth: 0 }}>
+                        <div className="scr-row-title">
+                            <span>{shownTitle}</span>
+                            {isWeekly && <span className="scr-tf-tag">Weekly</span>}
+                            {infoEl}{pinBtn}
+                        </div>
+                        <div className="scr-row-sub">{summary}</div>
+                        {extraControls ? (
+                            <div className="scr-inline-controls" style={{ marginTop: 6 }} onClick={e => e.stopPropagation()}>
+                                {extraControls}
+                            </div>
+                        ) : null}
                     </div>
-                    <svg className="scr-card-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={D.subtext} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M5 12h14" /><path d="M13 6l6 6-6 6" />
-                    </svg>
+                    <div className="scr-top-row c-tick">
+                        {!isLoading && topTickers.map(t => <span key={t}>{t}</span>)}
+                    </div>
+                    <div className="scr-stat-num r" style={{ fontSize: 14, color: isEmpty ? T.muted : T.text }}>
+                        {isLoading ? shim(32) : fmtCompact(stats ? stats.count : 0)}
+                    </div>
+                    <div className="scr-stat-num r c-new" style={{ fontSize: 12, color: up }} title={newCount > 0 ? newTitle : undefined}>
+                        {!isLoading && newCount > 0 ? `+${fmtCompact(newCount)}` : ""}
+                    </div>
+                    <div className="scr-stat-num r" style={{ fontSize: 13, color: avgColor }}>
+                        {isLoading ? shim(44) : avgText}
+                    </div>
+                </div>
+            );
+        }
+
+        // ---------- grid card ----------
+        return (
+            <div className={`scr-screen-card${isEmpty ? " scr-empty" : ""}`}
+                role="button" tabIndex={0} aria-label={`${title}, open screen`}
+                style={{ "--scr-accent": accentColor }}
+                onClick={open} onKeyDown={onKeyDown}>
+                <svg className="scr-card-arrow" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={D.subtext} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M5 12h14" /><path d="M13 6l6 6-6 6" />
+                </svg>
+
+                <div className="scr-card-head">
+                    <div className="scr-card-title">{shownTitle}</div>
+                    {isWeekly && <span className="scr-tf-tag">Weekly</span>}
+                    {infoEl}{pinBtn}
                 </div>
 
                 <div className="scr-card-body">
-                    <div className="scr-card-title">{title}</div>
-                    <div className="scr-card-sub">{subtitle}</div>
+                    <div className="scr-card-sub">{summary}</div>
                     {extraControls ? (
-                        <div className="scr-inline-controls" style={{ marginTop: 10 }} onClick={e => e.stopPropagation()}>
+                        <div className="scr-inline-controls" style={{ marginTop: 6 }} onClick={e => e.stopPropagation()}>
                             {extraControls}
                         </div>
                     ) : null}
                 </div>
 
-                {isLoading ? (
-                    <div className="scr-card-footer">
-                        {[0, 1].map(i => (
-                            <div key={i} style={{
-                                height: 14, width: i === 0 ? 40 : 56, borderRadius: 4,
-                                background: isDark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.05)",
-                                backgroundImage: isDark
-                                    ? "linear-gradient(90deg,rgba(255,255,255,0.03) 25%,rgba(255,255,255,0.09) 50%,rgba(255,255,255,0.03) 75%)"
-                                    : "linear-gradient(90deg,rgba(0,0,0,0.03) 25%,rgba(0,0,0,0.07) 50%,rgba(0,0,0,0.03) 75%)",
-                                backgroundSize: "400px 100%", animation: "scr-shimmer 1.4s ease infinite"
-                            }} />
-                        ))}
+                {!isLoading && topTickers.length > 0 && (
+                    <div className="scr-top-row">
+                        {topTickers.map(t => <span key={t}>{t}</span>)}
+                        {moreCount > 0 && <span className="scr-top-more">+{fmtCompact(moreCount)}</span>}
                     </div>
+                )}
+
+                {isLoading ? (
+                    <div className="scr-card-footer">{shim(40)}{shim(56)}</div>
                 ) : stats ? (
                     <div className="scr-card-footer">
                         <div>
-                            <div style={{ fontFamily: mono, fontSize: 15, fontWeight: 700, color: T.text, fontVariantNumeric: "tabular-nums" }}>{stats.count}</div>
-                            <div style={{ fontSize: 9, color: T.muted, textTransform: "uppercase", letterSpacing: ".07em", marginTop: 1 }}>stocks</div>
-                        </div>
-                        {stats.avg != null && (
-                            <div style={{ marginLeft: "auto", textAlign: "right" }}>
-                                <div style={{
-                                    fontFamily: mono, fontSize: 13, fontWeight: 700, fontVariantNumeric: "tabular-nums",
-                                    color: stats.noSign ? accentColor : (stats.avg >= 0 ? (isDark ? "#4ade80" : "#059669") : (isDark ? "#f87171" : "#dc2626"))
-                                }}>
-                                    {stats.noSign ? stats.avg.toFixed(0) : `${stats.avg >= 0 ? "+" : ""}${stats.avg.toFixed(1)}%`}
-                                </div>
-                                <div style={{ fontSize: 9, color: T.muted, textTransform: "uppercase", letterSpacing: ".07em", marginTop: 1 }}>{stats.label || "avg 3M"}</div>
+                            <div className="scr-stat-num" style={{ fontSize: 16, color: T.text }}>
+                                {fmtCompact(stats.count)}
+                                {newCount > 0 && <span className="scr-new" title={newTitle}>+{fmtCompact(newCount)} new</span>}
                             </div>
-                        )}
+                            <div className="scr-stat-label">stocks</div>
+                        </div>
+                        <div style={{ marginLeft: "auto", textAlign: "right" }}>
+                            <div className="scr-stat-num" style={{ fontSize: 13, color: avgColor }}>{avgText}</div>
+                            <div className="scr-stat-label">avg 3M return</div>
+                        </div>
                     </div>
                 ) : (
                     <div className="scr-card-footer">
-                        <span style={{ fontSize: 11, color: T.muted }}>No data available</span>
+                        <span style={{ fontSize: 11.5, color: T.muted }}>No matches today</span>
                     </div>
                 )}
             </div>
@@ -20866,77 +21408,59 @@ function ScreensModule({ T: themeTokens, onTechnoFundaScan }) {
     // square card automatically, with no per-call-site changes needed.
     const ScreenRow = ScreenCard;
 
-    // Category section  header + a grid of square cards (no accordion, no
-    // per-row inline preview table  matches the Ownership tab's card layout).
-    const CategorySection = ({ name, desc, count, color, children }) => (
-        <div className="scr-cat-block">
-            <div className="scr-cat-head">
-                <div className="scr-cat-head-left">
-                    <span className="scr-cat-title">{name}</span>
-                    {!tablesLoading && count != null && (
-                        <span className="scr-cat-count" style={{
-                            background: isDark ? `${color || ACCENT}26` : `${color || ACCENT}14`,
-                            color: color || ACCENT, border: `1px solid ${color || ACCENT}30`
-                        }}>{count}</span>
+    // Does a screen (its ScreenRow props) match the filter text? Every word must appear
+    // in the category, title, one-line summary or the full criteria text.
+    const scrMatches = (q, catName, p) => {
+        const terms = String(q || "").toLowerCase().split(/\s+/).filter(Boolean);
+        if (!terms.length) return true;
+        const hay = `${catName} ${p.title || ""} ${SCREEN_SUMMARY[p.rowKey] || ""} ${p.subtitle || ""}`.toLowerCase();
+        return terms.every(t => hay.includes(t));
+    };
+
+    // Category section  header + screens as a card grid or a compact list. The old
+    // count pill summed matches across screens (overlapping stocks counted repeatedly),
+    // so the header now states how many screens the group holds.
+    const CategorySection = ({ name, desc, count, color, children }) => {
+        const all = Children.toArray(children);
+        const filtering = scrQuery.trim().length > 0;
+        const visible = filtering ? all.filter(c => scrMatches(scrQuery, name, (c && c.props) || {})) : all;
+        if (!visible.length) return null;
+        const meta = visible.length === all.length
+            ? `${all.length} ${all.length === 1 ? "screen" : "screens"}`
+            : `${visible.length} of ${all.length} screens`;
+        return (
+            <div className="scr-cat-block" id={scrCatId(name)} data-cat={name}>
+                <div className="scr-cat-head">
+                    <div className="scr-cat-head-left">
+                        <span className="scr-cat-title">{name}</span>
+                        <span className="scr-cat-meta">{meta}</span>
+                    </div>
+                    <div style={{ fontSize: 13, color: T.subtext, lineHeight: 1.5 }} className="scr-cat-desc">{desc}</div>
+                </div>
+                <catColorCtx.Provider value={color || ACCENT}>
+                    {scrView === "list" ? (
+                        <div className="scr-list">
+                            <div className="scr-list-head">
+                                <span>Screen</span>
+                                <span className="c-tick">Top matches</span>
+                                <span className="r">Stocks</span>
+                                <span className="r c-new">New</span>
+                                <span className="r">Avg 3M</span>
+                            </div>
+                            {visible}
+                        </div>
+                    ) : (
+                        <div className="scr-card-grid">{visible}</div>
                     )}
-                </div>
-                <div style={{ fontSize: 13, color: T.subtext, lineHeight: 1.5 }} className="scr-cat-desc">{desc}</div>
+                </catColorCtx.Provider>
             </div>
-            <catColorCtx.Provider value={color || ACCENT}>
-                <div className="scr-card-grid">{children}</div>
-            </catColorCtx.Provider>
-        </div>
-    );
+        );
+    };
 
 
-    return (
-        <div style={{
-            fontFamily: sans, background: T.bg, color: T.text,
-            flex: 1, overflow: "auto", minHeight: 0, display: "flex", flexDirection: "column"
-        }}>
-            <style>{css}</style>
-
-            {/*  CONTROL BAR  */}
-            <div className="scr-ctrl-bar" style={{
-                flexShrink: 0, background: T.card, borderBottom: `1px solid ${T.border}`,
-                display: "flex", position: "sticky", top: 0, zIndex: 20
-            }}>
-                <div className="scr-ctrl-bar-inner" style={{
-                    width: "min(100%, 1400px)", margin: "0 auto", padding: "0 24px",
-                    display: "flex", alignItems: "center", flexWrap: "wrap", minHeight: 44
-                }}>
-                    <div style={{
-                        display: "flex", alignItems: "center", marginRight: 20,
-                        paddingRight: 20, borderRight: `1px solid ${T.border}`, padding: "10px 20px 10px 0"
-                    }}>
-                        <span className="scr-ctrl-title" style={{ fontSize: 13, fontWeight: 700, color: T.text }}>Screens</span>
-                    </div>
-                    <div className="scr-ctrl-universe" style={{
-                        display: "flex", alignItems: "center", gap: 2, padding: "4px",
-                        border: `1px solid ${D.panelBorder}`, borderRadius: 12, background: D.pillBg
-                    }}>
-                        {[{ v: "all", l: "All" }, { v: "nifty500", l: "Nifty 500" }, { v: "fo", l: "Futures" }].map(opt => (
-                            <button key={opt.v} onClick={() => setUniverse(opt.v)}
-                                style={{
-                                    height: 28, padding: "0 14px", border: "none", borderRadius: 9,
-                                    background: universe === opt.v ? T.card : "transparent",
-                                    color: universe === opt.v ? T.text : T.muted,
-                                    fontWeight: universe === opt.v ? 700 : 600,
-                                    fontSize: 12.5, fontFamily: sans, cursor: "pointer", transition: "background .12s, color .12s, box-shadow .12s",
-                                    boxShadow: universe === opt.v ? D.shadowMd.split(",")[0] : "none"
-                                }}>
-                                {opt.l}
-                            </button>
-                        ))}
-                    </div>
-                </div>
-            </div>
-
-            {/*  BODY  */}
-            <div className="scr-body-pad" style={{ flex: 1, minHeight: 0 }}>
-                <div className="scr-page-shell">
-                    <div className="scr-main-grid">
-                        <div className="scr-sections">
+    // All category sections as one element tree, so pinned cards can be lifted out of it.
+    const scrSectionsEl = (
+        <>
                             <CategorySection name="Market Leaders" color={ACCENT}
                                 desc="Top momentum stocks near 52W highs with strong relative strength"
                                 count={(rsRatingLoading || rsImprovingLoading || powerTrendLoading || stage2EarlyLoading) ? "" : marketLeadersCount}>
@@ -21272,7 +21796,7 @@ function ScreensModule({ T: themeTokens, onTechnoFundaScan }) {
                                 />
                             </CategorySection>
 
-                            <CategorySection name="Tight Bases" color={isDark ? "#f472b6" : "#db2777"}
+                            <CategorySection name="Tight Bases" color={isDark ? "#2dd4bf" : "#0f766e"}
                                 desc="Stocks consolidating in tight, low-volatility ranges ahead of a potential move"
                                 count={(leadershipTightBaseLoading || leadershipVcpLoading || leadershipNearBreakoutLoading || leadershipWeeklyTightLoading || leadershipHighTightFlagLoading) ? "..." : tightBasesCount}>
                                 <ScreenRow
@@ -21442,6 +21966,116 @@ function ScreensModule({ T: themeTokens, onTechnoFundaScan }) {
                                     loadingOverride={bearishTightBaseLoading}
                                     detailExtra={{ bearishTightBaseMode: true }} />
                             </CategorySection>
+        </>
+    );
+    const collectPinned = (node, out) => {
+        Children.forEach(node, el => {
+            if (!el || !el.props) return;
+            if (el.type === CategorySection) {
+                Children.toArray(el.props.children).forEach(c => {
+                    if (c && c.props && c.props.rowKey && scrPins.includes(c.props.rowKey)) {
+                        out.push(cloneElement(c, { key: "pin-" + c.props.rowKey, accent: el.props.color || ACCENT }));
+                    }
+                });
+            } else if (el.props.children) {
+                collectPinned(el.props.children, out);
+            }
+        });
+        return out;
+    };
+    const scrPinnedEls = scrPins.length
+        ? collectPinned(scrSectionsEl, []).sort((x, y) => scrPins.indexOf(x.props.rowKey) - scrPins.indexOf(y.props.rowKey))
+        : [];
+    const scrPinnedSection = scrPinnedEls.length ? (
+        <CategorySection name="Pinned" color={ACCENT} desc="Screens you saved. Pin or unpin from any card.">
+            {scrPinnedEls}
+        </CategorySection>
+    ) : null;
+    const scrRailCats = (scrPinnedEls.length ? ["Pinned"] : []).concat(SCR_CATS);
+
+    return (
+        <div ref={scrRootRef} style={{
+            fontFamily: sans, background: T.bg, color: T.text,
+            flex: 1, overflow: "auto", minHeight: 0, display: "flex", flexDirection: "column"
+        }}>
+            <style>{css}</style>
+
+            {/*  CONTROL BAR  */}
+            <div className="scr-ctrl-bar" style={{
+                flexShrink: 0, background: T.card, borderBottom: `1px solid ${T.border}`,
+                display: "flex", flexDirection: "column", position: "sticky", top: 0, zIndex: 20
+            }}>
+                <div className="scr-ctrl-bar-inner" style={{
+                    width: "min(100%, 1400px)", margin: "0 auto", padding: "0 24px",
+                    display: "flex", alignItems: "center", flexWrap: "wrap", minHeight: 44
+                }}>
+                    <div style={{
+                        display: "flex", alignItems: "center", marginRight: 20,
+                        paddingRight: 20, borderRight: `1px solid ${T.border}`, padding: "10px 20px 10px 0"
+                    }}>
+                        <span className="scr-ctrl-title" style={{ fontSize: 13, fontWeight: 700, color: T.text }}>Screens</span>
+                    </div>
+                    <div className="scr-ctrl-universe" style={{
+                        display: "flex", alignItems: "center", gap: 2, padding: "4px",
+                        border: `1px solid ${D.panelBorder}`, borderRadius: 12, background: D.pillBg
+                    }}>
+                        {[{ v: "all", l: "All stocks" }, { v: "nifty500", l: "Nifty 500" }, { v: "fo", l: "F&O" }].map(opt => (
+                            <button key={opt.v} onClick={() => setUniverse(opt.v)}
+                                style={{
+                                    height: 28, padding: "0 14px", border: "none", borderRadius: 9,
+                                    background: universe === opt.v ? T.card : "transparent",
+                                    color: universe === opt.v ? T.text : T.muted,
+                                    fontWeight: universe === opt.v ? 700 : 600,
+                                    fontSize: 12.5, fontFamily: sans, cursor: "pointer", transition: "background .12s, color .12s, box-shadow .12s",
+                                    boxShadow: universe === opt.v ? D.shadowMd.split(",")[0] : "none"
+                                }}>
+                                {opt.l}
+                            </button>
+                        ))}
+                    </div>
+                    <div className="scr-ctrl-tools">
+                        <div className="scr-search-wrap">
+                            <svg className="scr-search-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={D.muted || D.subtext} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
+                            <input ref={scrSearchRef} className="scr-search" type="text" value={scrQuery}
+                                onChange={e => setScrQuery(e.target.value)}
+                                onKeyDown={e => { if (e.key === "Escape") { setScrQuery(""); e.currentTarget.blur(); } }}
+                                placeholder="Filter screens  ( / )" aria-label="Filter screens" spellCheck={false} autoComplete="off" />
+                            {scrQuery && <button type="button" className="scr-search-clear" aria-label="Clear filter" onClick={() => { setScrQuery(""); if (scrSearchRef.current) scrSearchRef.current.focus(); }}>{"\u00d7"}</button>}
+                        </div>
+                        <div className="scr-view" role="group" aria-label="View">
+                            <button type="button" className={scrView === "grid" ? "on" : ""} aria-pressed={scrView === "grid"} aria-label="Grid view" title="Grid view" onClick={() => changeScrView("grid")}>
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></svg>
+                            </button>
+                            <button type="button" className={scrView === "list" ? "on" : ""} aria-pressed={scrView === "list"} aria-label="List view" title="List view" onClick={() => changeScrView("list")}>
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+                {!scrQuery.trim() && (
+                    <div className="scr-rail" role="navigation" aria-label="Screen categories">
+                        {scrRailCats.map(n => (
+                            <button key={n} type="button" className={`scr-rail-chip${scrActiveCat === n ? " on" : ""}`}
+                                onClick={() => {
+                                    const el = scrRootRef.current && scrRootRef.current.querySelector("#" + scrCatId(n));
+                                    if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+                                }}>{n}</button>
+                        ))}
+                    </div>
+                )}
+            </div>
+
+            {/*  BODY  */}
+            <div className="scr-body-pad" style={{ flex: 1, minHeight: 0 }}>
+                <div className="scr-page-shell">
+                    <div className="scr-main-grid">
+                        <div className="scr-sections">
+                            {!scrQuery.trim() && <ScreensConfluence universe={universe} ready={!tablesLoading} />}
+                            {scrPinnedSection}
+                            {scrSectionsEl}
+                            {scrQuery.trim() && (
+                                <div className="scr-noresult">No screens match &ldquo;{scrQuery.trim()}&rdquo;.<br />Try a setup name like breakout, pullback or tight base.</div>
+                            )}
 
                         </div>
                     </div>
