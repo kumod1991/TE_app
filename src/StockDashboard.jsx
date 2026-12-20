@@ -1,7 +1,61 @@
 ﻿import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from "react";
 
 import { ensureAllowedTickerSet, getAllowedTickerSetSync, isAllowedTicker } from "./marketUniverse";
-import { useChartRowPreview, prefetchWeeklyCharts } from "./ChartPreviewPopover";
+import { useChartRowPreview as useChartRowPreviewBase, prefetchWeeklyCharts } from "./ChartPreviewPopover";
+
+// ─── OPEN TICKER ON ROW CLICK ────────────────────────────────────────────────
+// App.jsx provides navigateToTicker through this context, so every stock table
+// (here and in App's Screens pages) can open PremiumTickerDashboard without
+// threading an onOpenTicker prop through each card.
+//   • Mouse / trackpad: hover shows the chart preview, click opens the ticker page
+//     (Ctrl / Cmd / middle-click opens it in a new browser tab).
+//   • Touch (no hover): first tap shows the preview, a second tap on the same row
+//     opens the ticker page.
+export const OpenTickerContext = React.createContext(null);
+
+export function canHoverPointer() {
+    return typeof window !== "undefined" && typeof window.matchMedia === "function"
+        && !window.matchMedia("(hover: none)").matches;
+}
+
+export function openTickerFromEvent(e, ticker, openTicker) {
+    const sym = String(ticker || "").trim().toUpperCase();
+    if (!sym || !openTicker) return false;
+    if (e && (e.metaKey || e.ctrlKey || e.button === 1) && typeof window !== "undefined") {
+        window.open(`/ticker/${encodeURIComponent(sym)}`, "_blank", "noopener");
+        return true;
+    }
+    openTicker(sym);
+    return true;
+}
+
+// Drop-in replacement for useChartRowPreview: same return shape, but the row's
+// onClick now opens the ticker page (see rules above).
+function useChartRowPreview(opts) {
+    const base = useChartRowPreviewBase(opts);
+    const openTicker = React.useContext(OpenTickerContext);
+    const lastTapRef = useRef(null);
+    const baseHandlers = base.rowPreviewHandlers;
+    const rowPreviewHandlers = useCallback((ticker, row) => {
+        const h = baseHandlers(ticker, row) || {};
+        if (!openTicker || !ticker) return h;
+        return {
+            ...h,
+            onClick: e => {
+                if (canHoverPointer()) { openTickerFromEvent(e, ticker, openTicker); return; }
+                if (lastTapRef.current === ticker) {
+                    lastTapRef.current = null;
+                    openTickerFromEvent(e, ticker, openTicker);
+                    return;
+                }
+                lastTapRef.current = ticker;
+                h.onClick?.(e);
+            },
+            onAuxClick: e => { if (e.button === 1) openTickerFromEvent(e, ticker, openTicker); },
+        };
+    }, [baseHandlers, openTicker]);
+    return { ...base, rowPreviewHandlers };
+}
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY;
@@ -632,7 +686,12 @@ const TREND_TEMPLATE_PREVIEW_ROWS = 5;
 // regardless of how many stocks actually qualify — a screen with only 1-2
 // results still renders as tall as a full 5-row card, keeping every card in
 // the 2-column grid aligned instead of collapsing to a short, uneven card.
-const LEADERSHIP_TABLE_MIN_HEIGHT = 34 + TREND_TEMPLATE_PREVIEW_ROWS * 56;
+const PT_HEAD_H = 36;   // premium data table: header height
+const PT_ROW_H = 48;    // desktop row height
+const PT_ROW_H_C = 46;  // compact row height
+const LEADERSHIP_TABLE_MIN_HEIGHT = PT_HEAD_H + TREND_TEMPLATE_PREVIEW_ROWS * PT_ROW_H + 2;
+const MOVERS_VISIBLE_ROWS = 8;         // desktop movers rows before the table scrolls
+const MOVERS_VISIBLE_ROWS_COMPACT = 6;
 
 const fmt = (n, d = 2) => n == null ? EMPTY_VALUE : Number(n).toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d });
 const fmtPct = (n) => n == null ? EMPTY_VALUE : `${Number(n) > 0 ? "+" : ""}${fmt(n)}%`;
@@ -774,7 +833,7 @@ function StockAvatar({ T, name, ticker, size = 32 }) {
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            fontWeight: 800,
+            fontWeight: 600,
             fontSize: Math.round(size * 0.42),
             fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
             flexShrink: 0,
@@ -890,7 +949,7 @@ function IndustryIcon({ industry, size = 32 }) {
             width: size,
             height: size,
             minWidth: size,
-            borderRadius: 9,
+            borderRadius: 10,
             display: "inline-flex",
             alignItems: "center",
             justifyContent: "center",
@@ -931,8 +990,8 @@ function SectionCard({ T, children, style = {}, className = "" }) {
                 background: T.panelBg,
                 border: `1px solid ${T.panelBorder}`,
                 boxShadow: T.shadowMd,
-                borderRadius: 14,
-                padding: 22,
+                borderRadius: 12,
+                padding: 20,
                 marginBottom: 18,
                 position: "relative",
                 ...style,
@@ -956,7 +1015,7 @@ function LeadershipPanel({ D, isCompact, children }) {
             style={{
                 marginTop: isCompact ? 14 : 18,
                 marginBottom: isCompact ? 14 : 18,
-                borderRadius: 16,
+                borderRadius: 10,
                 border: `1px solid ${D.panelBorder}`,
                 background: D.isDark ? D.panelBg : "#f6f8fa",
                 boxShadow: D.shadowLg,
@@ -972,7 +1031,7 @@ function LeadershipPanel({ D, isCompact, children }) {
                     borderBottom: `1px solid ${D.panelBorder}`,
                 }}>
                     <span aria-hidden="true" style={{
-                        width: 36, height: 36, flexShrink: 0, borderRadius: 11,
+                        width: 36, height: 36, flexShrink: 0, borderRadius: 10,
                         display: "inline-flex", alignItems: "center", justifyContent: "center",
                         color: D.accent,
                         background: withAlpha(D.accent, D.isDark ? 0.16 : 0.08),
@@ -981,7 +1040,7 @@ function LeadershipPanel({ D, isCompact, children }) {
                         <DashboardLensIcon type="leaders" size={18} />
                     </span>
                     <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: 16.5, fontWeight: 700, letterSpacing: "-0.01em", color: D.text, fontFamily: font }}>Momentum &amp; Leadership</div>
+                        <div style={{ fontSize: 15, fontWeight: 600, letterSpacing: "-0.01em", color: D.text, fontFamily: font }}>Momentum &amp; Leadership</div>
                         <div style={{ fontSize: 13, color: D.subtext, marginTop: 3, fontFamily: font }}>Top movers, sector strength and high-conviction chart setups</div>
                     </div>
                 </div>
@@ -1001,6 +1060,9 @@ function DashboardLensIcon({ type, size = 16 }) {
     if (type === "watchlist") return <svg {...common}><path d="M4 5h16" /><path d="M4 12h10" /><path d="M4 19h7" /><path d="M18 14v6" /><path d="M15 17h6" /></svg>;
     if (type === "journal") return <svg {...common}><path d="M7 3h8l4 4v14H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" /><path d="M14 3v5h5" /><path d="M9 14h6" /></svg>;
     if (type === "screens") return <svg {...common}><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M7 9h10" /><path d="M7 14h6" /></svg>;
+    if (type === "rotation") return <svg {...common}><path d="M21 12a9 9 0 1 1-3-6.7" /><path d="M21 3v6h-6" /></svg>;
+    if (type === "movers") return <svg {...common}><path d="M7 4v16" /><path d="M3 8l4-4 4 4" /><path d="M17 20V4" /><path d="M13 16l4 4 4-4" /></svg>;
+    if (type === "trend") return <svg {...common}><path d="M4 20h16" /><path d="M5 16c3-1 4-6 7-7s5 1 7-4" /><path d="M16 5h3v3" /></svg>;
     if (type === "leaders") return <svg {...common}><path d="M3 17l6-6 4 4 8-8" /><path d="M14 7h7v7" /><circle cx="19" cy="5" r="1.5" fill="currentColor" stroke="none" /></svg>;
     if (type === "breakouts") return <svg {...common}><path d="M4 19h16" /><path d="M4 15l4-4 3 3 5-6 4 4" /><path d="M20 8v4h-4" /></svg>;
     if (type === "pullbacks") return <svg {...common}><path d="M4 8l5 5 3-3 8 8" /><path d="M4 4v4h4" /></svg>;
@@ -1047,6 +1109,46 @@ function FlowArrow({ up }) {
     );
 }
 
+// Shared pieces so every Market Snapshot card follows one structure:
+// header (icon + title | status chip) → headline figure + caption → visual → summary tiles.
+function heroFigureSize(bare, isCompact) {
+    return bare ? 26 : isCompact ? 28 : 26;
+}
+
+function HeroStatusChip({ D, tone, dot = true, children }) {
+    const c = tone || D.muted;
+    const neutral = !tone;
+    return (
+        <span style={{
+            display: "inline-flex", alignItems: "center", gap: 5, height: 20, padding: dot ? "0 7px 0 6px" : "0 7px", borderRadius: 999, flexShrink: 0,
+            background: neutral ? D.softFill : withAlpha(c, D.isDark ? 0.16 : 0.09),
+            border: `1px solid ${neutral ? D.panelBorder : withAlpha(c, 0.22)}`,
+            color: neutral ? D.subtext : c,
+            fontSize: 10, fontWeight: 600, lineHeight: 1, letterSpacing: "0.05em", textTransform: "uppercase",
+            fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", whiteSpace: "nowrap",
+        }}>
+            {dot && <span style={{ width: 5, height: 5, borderRadius: "50%", background: neutral ? D.muted : c }} />}
+            {children}
+        </span>
+    );
+}
+
+// Small label / value tile used in the footer row of every desktop card.
+function HeroStatTile({ D, label, value, tone, unit, swatch, compact = false }) {
+    return (
+        <div style={{ minWidth: 0, background: D.softFill, borderRadius: 8, padding: compact ? "7px 10px" : "7px 9px" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 5, marginBottom: 4, minWidth: 0 }}>
+                {swatch && <span style={{ width: 7, height: 7, borderRadius: 2, flexShrink: 0, ...swatch }} />}
+                <span style={{ fontSize: 10, color: D.muted, fontWeight: 600, letterSpacing: "0.07em", textTransform: "uppercase", fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{label}</span>
+            </div>
+            <div style={{ display: "flex", alignItems: "baseline", gap: 3, color: tone || D.text, fontFamily: "'IBM Plex Mono', monospace", fontSize: 12.5, fontWeight: 600, lineHeight: 1, letterSpacing: "-0.02em", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap", overflow: "hidden" }}>
+                {value}
+                {unit && value !== EMPTY_VALUE && <span style={{ fontSize: "0.8em", opacity: 0.6, letterSpacing: 0 }}>{unit}</span>}
+            </div>
+        </div>
+    );
+}
+
 const FiiDiiPanel = React.memo(function FiiDiiPanel({ D, isCompact, data, bare = false }) {
     const reduceMotion = typeof window !== "undefined" && typeof window.matchMedia === "function"
         && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -1079,11 +1181,24 @@ const FiiDiiPanel = React.memo(function FiiDiiPanel({ D, isCompact, data, bare =
         dii: flowNum(r.dii_net),
     })), [data]);
 
+    // Combined FII + DII net over the last 5 sessions (independent of hover).
+    const net5 = useMemo(() => {
+        const last = (data || []).slice(0, 5);
+        if (!last.length) return null;
+        let sum = 0, any = false;
+        last.forEach(r => {
+            const f = flowNum(r.fii_net), d = flowNum(r.dii_net);
+            if (f != null) { sum += f; any = true; }
+            if (d != null) { sum += d; any = true; }
+        });
+        return any ? sum : null;
+    }, [data]);
+
     const fiiColor = D.accent || "#1e3a5f";
     const diiColor = FLOW_DII_COLOR;
     const posColor = D.pos || "#0e7a53";
     const negColor = D.neg || "#c23b3b";
-    const narrow = width > 0 && width < 270;
+    const narrow = width > 0 && width < (bare ? 270 : 230);
 
     const lastIdx = rows.length - 1;
     const idx = active != null && active <= lastIdx ? active : lastIdx;
@@ -1091,27 +1206,28 @@ const FiiDiiPanel = React.memo(function FiiDiiPanel({ D, isCompact, data, bare =
     const isLatest = idx === lastIdx;
 
     // ── scale: shared unit, zero line positioned by data range ──────────────
-    const H = isCompact ? 76 : 112;
+    const H = bare ? 60 : isCompact ? 72 : 76;
     const vals = rows.flatMap(r => [r.fii, r.dii]).filter(v => v != null);
     const posMax = Math.max(0, ...vals);
     const negMax = Math.max(0, ...vals.map(v => -v));
     const span = Math.max(posMax + negMax, 1);
     const unit = (H - 8) / span;
     const zeroY = 4 + posMax * unit;
-    const barW = isCompact ? 11 : 16;
+    const barW = isCompact ? 11 : 11;
     const barGap = isCompact ? 2 : 3;
     const zeroLine = D.isDark ? withAlpha("#e2e8f0", 0.22) : withAlpha("#0f172a", 0.2);
 
-    const net = showing && showing.fii != null && showing.dii != null ? showing.fii + showing.dii : null;
+    const net = showing && (showing.fii != null || showing.dii != null) ? (showing.fii || 0) + (showing.dii || 0) : null;
     const tone = net == null ? null : net >= 0 ? posColor : negColor;
     const signColor = v => (v == null ? D.muted : v >= 0 ? posColor : negColor);
+    const figSize = heroFigureSize(bare, isCompact);
+    const netTxt = flowFmt(net);
 
     const stats = [
         { key: "fii", label: "FII", v: showing?.fii, swatch: { background: fiiColor } },
         { key: "dii", label: "DII", v: showing?.dii, swatch: { background: diiColor } },
-        ...(narrow ? [] : [{ key: "net", label: "Net", v: net, swatch: { border: `1.5px solid ${D.muted}`, boxSizing: "border-box" } }]),
+        ...(narrow ? [] : [{ key: "n5", label: "5D Net", v: net5, swatch: { border: `1.5px solid ${D.muted}`, boxSizing: "border-box" } }]),
     ];
-    const statFont = isCompact || narrow ? 14.5 : 16;
 
     const renderBar = (v, color, i) => {
         if (v == null) return <div key="empty" style={{ flex: 1, maxWidth: barW }} />;
@@ -1120,12 +1236,9 @@ const FiiDiiPanel = React.memo(function FiiDiiPanel({ D, isCompact, data, bare =
         return (
             <div key={pos ? "p" : "n"} style={{ flex: 1, maxWidth: barW, position: "relative" }}>
                 <div style={{
-                    position: "absolute",
-                    left: 0,
-                    right: 0,
+                    position: "absolute", left: 0, right: 0,
                     [pos ? "bottom" : "top"]: pos ? H - zeroY : zeroY,
-                    height: h,
-                    background: color,
+                    height: h, background: color,
                     borderRadius: pos ? "3px 3px 1px 1px" : "1px 1px 3px 3px",
                     transformOrigin: pos ? "bottom" : "top",
                     transform: `scaleY(${ready ? 1 : 0})`,
@@ -1138,44 +1251,49 @@ const FiiDiiPanel = React.memo(function FiiDiiPanel({ D, isCompact, data, bare =
 
     return (
         <div ref={rootRef} style={{
-            position: "relative",
-            minWidth: 0,
-            width: "100%",
-            maxWidth: "100%",
-            height: "100%",
-            boxSizing: "border-box",
-            overflow: "hidden",
-            display: "flex",
-            flexDirection: "column",
-            justifyContent: "space-between",
-            gap: bare ? 9 : 12,
-            padding: bare ? "14px 14px 12px" : isCompact ? "14px 12px 12px" : "20px 20px 18px",
+            position: "relative", minWidth: 0, width: "100%", maxWidth: "100%", height: "100%",
+            boxSizing: "border-box", overflow: "hidden", display: "flex", flexDirection: "column",
+            gap: bare ? 9 : 8,
+            padding: bare ? "14px 14px 12px" : isCompact ? "18px 18px 14px" : "16px 16px 14px",
             ...(bare ? { borderRadius: 0, background: "transparent", border: "none" } : heroSurface(D)),
-            ...(isCompact ? { gridColumn: "1 / -1" } : {}),
+            ...(isCompact && !bare ? { gridColumn: "1 / -1" } : {}),
         }}>
             {tone && (
-                <div aria-hidden="true" style={{ position: "absolute", top: 0, left: bare ? 14 : 20, right: bare ? 14 : 20, height: 2, borderRadius: "0 0 2px 2px", background: withAlpha(tone, D.isDark ? 0.75 : 0.6) }} />
+                <div aria-hidden="true" style={{ position: "absolute", top: 0, left: bare ? 14 : 16, right: bare ? 14 : 16, height: 2, borderRadius: "0 0 2px 2px", background: withAlpha(tone, D.isDark ? 0.75 : 0.6) }} />
             )}
 
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, minHeight: bare ? 18 : 26 }}>
+            {/* header: icon + title | session chip (follows hover) */}
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, minHeight: bare ? 22 : 24 }}>
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 8, minWidth: 0 }}>
                     {!bare && <HeroIconTile D={D} type="flow" />}
-                    <HeroCardTitle D={D} bare={bare} style={{ overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}>{bare ? "FII / DII Daily Flow" : "Institutional Flows"}</HeroCardTitle>
+                    <HeroCardTitle D={D} bare={bare} style={{ overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}>{bare ? "FII / DII Flow" : "Institutional Flows"}</HeroCardTitle>
                 </span>
                 {showing && (
-                    <span aria-live="polite" style={{ flexShrink: 0, color: D.muted, fontSize: 10.5, fontWeight: 600, letterSpacing: "0.05em", textTransform: "uppercase", fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", whiteSpace: "nowrap" }}>
-                        {isLatest && !narrow ? "Latest \u00b7 " : ""}{flowDateLabel(showing.date)}
+                    <span aria-live="polite">
+                        <HeroStatusChip D={D} tone={isLatest ? D.accent : null}>{isLatest && !narrow && !(width > 0 && width < 340) ? "Latest \u00b7 " : ""}{flowDateLabel(showing.date)}</HeroStatusChip>
                     </span>
                 )}
             </div>
 
             {!rows.length ? (
-                <div style={{ color: D.muted, fontSize: 13.5 }}>waiting for data</div>
+                <div style={{ color: D.muted, fontSize: 13 }}>waiting for data</div>
             ) : (
                 <>
-                    <div style={{ position: "relative", width: "100%", minWidth: 0 }}>
+                    {/* headline: combined net for the session in focus */}
+                    <div>
+                        <div style={{ display: "flex", alignItems: "baseline", gap: 6, color: tone || D.text, fontFamily: "'IBM Plex Mono', monospace", fontWeight: 600, fontSize: figSize, lineHeight: 1, letterSpacing: "-0.03em", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
+                            {netTxt ?? EMPTY_VALUE}
+                            {netTxt && <span style={{ fontSize: "0.5em", fontWeight: 600, opacity: 0.6, letterSpacing: 0 }}>Cr</span>}
+                        </div>
+                        <div style={{ fontSize: 12, color: D.subtext, marginTop: 5, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif" }}>
+                            FII + DII net{bare ? "" : " \u00b7 cash market, \u20B9 crore"}
+                        </div>
+                    </div>
+
+                    {/* diverging bars, one pair per session */}
+                    <div style={{ position: "relative", width: "100%", minWidth: 0, marginTop: "auto" }}>
                         <div aria-hidden="true" style={{ position: "absolute", left: 0, right: 0, top: zeroY, height: 1, background: zeroLine, pointerEvents: "none" }} />
-                        <div style={{ display: "flex", alignItems: "stretch", gap: isCompact ? 3 : 6, width: "100%", minWidth: 0 }}>
+                        <div style={{ display: "flex", alignItems: "stretch", gap: isCompact ? 3 : 3, width: "100%", minWidth: 0 }}>
                             {rows.map((r, i) => {
                                 const hl = i === idx;
                                 const dim = active != null && !hl;
@@ -1192,80 +1310,41 @@ const FiiDiiPanel = React.memo(function FiiDiiPanel({ D, isCompact, data, bare =
                                         onClick={() => setActive(i)}
                                         style={{ flex: 1, minWidth: 0, position: "relative", display: "flex", flexDirection: "column", alignItems: "center", gap: 6, outline: "none", cursor: "default" }}
                                     >
-                                        <div aria-hidden="true" style={{
-                                            position: "absolute",
-                                            inset: 0,
-                                            borderRadius: 8,
-                                            background: hl ? withAlpha(fiiColor, D.isDark ? 0.12 : 0.06) : "transparent",
-                                            transition: "background .15s ease",
-                                        }} />
-                                        <div style={{
-                                            position: "relative",
-                                            display: "flex",
-                                            justifyContent: "center",
-                                            gap: barGap,
-                                            width: "100%",
-                                            height: H,
-                                            opacity: dim ? 0.5 : 1,
-                                            transition: "opacity .15s ease",
-                                        }}>
+                                        <div aria-hidden="true" style={{ position: "absolute", inset: 0, borderRadius: 6, background: hl ? withAlpha(fiiColor, D.isDark ? 0.12 : 0.06) : "transparent", transition: "background .15s ease" }} />
+                                        <div style={{ position: "relative", display: "flex", justifyContent: "center", gap: barGap, width: "100%", height: H, opacity: dim ? 0.5 : 1, transition: "opacity .15s ease" }}>
                                             {renderBar(r.fii, fiiColor, i)}
                                             {renderBar(r.dii, diiColor, i)}
                                         </div>
                                         <div style={{
-                                            position: "relative",
-                                            width: "100%",
-                                            textAlign: "center",
-                                            whiteSpace: "nowrap",
-                                            paddingBottom: 3,
-                                            fontSize: isCompact ? 10 : 10.5,
-                                            fontFamily: "'IBM Plex Mono', monospace",
-                                            letterSpacing: "-0.02em",
-                                            fontWeight: hl ? 700 : 500,
-                                            color: hl ? D.text : D.muted,
-                                            transition: "color .15s ease",
-                                        }}>{!bare && width > 0 && width < 300 ? String(flowDateLabel(r.date)).split(" ")[0] : flowDateLabel(r.date)}</div>
+                                            position: "relative", width: "100%", textAlign: "center", whiteSpace: "nowrap", paddingBottom: 3,
+                                            fontSize: bare ? 11 : 10, fontFamily: "'IBM Plex Mono', monospace", letterSpacing: "-0.02em",
+                                            fontWeight: hl ? 600 : 500, color: hl ? D.text : D.muted, transition: "color .15s ease",
+                                        }}>{width > 0 && width < (bare ? 340 : 270) ? String(flowDateLabel(r.date)).split(" ")[0] : flowDateLabel(r.date)}</div>
                                     </div>
                                 );
                             })}
                         </div>
                     </div>
 
-                    <div style={bare
-                        ? { display: "flex", alignItems: "stretch", width: "100%", minWidth: 0 }
-                        : { display: "grid", gridTemplateColumns: `repeat(${stats.length}, minmax(0, 1fr))`, gap: 8, width: "100%", minWidth: 0 }}>
-                        {stats.map((st, i) => {
+                    {/* FII · DII (session in focus) · 5-session combined net */}
+                    <div style={{ display: "grid", gridTemplateColumns: `repeat(${stats.length}, minmax(0, 1fr))`, gap: 6, width: "100%", minWidth: 0 }}>
+                        {stats.map(st => {
                             const txt = flowFmt(st.v);
                             return (
-                                <div key={st.key} style={bare ? {
-                                    flex: 1,
-                                    minWidth: 0,
-                                    paddingLeft: i ? 12 : 0,
-                                    marginLeft: i ? 12 : 0,
-                                    borderLeft: i ? `1px solid ${D.panelBorder}` : "none",
-                                } : { minWidth: 0, background: D.softFill, borderRadius: 10, padding: "10px 12px" }}>
-                                    <div style={{ display: "flex", alignItems: "center", gap: 5, marginBottom: 5 }}>
-                                        <span style={{ width: 7, height: 7, borderRadius: 2, flexShrink: 0, ...st.swatch }} />
-                                        <span style={{ fontSize: 10.5, color: D.muted, fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase", fontFamily: "'IBM Plex Sans', -apple-system, sans-serif" }}>{st.label}</span>
-                                    </div>
-                                    <div style={{
-                                        display: "flex",
-                                        alignItems: "baseline",
-                                        gap: 4,
-                                        color: signColor(st.v),
-                                        fontFamily: "'IBM Plex Mono', monospace",
-                                        fontSize: statFont,
-                                        fontWeight: 700,
-                                        lineHeight: 1,
-                                        letterSpacing: "-0.02em",
-                                        fontVariantNumeric: "tabular-nums",
-                                        whiteSpace: "nowrap",
-                                    }}>
-                                        {st.v != null && <span style={{ alignSelf: "center", display: "inline-flex" }}><FlowArrow up={st.v >= 0} /></span>}
-                                        <span>{txt ?? EMPTY_VALUE}</span>
-                                        {txt && <span style={{ fontSize: "0.62em", fontWeight: 600, opacity: 0.6, letterSpacing: 0 }}>Cr</span>}
-                                    </div>
-                                </div>
+                                <HeroStatTile
+                                    key={st.key}
+                                    D={D}
+                                    compact={bare}
+                                    label={st.label}
+                                    swatch={st.swatch}
+                                    tone={signColor(st.v)}
+                                    unit="Cr"
+                                    value={txt == null ? EMPTY_VALUE : (
+                                        <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                                            <FlowArrow up={st.v >= 0} />{txt}
+                                        </span>
+                                    )}
+                                />
                             );
                         })}
                     </div>
@@ -1286,12 +1365,12 @@ function NiftyPePanel({ D, isCompact, data, card = false }) {
         return (
             <div style={{ minWidth: 0, display: "flex", flexDirection: "column", justifyContent: "center", height: "100%" }}>
                 <div style={{
-                    fontSize: 12, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase",
+                    fontSize: 12, fontWeight: 600, letterSpacing: "0.08em", textTransform: "uppercase",
                     color: D.muted, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
                 }}>
                     Nifty 50 &middot; P/E (TTM)
                 </div>
-                <div style={{ color: D.muted, fontSize: 13.5, marginTop: 10 }}>waiting for data</div>
+                <div style={{ color: D.muted, fontSize: 13, marginTop: 10 }}>waiting for data</div>
             </div>
         );
     }
@@ -1348,14 +1427,14 @@ function NiftyPePanel({ D, isCompact, data, card = false }) {
             minWidth: 0, display: "flex", flexDirection: "column", height: "100%",
             ...(card ? {
                 position: "relative", overflow: "hidden", boxSizing: "border-box",
-                padding: "20px 20px 18px", ...heroSurface(D),
+                padding: "16px 16px 14px", ...heroSurface(D),
             } : {}),
         }}>
             {card && (
-                <div aria-hidden="true" style={{ position: "absolute", top: 0, left: 20, right: 20, height: 2, borderRadius: "0 0 2px 2px", background: withAlpha(zoneColor, D.isDark ? 0.75 : 0.6) }} />
+                <div aria-hidden="true" style={{ position: "absolute", top: 0, left: 16, right: 16, height: 2, borderRadius: "0 0 2px 2px", background: withAlpha(zoneColor, D.isDark ? 0.75 : 0.6) }} />
             )}
             {/* Header row — title top-left, valuation badge top-right (desktop card + mobile) */}
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: card ? "wrap" : "nowrap", minHeight: card ? 26 : 18, marginBottom: card ? 12 : 14 }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "nowrap", minHeight: card ? 24 : 18, marginBottom: card ? 8 : 14 }}>
                 {card ? (
                     <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
                         <HeroIconTile D={D} type="pe" />
@@ -1364,28 +1443,20 @@ function NiftyPePanel({ D, isCompact, data, card = false }) {
                 ) : (
                     <HeroCardTitle D={D} bare>Nifty 50 P/E</HeroCardTitle>
                 )}
-                <span style={{
-                    display: "inline-flex", alignItems: "center", gap: 5, padding: "3px 8px 3px 7px", borderRadius: 999,
-                    background: zoneBg, border: `1px solid ${withAlpha(zoneColor, 0.22)}`, color: zoneColor,
-                    fontSize: 10.5, fontWeight: 700, lineHeight: 1, letterSpacing: "0.04em", textTransform: "uppercase",
-                    fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", whiteSpace: "nowrap", flexShrink: 0,
-                }}>
-                    <span style={{ width: 5, height: 5, borderRadius: "50%", background: zoneColor }} />
-                    {zone === "Fair" ? "Fair Value" : `${zone} vs 2Y Avg`}
-                </span>
+                <HeroStatusChip D={D} tone={zoneColor}>{zone === "Fair" ? "Fair value" : `${zone} vs 2Y avg`}</HeroStatusChip>
             </div>
 
             <div style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
                 <span style={{
-                    fontSize: isCompact ? 27 : card ? 36 : 42, fontWeight: 800, letterSpacing: "-0.03em",
+                    fontSize: isCompact ? 28 : card ? 26 : 42, fontWeight: 600, letterSpacing: "-0.03em",
                     color: D.text, fontFamily: "'IBM Plex Mono', monospace", lineHeight: 1,
                 }}>{pe.toFixed(2)}</span>
                 {delta != null && (
                     <span style={{
-                        fontSize: card ? 12.5 : 13.5, fontWeight: 700, fontFamily: "'IBM Plex Mono', monospace",
+                        fontSize: card ? 11.5 : 13, fontWeight: 600, fontFamily: "'IBM Plex Mono', monospace",
                         color: delta >= 0 ? (D.pos || "#10b981") : (D.neg || "#ef4444"),
                         ...(card ? {
-                            display: "inline-flex", alignItems: "center", gap: 5, padding: "4px 8px", borderRadius: 7, whiteSpace: "nowrap",
+                            display: "inline-flex", alignItems: "center", gap: 5, padding: "3px 7px", borderRadius: 6, whiteSpace: "nowrap",
                             background: delta >= 0 ? D.posSoft : D.negSoft,
                         } : {}),
                     }}>
@@ -1395,13 +1466,13 @@ function NiftyPePanel({ D, isCompact, data, card = false }) {
                     </span>
                 )}
             </div>
-            <div style={{ fontSize: 13, color: D.subtext, marginTop: 4, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif" }}>
+            <div style={{ fontSize: card ? 12 : 13, color: D.subtext, marginTop: card ? 5 : 4, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif" }}>
                 Price / earnings (TTM) &middot; {card ? String(dateLabel).replace(/-/g, " ") : dateLabel}
             </div>
 
-            <div style={{ marginTop: "auto", paddingTop: isCompact ? 8 : 14 }}>
+            <div style={{ marginTop: "auto", paddingTop: isCompact ? 8 : card ? 10 : 14 }}>
                 {card && (
-                    <HeroTrendChart D={D} points={rows.map(r => ({ date: r.date, value: Number(r.pe_ratio) }))} dp={2} height={104} gid="pe" avgLabel="2Y AVG" tipLabel={heroMonthYear} />
+                    <HeroTrendChart D={D} points={rows.map(r => ({ date: r.date, value: Number(r.pe_ratio) }))} dp={2} height={84} gid="pe" avgLabel="2Y AVG" tipLabel={heroMonthYear} />
                 )}
                 <div style={{ position: "relative", display: card ? "none" : "block" }}>
                     <svg
@@ -1448,10 +1519,10 @@ function NiftyPePanel({ D, isCompact, data, card = false }) {
                             transform: `translate(${hoverIdx === 0 ? "-4px" : hoverIdx === points.length - 1 ? "calc(-100% + 4px)" : "-50%"}, calc(-100% - 10px))`,
                             background: D.panelBg,
                             border: `1px solid ${D.panelBorder}`,
-                            borderRadius: 8,
+                            borderRadius: 6,
                             padding: "5px 9px",
                             boxShadow: D.shadowMd || "0 6px 16px rgba(0,0,0,0.16)",
-                            fontSize: 11.5,
+                            fontSize: 11,
                             fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
                             color: D.subtext,
                             whiteSpace: "nowrap",
@@ -1459,7 +1530,7 @@ function NiftyPePanel({ D, isCompact, data, card = false }) {
                             zIndex: 5,
                         }}>
                             {monthLabels[hoverIdx]}{"  "}
-                            <span style={{ fontFamily: "'IBM Plex Mono', monospace", fontWeight: 700, color: D.text }}>
+                            <span style={{ fontFamily: "'IBM Plex Mono', monospace", fontWeight: 600, color: D.text }}>
                                 {values[hoverIdx].toFixed(2)}
                             </span>
                         </div>
@@ -1467,7 +1538,7 @@ function NiftyPePanel({ D, isCompact, data, card = false }) {
                 </div>
 
                 {/* low → high range bar, colored cheap(green) → rich(red), with a marker at the current reading */}
-                <div style={{ marginTop: 14 }}>
+                <div style={{ marginTop: card ? 12 : 14 }}>
                     <div style={{
                         position: "relative", height: 6, borderRadius: 999,
                         background: `linear-gradient(90deg, ${D.pos || "#10b981"} 0%, #eab308 50%, ${D.neg || "#ef4444"} 100%)`,
@@ -1511,30 +1582,18 @@ const BreadthMeterRow = React.memo(function BreadthMeterRow({ D, isCompact, item
     const tickColor = D.isDark ? withAlpha("#e2e8f0", 0.5) : withAlpha("#0f172a", 0.32);
     return (
         <div style={{ minWidth: 0 }}>
-            <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8, marginBottom: isCompact ? 9 : 6 }}>
+            <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8, marginBottom: isCompact ? 3 : 2 }}>
                 <span style={{
-                    color: D.subtext,
-                    fontSize: 12,
-                    lineHeight: 1.2,
-                    fontWeight: 600,
-                    whiteSpace: "nowrap",
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
+                    color: D.subtext, fontSize: isCompact ? 11.5 : 12, lineHeight: 1.2, fontWeight: 500,
+                    whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
                     fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
-                    letterSpacing: "0.01em",
-                }}>{item.label}</span>
+                }}>{isCompact && item.short ? item.short : item.label}</span>
                 <span style={{
-                    color: item.color,
-                    fontFamily: "'IBM Plex Mono', monospace",
-                    fontSize: isCompact ? 18 : 16.5,
-                    fontWeight: 700,
-                    lineHeight: 1,
-                    letterSpacing: "-0.02em",
-                    fontVariantNumeric: "tabular-nums",
-                    flexShrink: 0,
+                    color: item.color, fontFamily: "'IBM Plex Mono', monospace", fontSize: isCompact ? 15 : 13,
+                    fontWeight: 600, lineHeight: 1, letterSpacing: "-0.02em", fontVariantNumeric: "tabular-nums", flexShrink: 0,
                 }}>
                     {ok ? item.raw.toFixed(1) : EMPTY_VALUE}
-                    {ok && <span style={{ fontSize: "0.62em", fontWeight: 600, marginLeft: 1, opacity: 0.6, letterSpacing: 0 }}>%</span>}
+                    {ok && <span style={{ fontSize: "0.72em", fontWeight: 600, marginLeft: 1, opacity: 0.6, letterSpacing: 0 }}>%</span>}
                 </span>
             </div>
             <div
@@ -1543,19 +1602,16 @@ const BreadthMeterRow = React.memo(function BreadthMeterRow({ D, isCompact, item
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={ok ? Number(item.raw.toFixed(1)) : undefined}
-                style={{ position: "relative", height: 8 }}
+                style={{ position: "relative", height: isCompact ? 8 : 6 }}
             >
-                <div style={{ position: "absolute", left: 0, right: 0, top: 2, height: 4, borderRadius: 999, background: trackColor, overflow: "hidden" }}>
+                <div style={{ position: "absolute", left: 0, right: 0, top: isCompact ? 2 : 1, height: 4, borderRadius: 999, background: trackColor, overflow: "hidden" }}>
                     <div style={{
-                        height: "100%",
-                        width: `${ready ? pct : 0}%`,
-                        borderRadius: 999,
-                        background: railColor,
+                        height: "100%", width: `${ready ? pct : 0}%`, borderRadius: 999, background: railColor,
                         transition: reduceMotion ? "none" : "width .7s cubic-bezier(.22,1,.36,1)",
                     }} />
                 </div>
                 {item.ref50 && (
-                    <div title="50% line" style={{ position: "absolute", left: "50%", top: 0, width: 1, height: 8, background: tickColor, transform: "translateX(-0.5px)", borderRadius: 1 }} />
+                    <div title="50% line" style={{ position: "absolute", left: "50%", top: 0, width: 1, height: isCompact ? 8 : 6, background: tickColor, transform: "translateX(-0.5px)", borderRadius: 1 }} />
                 )}
             </div>
         </div>
@@ -1576,25 +1632,30 @@ const BreadthPanel = React.memo(function BreadthPanel({ D, isCompact, snapshot, 
     const low = Number(snapshot?.near_52w_low);
     const sma50 = Number(snapshot?.above_sma50);
     const sma200 = Number(snapshot?.above_sma200);
-    const hasSnapshot = snapshot != null;
+    const posColor = D.pos || "#0e7a53";
+    const negColor = D.neg || "#c23b3b";
 
     const items = [
-        { label: "Near 52W High", raw: high, color: high >= low ? D.pos : D.text },
-        { label: "Near 52W Low", raw: low, color: low > high ? D.neg : D.text },
-        { label: "Above 50DMA", raw: sma50, color: sma50 >= 50 ? D.pos : D.neg, ref50: true },
-        { label: "Above 200DMA", raw: sma200, color: sma200 >= 50 ? D.pos : D.neg, ref50: true },
+        { label: "Near 52W high", short: "52W high", raw: high, color: high >= low ? posColor : D.text },
+        { label: "Near 52W low", short: "52W low", raw: low, color: low > high ? negColor : D.text },
+        { label: "Above 50DMA", short: "> 50DMA", raw: sma50, color: sma50 >= 50 ? posColor : negColor, ref50: true },
+        { label: "Above 200DMA", short: "> 200DMA", raw: sma200, color: sma200 >= 50 ? posColor : negColor, ref50: true },
     ];
 
-    // Regime verdict from the two participation reads (tune thresholds above).
+    // Headline: participation = share of NSE stocks above their 50 and 200 DMA (average of the two).
+    const participation = Number.isFinite(sma50) && Number.isFinite(sma200) ? (sma50 + sma200) / 2 : null;
     let regime = null;
-    if (Number.isFinite(sma50) && Number.isFinite(sma200)) {
-        const avg = (sma50 + sma200) / 2;
-        regime = avg >= BREADTH_REGIME_STRONG
-            ? { text: "Strong", tone: D.pos }
-            : avg >= BREADTH_REGIME_MIXED
+    if (participation != null) {
+        regime = participation >= BREADTH_REGIME_STRONG
+            ? { text: "Strong", tone: posColor }
+            : participation >= BREADTH_REGIME_MIXED
                 ? { text: "Mixed", tone: D.accent }
-                : { text: "Weak", tone: D.neg };
+                : { text: "Weak", tone: negColor };
     }
+    const netHighs = Number.isFinite(high) && Number.isFinite(low) ? high - low : null;
+    const trendGap = Number.isFinite(sma50) && Number.isFinite(sma200) ? sma50 - sma200 : null;
+    const pts = v => (v == null ? EMPTY_VALUE : `${v >= 0 ? "+" : "\u2212"}${Math.abs(v).toFixed(1)}`);
+    const toneOf = v => (v == null || Math.abs(v) < 0.05 ? D.muted : v > 0 ? posColor : negColor);
 
     let asOf = null;
     if (snapshot?.date) {
@@ -1603,28 +1664,22 @@ const BreadthPanel = React.memo(function BreadthPanel({ D, isCompact, snapshot, 
             if (asOf === "Invalid Date") asOf = null;
         } catch { asOf = null; }
     }
+    const figSize = heroFigureSize(bare, isCompact);
+    const twoByTwo = isCompact;
 
     return (
         <div style={{
-            position: "relative",
-            minWidth: 0,
-            width: "100%",
-            maxWidth: "100%",
-            height: "100%",
-            boxSizing: "border-box",
-            overflow: "hidden",
-            display: "flex",
-            flexDirection: "column",
-            justifyContent: "space-between",
-            gap: isCompact ? 11 : 12,
-            padding: bare ? "14px 14px 12px" : isCompact ? "18px 18px 14px" : "20px 20px 18px",
+            position: "relative", minWidth: 0, width: "100%", maxWidth: "100%", height: "100%",
+            boxSizing: "border-box", overflow: "hidden", display: "flex", flexDirection: "column",
+            gap: bare ? 9 : 8,
+            padding: bare ? "14px 14px 12px" : isCompact ? "18px 18px 14px" : "16px 16px 14px",
             ...(bare ? { borderRadius: 0, background: "transparent", border: "none" } : heroSurface(D)),
         }}>
             {regime && (
-                <div aria-hidden="true" style={{ position: "absolute", top: 0, left: isCompact ? 18 : 20, right: isCompact ? 18 : 20, height: 2, borderRadius: "0 0 2px 2px", background: withAlpha(regime.tone, D.isDark ? 0.75 : 0.6) }} />
+                <div aria-hidden="true" style={{ position: "absolute", top: 0, left: bare ? 14 : 16, right: bare ? 14 : 16, height: 2, borderRadius: "0 0 2px 2px", background: withAlpha(regime.tone, D.isDark ? 0.75 : 0.6) }} />
             )}
 
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, minHeight: bare ? 18 : 26 }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, minHeight: bare ? 22 : 24 }}>
                 {bare ? (
                     <HeroCardTitle D={D} bare>Breadth</HeroCardTitle>
                 ) : (
@@ -1633,54 +1688,42 @@ const BreadthPanel = React.memo(function BreadthPanel({ D, isCompact, snapshot, 
                         <HeroCardTitle D={D}>Market Breadth</HeroCardTitle>
                     </span>
                 )}
-                {regime && (
-                    <span style={{
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: 5,
-                        padding: "3px 8px 3px 7px",
-                        borderRadius: 999,
-                        background: withAlpha(regime.tone, D.isDark ? 0.16 : 0.09),
-                        color: regime.tone,
-                        fontSize: 10.5,
-                        fontWeight: 700,
-                        lineHeight: 1,
-                        letterSpacing: "0.04em",
-                        textTransform: "uppercase",
-                        fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
-                        whiteSpace: "nowrap",
-                    }}>
-                        <span style={{ width: 5, height: 5, borderRadius: "50%", background: regime.tone }} />
-                        {regime.text}
-                    </span>
+                {regime && <HeroStatusChip D={D} tone={regime.tone}>{regime.text}</HeroStatusChip>}
+            </div>
+
+            {/* headline participation figure */}
+            <div>
+                <div style={{ display: "flex", alignItems: "baseline", gap: 3, color: D.text, fontFamily: "'IBM Plex Mono', monospace", fontWeight: 600, fontSize: figSize, lineHeight: 1, letterSpacing: "-0.03em", fontVariantNumeric: "tabular-nums" }}>
+                    {participation != null ? participation.toFixed(1) : EMPTY_VALUE}
+                    {participation != null && <span style={{ fontSize: "0.55em", fontWeight: 600, opacity: 0.55, letterSpacing: 0 }}>%</span>}
+                </div>
+                <div style={{ fontSize: 12, color: D.subtext, marginTop: 5, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                    {bare ? "Participation" : "Participation \u00b7 above 50 & 200 DMA"}{asOf ? ` \u00b7 ${asOf}` : ""}
+                </div>
+            </div>
+
+            {/* four meters */}
+            <div style={{ marginTop: bare ? 6 : "auto" }}>
+                {twoByTwo ? (
+                    <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", columnGap: 16, rowGap: 10 }}>
+                        {items.map(it => <BreadthMeterRow key={it.label} D={D} isCompact item={it} ready={ready} reduceMotion={reduceMotion} />)}
+                    </div>
+                ) : (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                        {items.slice(0, 2).map(it => <BreadthMeterRow key={it.label} D={D} isCompact={false} item={it} ready={ready} reduceMotion={reduceMotion} />)}
+                        <div aria-hidden="true" style={{ height: 1, background: D.panelBorder, margin: "0" }} />
+                        {items.slice(2).map(it => <BreadthMeterRow key={it.label} D={D} isCompact={false} item={it} ready={ready} reduceMotion={reduceMotion} />)}
+                    </div>
                 )}
             </div>
 
-            {isCompact ? (
-                <div style={{ display: "flex", flexDirection: "column", gap: 11 }}>
-                    {[items.slice(0, 2), items.slice(2)].map((pair, pi) => (
-                        <React.Fragment key={pi}>
-                            {pi === 1 && <div aria-hidden="true" style={{ height: 1, background: D.panelBorder }} />}
-                            <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 1px minmax(0, 1fr)", columnGap: 18, alignItems: "stretch" }}>
-                                <BreadthMeterRow D={D} isCompact={isCompact} item={pair[0]} ready={ready} reduceMotion={reduceMotion} />
-                                <div aria-hidden="true" style={{ background: D.panelBorder }} />
-                                <BreadthMeterRow D={D} isCompact={isCompact} item={pair[1]} ready={ready} reduceMotion={reduceMotion} />
-                            </div>
-                        </React.Fragment>
-                    ))}
-                </div>
-            ) : (
-                <div style={{ display: "flex", flexDirection: "column", gap: 11 }}>
-                    {items.slice(0, 2).map(it => <BreadthMeterRow key={it.label} D={D} isCompact={isCompact} item={it} ready={ready} reduceMotion={reduceMotion} />)}
-                    <div aria-hidden="true" style={{ height: 1, background: D.panelBorder, margin: "1px 0" }} />
-                    {items.slice(2).map(it => <BreadthMeterRow key={it.label} D={D} isCompact={isCompact} item={it} ready={ready} reduceMotion={reduceMotion} />)}
+            {/* derived spreads (desktop) */}
+            {!bare && (
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 6 }}>
+                    <HeroStatTile D={D} label={"Highs \u2212 Lows"} value={pts(netHighs)} unit="pts" tone={toneOf(netHighs)} />
+                    <HeroStatTile D={D} label={"50D \u2212 200D"} value={pts(trendGap)} unit="pts" tone={toneOf(trendGap)} />
                 </div>
             )}
-
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", color: D.muted, fontSize: 10.5, fontWeight: 600, letterSpacing: "0.05em", textTransform: "uppercase", fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", opacity: 0.85 }}>
-                <span>NSE</span>
-                <span>{hasSnapshot && asOf ? `As of ${asOf}` : EMPTY_VALUE}</span>
-            </div>
         </div>
     );
 });
@@ -1869,7 +1912,7 @@ function heroSurface(D) {
     return {
         background: D.panelBg,
         border: `1px solid ${D.panelBorder}`,
-        borderRadius: 14,
+        borderRadius: 10,
         boxShadow: D.isDark
             ? "0 8px 20px rgba(0,0,0,0.28)"
             : "0 1px 2px rgba(15,23,42,0.04), 0 10px 24px -14px rgba(15,23,42,0.20)",
@@ -1880,8 +1923,8 @@ function heroSurface(D) {
 function HeroCardTitle({ D, bare = false, style, children }) {
     return (
         <span style={bare
-            ? { fontSize: 12, color: D.muted, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.11em", fontFamily: HERO_SANS, whiteSpace: "nowrap", ...style }
-            : { fontSize: 14.5, color: D.text, fontWeight: 700, letterSpacing: "-0.01em", fontFamily: HERO_SANS, whiteSpace: "nowrap", ...style }}>
+            ? { fontSize: 12, color: D.muted, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.11em", fontFamily: HERO_SANS, whiteSpace: "nowrap", ...style }
+            : { fontSize: 14, color: D.text, fontWeight: 600, letterSpacing: "-0.01em", fontFamily: HERO_SANS, whiteSpace: "nowrap", ...style }}>
             {children}
         </span>
     );
@@ -1939,7 +1982,7 @@ const HeroTrendChart = React.memo(function HeroTrendChart({ D, points, dp = 2, h
     const avg = n ? values.reduce((a, b) => a + b, 0) / n : 0;
     const flat = !(max - min > 0);
 
-    const gutter = width >= 300 ? 64 : 0;           // right-hand axis gutter; dropped on very narrow cards
+    const gutter = width >= 240 ? 56 : 0;           // right-hand axis gutter; dropped on very narrow cards
     const plotW = Math.max(width - gutter, 0);
     const padT = 9;
     const padB = 6;
@@ -1951,6 +1994,16 @@ const HeroTrendChart = React.memo(function HeroTrendChart({ D, points, dp = 2, h
     const tickStep = ticks.length > 1 ? ticks[1] - ticks[0] : 1;
     const tickDp = tickStep >= 1 ? 0 : Math.min(3, Math.ceil(-Math.log10(tickStep)));
     const lastPt = pts.length ? pts[pts.length - 1] : null;
+    // Axis labels never crowd each other, the AVG label or the current-value tag.
+    const avgLabelShown = gutter > 0 && !(lastPt && Math.abs(yOf(avg) - lastPt[1]) < 12);
+    const tickLabels = [];
+    ticks.slice().sort((a, b) => b - a).forEach(t => {
+        const y = yOf(t);
+        if (lastPt && Math.abs(y - lastPt[1]) < 13) return;
+        if (avgLabelShown && Math.abs(y - yOf(avg)) < 12) return;
+        if (tickLabels.some(k => Math.abs(yOf(k) - y) < 14)) return;
+        tickLabels.push(t);
+    });
     const hoverPt = hoverIdx != null && pts[hoverIdx] ? pts[hoverIdx] : null;
     const avgY = yOf(avg);
 
@@ -1994,13 +2047,13 @@ const HeroTrendChart = React.memo(function HeroTrendChart({ D, points, dp = 2, h
                             </linearGradient>
                         </defs>
                         {ticks.map(t => <line key={`g${t}`} x1="0" y1={yOf(t)} x2={plotW} y2={yOf(t)} stroke={gridColor} strokeWidth="1" />)}
-                        {ticks.map(t => ((lastPt && Math.abs(yOf(t) - lastPt[1]) < 11) || Math.abs(yOf(t) - avgY) < 10) ? null : (
-                            <text key={`t${t}`} x={plotW + 10} y={yOf(t) + 3.5} fontSize="10" fontFamily={HERO_MONO} fill={D.muted}>{t.toFixed(tickDp)}</text>
+                        {tickLabels.map(t => (
+                            <text key={`t${t}`} x={plotW + 8} y={yOf(t) + 3.5} fontSize="10" fontFamily={HERO_MONO} fill={D.muted}>{t.toFixed(tickDp)}</text>
                         ))}
                         <line x1="0" y1={avgY} x2={plotW} y2={avgY} stroke={D.muted} strokeOpacity="0.45" strokeWidth="1" strokeDasharray="3,3" />
                         {gutter > 0 ? (
-                            !(lastPt && Math.abs(avgY - lastPt[1]) < 12) && (
-                                <text x={plotW + 10} y={avgY + 3.5} fontSize="9.5" fontFamily={HERO_MONO} fill={D.muted} fontWeight="700">{`AVG ${avg.toFixed(dp)}`}</text>
+                            avgLabelShown && (
+                                <text x={plotW + 8} y={avgY + 3.5} fontSize="9.5" fontFamily={HERO_MONO} fill={D.muted} fontWeight="700">{`AVG ${avg.toFixed(dp)}`}</text>
                             )
                         ) : (
                             <text x="0" y={avgY > 16 ? avgY - 5 : avgY + 12} fontSize="9.5" fontFamily={HERO_MONO} fill={D.muted} style={{ letterSpacing: "0.05em" }}>{`${avgLabel} ${avg.toFixed(dp)}`}</text>
@@ -2024,9 +2077,9 @@ const HeroTrendChart = React.memo(function HeroTrendChart({ D, points, dp = 2, h
 
                 {gutter > 0 && lastPt && (
                     <div style={{
-                        position: "absolute", left: plotW + 6, top: pillTop, height: 18, padding: "0 6px", borderRadius: 5,
+                        position: "absolute", left: plotW + 6, top: pillTop, height: 18, padding: "0 6px", borderRadius: 6,
                         display: "inline-flex", alignItems: "center", background: lineColor, color: D.isDark ? "#0b1220" : "#ffffff",
-                        fontFamily: HERO_MONO, fontSize: 10, fontWeight: 700, letterSpacing: "-0.01em", whiteSpace: "nowrap", pointerEvents: "none",
+                        fontFamily: HERO_MONO, fontSize: 11, fontWeight: 600, letterSpacing: "-0.01em", whiteSpace: "nowrap", pointerEvents: "none",
                     }}>{values[n - 1].toFixed(dp)}</div>
                 )}
 
@@ -2034,18 +2087,18 @@ const HeroTrendChart = React.memo(function HeroTrendChart({ D, points, dp = 2, h
                     <div style={{
                         position: "absolute", left: tipLeft, top: tipBelow ? hoverPt[1] + 14 : hoverPt[1] - 10,
                         transform: tipBelow ? "translateX(-50%)" : "translate(-50%, -100%)",
-                        background: D.panelBg, border: `1px solid ${D.panelBorder}`, borderRadius: 8, padding: "5px 9px",
-                        boxShadow: D.shadowMd || "0 6px 16px rgba(0,0,0,0.16)", fontSize: 11.5, fontFamily: HERO_SANS, color: D.subtext,
+                        background: D.panelBg, border: `1px solid ${D.panelBorder}`, borderRadius: 6, padding: "5px 9px",
+                        boxShadow: D.shadowMd || "0 6px 16px rgba(0,0,0,0.16)", fontSize: 11, fontFamily: HERO_SANS, color: D.subtext,
                         whiteSpace: "nowrap", pointerEvents: "none", zIndex: 5,
                     }}>
                         {tipLabel(points[hoverIdx].date)}{"  "}
-                        <span style={{ fontFamily: HERO_MONO, fontWeight: 700, color: D.text }}>{values[hoverIdx].toFixed(dp)}</span>
+                        <span style={{ fontFamily: HERO_MONO, fontWeight: 600, color: D.text }}>{values[hoverIdx].toFixed(dp)}</span>
                     </div>
                 )}
             </div>
 
             {plotW > 0 && (
-                <div style={{ display: "flex", justifyContent: "space-between", width: plotW, marginTop: 8, fontSize: 10.5, color: D.muted, fontFamily: HERO_MONO, whiteSpace: "nowrap" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", width: plotW, marginTop: 6, fontSize: 10.5, color: D.muted, fontFamily: HERO_MONO, whiteSpace: "nowrap" }}>
                     <span>{xLabel(points[0].date)}</span>
                     <span>{xLabel(points[Math.floor((n - 1) / 2)].date)}</span>
                     <span>{xLabel(points[n - 1].date)}</span>
@@ -2060,10 +2113,10 @@ const HeroTrendChart = React.memo(function HeroTrendChart({ D, points, dp = 2, h
 function HeroIconTile({ D, type }) {
     return (
         <span style={{
-            display: "inline-flex", alignItems: "center", justifyContent: "center", width: 26, height: 26, borderRadius: 8, flexShrink: 0,
+            display: "inline-flex", alignItems: "center", justifyContent: "center", width: 24, height: 24, borderRadius: 6, flexShrink: 0,
             background: withAlpha(D.accent, D.isDark ? 0.18 : 0.10), color: D.accent,
         }}>
-            <MacroIcon type={type} />
+            <MacroIcon type={type} size={14} />
         </span>
     );
 }
@@ -2100,9 +2153,14 @@ const MacroPanel = React.memo(function MacroPanel({ D: Dbase, isCompact, bare = 
     const lastRow = has ? series[n - 1] : null;
     const price = lastRow ? lastRow.close : null;
     const prevClose = lastRow ? (lastRow.prev != null ? lastRow.prev : n > 1 ? series[n - 2].close : null) : null;
-    const delta = lastRow ? (lastRow.change != null ? lastRow.change : prevClose != null ? price - prevClose : null) : null;
-    const pct = lastRow ? (lastRow.pct != null ? lastRow.pct : prevClose ? (delta / prevClose) * 100 : null) : null;
+    const rawDelta = lastRow ? (lastRow.change != null ? lastRow.change : prevClose != null ? price - prevClose : null) : null;
+    const rawPct = lastRow ? (lastRow.pct != null ? lastRow.pct : prevClose ? (rawDelta / prevClose) * 100 : null) : null;
+    // Round to display precision first so a tiny move renders as a neutral 0.00, never a red "−0.00".
+    const delta = rawDelta == null ? null : Number(rawDelta.toFixed(card.bps ? 4 : card.dp)) || 0;
+    const pct = rawPct == null ? null : delta === 0 ? 0 : Number(rawPct.toFixed(2)) || 0;
     const tone = signColor(delta);
+    // Desktop cards keep value + change on one line: long prices show the % change only.
+    const longFigure = !bare && `${card.prefix || ""}${fmt(price)}${fmtDelta(delta)}`.length > 13;
 
     const min = has ? Math.min(...values) : 0;
     const max = has ? Math.max(...values) : 0;
@@ -2134,62 +2192,52 @@ const MacroPanel = React.memo(function MacroPanel({ D: Dbase, isCompact, bare = 
             overflow: "hidden",
             display: "flex",
             flexDirection: "column",
-            gap: dense ? 8 : 10,
-            padding: dense ? "12px 14px 10px" : bare ? "14px 14px 12px" : isCompact ? "18px 18px 14px" : "20px 20px 18px",
+            gap: dense ? 8 : bare ? 10 : 8,
+            padding: dense ? "12px 14px 10px" : bare ? "14px 14px 12px" : isCompact ? "18px 18px 14px" : "16px 16px 14px",
             ...(bare ? { borderRadius: 0, background: "transparent", border: "none" } : heroSurface(D)),
         }}>
             {has && (
-                <div aria-hidden="true" style={{ position: "absolute", top: 0, left: bare ? 16 : 20, right: bare ? 16 : 20, height: 2, borderRadius: "0 0 2px 2px", background: withAlpha(delta === 0 ? D.muted : tone, D.isDark ? 0.75 : 0.6) }} />
+                <div aria-hidden="true" style={{ position: "absolute", top: 0, left: bare ? 16 : 16, right: bare ? 16 : 16, height: 2, borderRadius: "0 0 2px 2px", background: withAlpha(delta === 0 ? D.muted : tone, D.isDark ? 0.75 : 0.6) }} />
             )}
 
             {/* header: icon tile + title  |  range-position chip */}
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap", minHeight: 26 }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: bare ? "wrap" : "nowrap", minHeight: 24 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
                     <HeroIconTile D={D} type={card.icon} />
-                    <HeroCardTitle D={D} bare={bare}>{card.label}</HeroCardTitle>
+                    <HeroCardTitle D={D} bare={bare} style={{ overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}>{card.label}</HeroCardTitle>
                 </div>
-                {has && (
-                    <span style={{
-                        display: "inline-flex", alignItems: "center", gap: 5, padding: "3px 8px 3px 7px", borderRadius: 999,
-                        background: withAlpha(D.accent, D.isDark ? 0.16 : 0.09), border: `1px solid ${withAlpha(D.accent, 0.2)}`,
-                        color: D.accent, fontSize: 10.5, fontWeight: 700, lineHeight: 1, letterSpacing: "0.04em", textTransform: "uppercase",
-                        fontFamily: HERO_SANS, whiteSpace: "nowrap",
-                    }}>
-                        <span style={{ width: 5, height: 5, borderRadius: "50%", background: D.accent }} />
-                        {position}
-                    </span>
-                )}
+                {has && <HeroStatusChip D={D} tone={D.accent}>{position}</HeroStatusChip>}
             </div>
 
             {/* value + day change */}
             <div>
                 {has ? (
                     <>
-                        <div style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
-                            <span style={{ fontFamily: HERO_MONO, fontWeight: 800, letterSpacing: "-0.03em", lineHeight: 1, color: D.text, fontSize: isCompact ? 27 : 36, fontVariantNumeric: "tabular-nums" }}>
+                        <div style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: bare ? "wrap" : "nowrap", minWidth: 0 }}>
+                            <span style={{ fontFamily: HERO_MONO, fontWeight: 600, letterSpacing: "-0.03em", lineHeight: 1, color: D.text, fontSize: bare ? 26 : isCompact ? 28 : 26, fontVariantNumeric: "tabular-nums" }}>
                                 {card.prefix && <span style={{ fontSize: "0.62em", fontWeight: 600, opacity: 0.55, marginRight: 3, letterSpacing: 0 }}>{card.prefix}</span>}
                                 {fmt(price)}
                                 {card.suffix && <span style={{ fontSize: "0.62em", fontWeight: 600, opacity: 0.55, marginLeft: 3, letterSpacing: 0 }}>{card.suffix}</span>}
                             </span>
                             <span style={{
-                                display: "inline-flex", alignItems: "center", gap: 5, padding: "4px 8px", borderRadius: 7,
+                                display: "inline-flex", alignItems: "center", gap: 5, padding: "3px 7px", borderRadius: 6,
                                 background: delta > 0 ? D.posSoft : delta < 0 ? D.negSoft : D.softFill,
-                                color: tone, fontFamily: HERO_MONO, fontSize: 12.5, fontWeight: 700, whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums",
+                                color: tone, fontFamily: HERO_MONO, fontSize: 11.5, fontWeight: 600, whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums",
                             }}>
                                 {delta !== 0 && delta != null && <FlowArrow up={delta > 0} />}
-                                {fmtDelta(delta)}
-                                {!card.bps && <span style={{ opacity: 0.85 }}>({fmtPct(pct)})</span>}
+                                {longFigure && !card.bps ? fmtPct(pct) : fmtDelta(delta)}
+                                {!card.bps && !longFigure && <span style={{ opacity: 0.85 }}>({fmtPct(pct)})</span>}
                             </span>
                         </div>
                         {!hideSub && (
-                            <div style={{ fontSize: 13, color: D.subtext, marginTop: 6, fontFamily: HERO_SANS }}>
+                            <div style={{ fontSize: 12, color: D.subtext, marginTop: 5, fontFamily: HERO_SANS, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                                 {card.sub}{asOf ? ` \u00B7 ${asOf}` : ""}
                             </div>
                         )}
                     </>
                 ) : (
                     <>
-                        <div style={{ fontFamily: HERO_MONO, fontWeight: 800, fontSize: isCompact ? 27 : 36, lineHeight: 1, color: D.muted, opacity: 0.5 }}>{EMPTY_VALUE}</div>
+                        <div style={{ fontFamily: HERO_MONO, fontWeight: 600, fontSize: bare ? 26 : isCompact ? 28 : 26, lineHeight: 1, color: D.muted, opacity: 0.5 }}>{EMPTY_VALUE}</div>
                         <div style={{ fontSize: 13, color: D.subtext, marginTop: 6, fontFamily: HERO_SANS }}>{card.sub} &middot; waiting for data</div>
                     </>
                 )}
@@ -2197,20 +2245,20 @@ const MacroPanel = React.memo(function MacroPanel({ D: Dbase, isCompact, bare = 
 
             {/* chart with value axis, average line, current-value tag and time axis */}
             <div style={{ marginTop: "auto" }}>
-                {has && <HeroTrendChart D={D} points={chartPoints} dp={card.dp} height={dense ? 68 : isCompact ? 96 : 104} gid={gid || card.key} avgLabel={`${MACRO_YEARS}Y AVG`} />}
+                {has && <HeroTrendChart D={D} points={chartPoints} dp={card.dp} height={dense ? 68 : isCompact ? 96 : 80} gid={gid || card.key} avgLabel={`${MACRO_YEARS}Y AVG`} />}
             </div>
 
             {/* extras footer: India INR prices (metals) / tenor strip (yields) — desktop + mobile */}
             {has && extras && extras.tiles && extras.tiles.length > 0 && (
                 <div style={{ minWidth: 0 }}>
-                    <div style={{ display: "grid", gridTemplateColumns: `repeat(${extras.tiles.length}, minmax(0, 1fr))`, gap: 8 }}>
-                        {extras.tiles.map(t => (
-                            <div key={t.label} style={{ minWidth: 0, background: D.softFill, borderRadius: 10, padding: bare ? "6px 9px" : "9px 11px" }}>
-                                <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 4, marginBottom: bare ? 3 : 5 }}>
-                                    <span style={{ fontSize: 10, color: D.muted, fontWeight: 700, letterSpacing: "0.07em", textTransform: "uppercase", fontFamily: HERO_SANS, whiteSpace: "nowrap" }}>{t.label}</span>
-                                    {t.delta && <span style={{ fontSize: 9.5, color: signColor(t.delta.sign), fontFamily: HERO_MONO, fontWeight: 700, whiteSpace: "nowrap" }}>{t.delta.text}</span>}
+                    <div style={{ display: "grid", gridTemplateColumns: `repeat(${extras.tiles.length}, minmax(0, 1fr))`, gap: 6 }}>
+                                {extras.tiles.map(t => (
+                            <div key={t.label} style={{ minWidth: 0, background: D.softFill, borderRadius: 8, padding: bare ? "6px 9px" : "7px 9px" }}>
+                                <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 4, marginBottom: bare ? 3 : 4 }}>
+                                    <span style={{ fontSize: 10, color: D.muted, fontWeight: 600, letterSpacing: "0.07em", textTransform: "uppercase", fontFamily: HERO_SANS, whiteSpace: "nowrap" }}>{t.label}</span>
+                                    {t.delta && <span style={{ fontSize: 10, color: signColor(t.delta.sign), fontFamily: HERO_MONO, fontWeight: 600, whiteSpace: "nowrap" }}>{t.delta.text}</span>}
                                 </div>
-                                <div style={{ color: D.text, fontFamily: HERO_MONO, fontSize: bare ? 12.5 : 13.5, fontWeight: 700, lineHeight: 1, letterSpacing: "-0.02em", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{t.text}</div>
+                                <div style={{ color: D.text, fontFamily: HERO_MONO, fontSize: 12, fontWeight: 600, lineHeight: 1, letterSpacing: "-0.02em", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{t.text}</div>
                             </div>
                         ))}
                     </div>
@@ -2219,12 +2267,9 @@ const MacroPanel = React.memo(function MacroPanel({ D: Dbase, isCompact, bare = 
 
             {/* 2Y low / avg / high tiles (desktop only; the mobile carousel omits them) */}
             {has && !bare && !(extras && extras.tiles && extras.tiles.length > 0) && (
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 6 }}>
                     {tiles.map(t => (
-                        <div key={t.key} style={{ minWidth: 0, background: D.softFill, borderRadius: 10, padding: "9px 11px" }}>
-                            <div style={{ fontSize: 10, color: D.muted, fontWeight: 700, letterSpacing: "0.07em", textTransform: "uppercase", fontFamily: HERO_SANS, marginBottom: 5, whiteSpace: "nowrap" }}>{t.label}</div>
-                            <div style={{ color: D.text, fontFamily: HERO_MONO, fontSize: 13.5, fontWeight: 700, lineHeight: 1, letterSpacing: "-0.02em", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{card.prefix}{fmt(t.v)}</div>
-                        </div>
+                        <HeroStatTile key={t.key} D={D} label={t.label} value={`${card.prefix || ""}${fmt(t.v)}${card.suffix || ""}`} />
                     ))}
                 </div>
             )}
@@ -2252,9 +2297,9 @@ const HERO_DARK_CARD_CSS = `
 .sd-hero-card{flex:0 0 100%;box-sizing:border-box;scroll-snap-align:start;scroll-snap-stop:always;min-width:0;display:flex;flex-direction:column;position:relative;overflow:hidden;border-radius:18px;background:linear-gradient(150deg,#0e1b31 0%,#0a1424 100%);border:1px solid rgba(148,163,184,0.14);box-shadow:0 4px 12px rgba(3,8,20,0.28)}
 .sd-hero-card>*{flex:1 1 auto;min-width:0}
 .sd-hero-dots{display:flex;align-items:center;justify-content:center;gap:6px;margin-top:12px}
-@media (max-width:480px){.sd-hero-card{border-radius:16px}.sd-hero-card>*{font-size:inherit}}
+@media (max-width:480px){.sd-hero-card{border-radius:10px}.sd-hero-card>*{font-size:inherit}}
 .sd-hero-dot{display:block;flex:none;width:6px;height:6px;border-radius:50%;cursor:pointer;transition:all .15s ease}
-.sd-hero-dot.active{width:16px;border-radius:4px}
+.sd-hero-dot.active{width:16px;border-radius:6px}
 `;
 
 const HeroDarkCarousel = React.memo(function HeroDarkCarousel({ D, DD, isCompact, breadthSnapshot, fiiDiiData, niftyPeData, macroSeries, macroExtras }) {
@@ -2307,7 +2352,7 @@ const HeroDarkCarousel = React.memo(function HeroDarkCarousel({ D, DD, isCompact
                         aria-label={name}
                         aria-selected={i === active}
                         className={`sd-hero-dot${i === active ? " active" : ""}`}
-                        style={{ background: i === active ? (D.green || D.pos) : (D.isDark ? "rgba(148,163,184,0.35)" : "rgba(100,116,139,0.35)") }}
+                        style={{ background: i === active ? D.accent : (D.isDark ? "rgba(148,163,184,0.35)" : "rgba(100,116,139,0.35)") }}
                         onClick={() => goTo(i)}
                     />
                 ))}
@@ -2329,7 +2374,7 @@ const HERO_DESK_CSS = `
 .sd-dc-track.dragging *{pointer-events:none}
 .sd-dc-item{flex:0 0 var(--sd-dc-w,320px);min-width:0;scroll-snap-align:start;display:flex;flex-direction:column}
 .sd-dc-item>*{flex:1 1 auto;min-width:0}
-.sd-dc-ph{min-height:420px;border-radius:14px;background:rgba(148,163,184,0.10);border:1px solid rgba(148,163,184,0.18);animation:sdPulse 1.5s ease-in-out infinite}
+.sd-dc-ph{min-height:420px;border-radius:10px;background:rgba(148,163,184,0.10);border:1px solid rgba(148,163,184,0.18);animation:sdPulse 1.5s ease-in-out infinite}
 .sd-dc-fade{position:absolute;top:0;bottom:12px;width:64px;pointer-events:none;z-index:2;transition:opacity .25s ease}
 .sd-dc-arrow{position:absolute;top:calc(50% - 22px);z-index:3;width:38px;height:38px;border-radius:50%;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;transition:opacity .2s ease,transform .2s cubic-bezier(.2,.8,.2,1),box-shadow .2s ease}
 .sd-dc-arrow:hover{transform:scale(1.07)}
@@ -2519,7 +2564,7 @@ const HeroDesktopCarousel = React.memo(function HeroDesktopCarousel({ D, items, 
 
             {(st.canPrev || st.canNext) && (
             <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 14, marginTop: 14 }}>
-                <span style={{ fontFamily: HERO_MONO, fontSize: 11.5, fontWeight: 600, letterSpacing: "0.04em", color: D.muted, fontVariantNumeric: "tabular-nums", minWidth: 64, textAlign: "right" }}>
+                <span style={{ fontFamily: HERO_MONO, fontSize: 11, fontWeight: 600, letterSpacing: "0.04em", color: D.muted, fontVariantNumeric: "tabular-nums", minWidth: 64, textAlign: "right" }}>
                     {pad(st.first)}{st.last > st.first ? `–${pad(st.last)}` : ""}
                 </span>
                 <div
@@ -2530,12 +2575,128 @@ const HeroDesktopCarousel = React.memo(function HeroDesktopCarousel({ D, items, 
                 >
                     <div className="sd-dc-thumb" style={{ left: `${st.thumbL}%`, width: `${st.thumbW}%`, background: accent }} />
                 </div>
-                <span style={{ fontFamily: HERO_MONO, fontSize: 11.5, fontWeight: 600, letterSpacing: "0.04em", color: D.muted, fontVariantNumeric: "tabular-nums", minWidth: 64 }}>
+                <span style={{ fontFamily: HERO_MONO, fontSize: 11, fontWeight: 600, letterSpacing: "0.04em", color: D.muted, fontVariantNumeric: "tabular-nums", minWidth: 64 }}>
                     / {pad(count)}
                 </span>
             </div>
             )}
         </div>
+    );
+});
+
+// ─── QUICK-ACCESS LENS TILES (bottom of the Market Snapshot hero) ───────────
+// Same language as the hero cards: elevated surface, hairline tint bar, 34px
+// icon tile, mono read-outs. Each tile carries its own tint (matching the
+// Explore promo cards), a live stat chip where data exists, and a footer CTA
+// whose arrow fills with the tint on hover. Hover/focus live in CSS so the
+// tiles don't re-render on mouse movement.
+const LENS_CSS = `
+.sd-lens-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px}
+@media (max-width:1180px){.sd-lens-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.sd-lens-grid.is-compact{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.sd-lens{position:relative;overflow:hidden;min-width:0;display:flex;flex-direction:column;align-items:stretch;text-align:left;cursor:pointer;font-family:inherit;margin:0;padding:14px 14px 0;border-radius:10px;border:1px solid var(--lens-border);background:var(--lens-bg);color:var(--lens-text);box-shadow:var(--lens-shadow);transition:transform .22s cubic-bezier(.2,.8,.2,1),box-shadow .22s ease,border-color .22s ease}
+.sd-lens::before{content:"";position:absolute;top:0;left:14px;right:14px;height:2px;border-radius:0 0 2px 2px;background:linear-gradient(90deg,var(--lens-tint),var(--lens-tint-0));opacity:.55;transition:opacity .22s ease}
+.sd-lens::after{content:"";position:absolute;top:-70px;right:-70px;width:180px;height:180px;border-radius:50%;background:radial-gradient(circle,var(--lens-glow) 0%,var(--lens-tint-0) 70%);opacity:0;transition:opacity .3s ease;pointer-events:none}
+.sd-lens>*{position:relative;z-index:1}
+.sd-lens:hover{transform:translateY(-2px);border-color:var(--lens-border-hi);box-shadow:var(--lens-shadow-hi)}
+.sd-lens:hover::before,.sd-lens:focus-visible::before{opacity:1}
+.sd-lens:hover::after{opacity:1}
+.sd-lens:focus-visible{outline:none;border-color:var(--lens-border-hi);box-shadow:0 0 0 3px var(--lens-ring) !important}
+.sd-lens:active{transform:translateY(0) scale(.985)}
+.sd-lens-go{background:var(--lens-go-bg);color:var(--lens-tint);transition:transform .2s ease,background .2s ease,color .2s ease}
+.sd-lens:hover .sd-lens-go,.sd-lens:focus-visible .sd-lens-go{transform:translateX(2px);background:var(--lens-tint);color:var(--lens-on)}
+@media (hover:none){.sd-lens:hover{transform:none;box-shadow:var(--lens-shadow);border-color:var(--lens-border)}.sd-lens:hover::after{opacity:0}.sd-lens:hover .sd-lens-go{transform:none;background:var(--lens-go-bg);color:var(--lens-tint)}}
+@media (prefers-reduced-motion:reduce){.sd-lens,.sd-lens-go,.sd-lens::before,.sd-lens::after{transition:none}.sd-lens:hover,.sd-lens:active{transform:none}}
+`;
+
+function LensLockIcon({ size = 11 }) {
+    return (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="4.5" y="10.5" width="15" height="10" rx="2.5" />
+            <path d="M8 10.5V7.5a4 4 0 0 1 8 0v3" />
+        </svg>
+    );
+}
+
+const DashboardLensTile = React.memo(function DashboardLensTile({ D, lens, locked, isCompact }) {
+    const tint = lens.tint;
+    const posColor = D.pos || "#0e7a53";
+    const negColor = D.neg || "#c23b3b";
+    const vars = {
+        "--lens-tint": tint,
+        "--lens-tint-0": withAlpha(tint, 0),
+        "--lens-glow": withAlpha(tint, D.isDark ? 0.22 : 0.12),
+        "--lens-ring": withAlpha(tint, 0.28),
+        "--lens-border": D.panelBorder,
+        "--lens-border-hi": withAlpha(tint, D.isDark ? 0.5 : 0.36),
+        "--lens-bg": D.panelBg,
+        "--lens-text": D.text,
+        "--lens-on": luminance(tint) > 0.4 ? "#0b1220" : "#ffffff",
+        "--lens-go-bg": withAlpha(tint, D.isDark ? 0.18 : 0.1),
+        "--lens-shadow": heroSurface(D).boxShadow,
+        "--lens-shadow-hi": D.isDark
+            ? "0 14px 30px rgba(0,0,0,0.42)"
+            : `0 1px 2px rgba(15,23,42,0.05), 0 18px 32px -16px ${withAlpha(tint, 0.45)}`,
+    };
+    const cta = locked ? "Login to unlock" : lens.action;
+    const stat = lens.stat;
+    const chipBase = {
+        flexShrink: 0, display: "inline-flex", alignItems: "center", gap: 5, height: 22, padding: "0 8px", borderRadius: 999,
+        fontSize: 11, fontWeight: 600, lineHeight: 1, whiteSpace: "nowrap",
+    };
+
+    return (
+        <button
+            type="button"
+            className="sd-lens"
+            onClick={lens.onClick}
+            aria-label={`${lens.title}, ${lens.meta}. ${cta}`}
+            style={{ ...vars, minHeight: isCompact ? 138 : 150 }}
+        >
+            {/* icon tile | live stat / lock */}
+            <span style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8, minWidth: 0 }}>
+                <span style={{
+                    width: 34, height: 34, minWidth: 34, borderRadius: 9, display: "inline-flex", alignItems: "center", justifyContent: "center",
+                    color: tint, background: withAlpha(tint, D.isDark ? 0.18 : 0.1), border: `1px solid ${withAlpha(tint, D.isDark ? 0.32 : 0.18)}`,
+                }}>
+                    <DashboardLensIcon type={lens.type} size={17} />
+                </span>
+                {locked ? (
+                    <span style={{ ...chipBase, color: D.muted, background: D.softFill, border: `1px solid ${D.panelBorder}`, fontFamily: HERO_SANS, letterSpacing: "0.06em", textTransform: "uppercase" }}>
+                        <LensLockIcon size={10} />
+                        Pro
+                    </span>
+                ) : stat ? (
+                    <span title={lens.key === "flow" ? "FII + DII net, latest session" : "Stocks above their 50-day average"} style={{
+                        ...chipBase, color: stat.tone, fontFamily: HERO_MONO, fontVariantNumeric: "tabular-nums", letterSpacing: "-0.01em",
+                        background: stat.tone === posColor ? D.posSoft : stat.tone === negColor ? D.negSoft : D.softFill,
+                        border: `1px solid ${withAlpha(stat.tone, 0.2)}`,
+                    }}>
+                        <FlowArrow up={stat.up} />
+                        {stat.text}
+                    </span>
+                ) : null}
+            </span>
+
+            {/* title + meta */}
+            <span style={{ display: "block", minWidth: 0, marginTop: 12, marginBottom: 14 }}>
+                <span style={{ display: "block", fontSize: 15, fontWeight: 600, letterSpacing: "-0.01em", color: D.text, fontFamily: HERO_SANS, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{lens.title}</span>
+                <span style={{ display: "block", marginTop: 3, fontSize: 12.5, color: D.subtext, fontFamily: HERO_SANS, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{lens.meta}</span>
+            </span>
+
+            {/* footer CTA */}
+            <span style={{
+                marginTop: "auto", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8,
+                padding: "10px 0 12px", borderTop: `1px solid ${D.isDark ? "rgba(226,232,240,0.08)" : "rgba(15,23,42,0.06)"}`,
+            }}>
+                <span style={{ minWidth: 0, fontSize: 12, fontWeight: 600, letterSpacing: "0.01em", color: locked ? D.subtext : tint, fontFamily: HERO_SANS, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{cta}</span>
+                <span className="sd-lens-go" aria-hidden="true" style={{
+                    flexShrink: 0, width: 24, height: 24, borderRadius: "50%", display: "inline-flex", alignItems: "center", justifyContent: "center",
+                }}>
+                    {locked ? <LensLockIcon size={11} /> : <ExploreArrow size={12} />}
+                </span>
+            </span>
+        </button>
     );
 });
 
@@ -2545,72 +2706,51 @@ const PremiumDashboardHero = React.memo(function PremiumDashboardHero({ D, isCom
     const sma50Pct = Number(breadthSnapshot?.above_sma50);
     const sma200Pct = Number(breadthSnapshot?.above_sma200);
     const DD = useMemo(() => buildDashboardTheme(HERO_DARK_THEME_INPUT), []);
+    const lensTint = {
+        breadth: D.isDark ? "#22d3ee" : "#0e7490",
+        techlens: D.isDark ? "#818cf8" : "#4338ca",
+        flow: D.isDark ? "#e0b64a" : "#a8741a",
+        learn: D.accent || "#1e3a5f",
+        watchlist: D.isDark ? "#a78bfa" : "#6d28d9",
+        journal: D.pos || "#0e7a53",
+    };
+
+    // Live read-outs on the two data-backed tiles (no extra fetches: both feeds are already loaded for the hero).
+    const breadthStat = Number.isFinite(sma50Pct)
+        ? { text: `${sma50Pct.toFixed(0)}% > 50D`, tone: sma50Pct >= 50 ? (D.pos || "#0e7a53") : (D.neg || "#c23b3b"), up: sma50Pct >= 50 }
+        : null;
+    const flowLatest = Array.isArray(fiiDiiData) && fiiDiiData.length ? fiiDiiData[0] : null;
+    const flowNet = flowLatest ? (() => {
+        const f = flowNum(flowLatest.fii_net);
+        const d = flowNum(flowLatest.dii_net);
+        return f == null && d == null ? null : (f || 0) + (d || 0);
+    })() : null;
+    const flowStat = flowNet != null
+        ? { text: `${flowFmt(flowNet)} Cr`, tone: flowNet >= 0 ? (D.pos || "#0e7a53") : (D.neg || "#c23b3b"), up: flowNet >= 0 }
+        : null;
+
     const lenses = [
-        { type: "screens", title: "Breadth", meta: `Market Participation`, action: "Market Breadth", onClick: () => onNavigate?.("technical", "breadth") },
-        { type: "momentum", title: "TechLens", meta: `Identify leaders`, action: "Technical Screens", locked: true, onClick: () => (userToken ? onNavigate?.("technical", "screens") : onLogin?.()) },
-        { type: "flow", title: "Institutions", meta: "FII / DII", action: "Flow Desk", onClick: () => onNavigate?.("financial", "fiidii") },
-        { type: "learn", title: "Learn", meta: "Guided lessons", action: "Start", onClick: () => onNavigate?.("learn") },
-        { type: "watchlist", title: "Watchlist", meta: "Saved setups", action: "Open", onClick: () => onNavigate?.("watchlist") },
-        { type: "journal", title: "Journal", meta: "P&L / execution", action: "Review", onClick: () => onNavigate?.("tradevault", "dashboard") },
+        { key: "breadth", type: "breadth", tint: lensTint.breadth, title: "Breadth", meta: "Market participation", action: "Market Breadth", stat: breadthStat, onClick: () => onNavigate?.("technical", "breadth") },
+        { key: "techlens", type: "leaders", tint: lensTint.techlens, title: "TechLens", meta: "Identify leaders", action: "Technical Screens", locked: true, onClick: () => (userToken ? onNavigate?.("technical", "screens") : onLogin?.()) },
+        { key: "flow", type: "flow", tint: lensTint.flow, title: "Institutions", meta: "FII / DII flows", action: "Flow Desk", stat: flowStat, onClick: () => onNavigate?.("financial", "fiidii") },
+        { key: "learn", type: "learn", tint: lensTint.learn, title: "Learn", meta: "Guided lessons", action: "Start learning", onClick: () => onNavigate?.("learn") },
+        { key: "watchlist", type: "watchlist", tint: lensTint.watchlist, title: "Watchlist", meta: "Saved setups", action: "Open lists", onClick: () => onNavigate?.("watchlist") },
+        { key: "journal", type: "journal", tint: lensTint.journal, title: "Journal", meta: "P&L and execution", action: "Review trades", onClick: () => onNavigate?.("tradevault", "dashboard") },
     ];
 
     const lensGrid = (
-                <div style={{
-                    display: "grid",
-                    gridTemplateColumns: isCompact ? "repeat(2, minmax(0, 1fr))" : "repeat(6, minmax(0, 1fr))",
-                    gap: 8,
-                    marginTop: isCompact ? 0 : 28,
-                }}>
-                    {lenses.map(lens => {
-                        const isLocked = lens.locked && !userToken;
-                        return (
-                        <button key={lens.title} onClick={lens.onClick} type="button" style={{
-                            minWidth: 0,
-                            minHeight: isCompact ? 82 : 88,
-                            display: "flex",
-                            flexDirection: "column",
-                            alignItems: "flex-start",
-                            justifyContent: "space-between",
-                            gap: 10,
-                            textAlign: "left",
-                            borderRadius: 14,
-                            border: `1px solid ${D.panelBorder}`,
-                            background: D.card,
-                            color: D.text,
-                            cursor: "pointer",
-                            padding: "11px",
-                            position: "relative",
-                            fontFamily: "inherit",
-                            transition: "transform .14s ease, border-color .14s ease, background .14s ease",
-                        }}
-                            onMouseEnter={e => { e.currentTarget.style.transform = "translateY(-1px)"; e.currentTarget.style.borderColor = withAlpha(D.accent, 0.42); }}
-                            onMouseLeave={e => { e.currentTarget.style.transform = "none"; e.currentTarget.style.borderColor = D.panelBorder; }}
-                        >
-                            {isLocked && (
-                                <span style={{
-                                    position: "absolute", top: 9, right: 9,
-                                    display: "flex", alignItems: "center", justifyContent: "center",
-                                    width: 20, height: 20, borderRadius: "50%",
-                                    background: withAlpha(D.accent, D.isDark ? 0.20 : 0.12),
-                                }}>
-                                    <svg width="10" height="10" viewBox="0 0 24 24" fill="none">
-                                        <rect x="4" y="10" width="16" height="10" rx="2" fill={D.accent} />
-                                        <path d="M7 10V7a5 5 0 0110 0v3" stroke={D.accent} strokeWidth="2" fill="none" />
-                                    </svg>
-                                </span>
-                            )}
-                            <span style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 28, height: 28, borderRadius: 8, background: withAlpha(D.accent, D.isDark ? 0.18 : 0.10), color: D.accent }}>
-                                <DashboardLensIcon type={lens.type} />
-                            </span>
-                            <span style={{ minWidth: 0, width: "100%" }}>
-                                <span style={{ display: "block", fontSize: 14.5, fontWeight: 700, marginBottom: 3, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", letterSpacing: "-0.01em", fontFamily: "'IBM Plex Sans', -apple-system, sans-serif" }}>{lens.title}</span>
-                                <span style={{ display: "block", fontSize: 13, color: D.subtext, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", fontFamily: "'IBM Plex Sans', -apple-system, sans-serif" }}>{lens.meta}</span>
-                            </span>
-                            <span style={{ fontSize: 12, fontWeight: 700, color: D.accent, letterSpacing: "0.08em", textTransform: "uppercase", fontFamily: "'IBM Plex Sans', -apple-system, sans-serif" }}>{isLocked ? "Login to unlock" : lens.action}</span>
-                        </button>
-                        );
-                    })}
-                </div>
+        <div style={{ marginTop: isCompact ? 0 : 28 }}>
+            <style>{LENS_CSS}</style>
+            <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: isCompact ? 12 : 14 }}>
+                <span style={{ fontSize: 11, fontWeight: 600, letterSpacing: "0.11em", textTransform: "uppercase", color: D.muted, fontFamily: HERO_SANS, whiteSpace: "nowrap" }}>Quick access</span>
+                <span aria-hidden="true" style={{ flex: 1, height: 1, background: D.panelBorder }} />
+            </div>
+            <div className={`sd-lens-grid${isCompact ? " is-compact" : ""}`}>
+                {lenses.map(lens => (
+                    <DashboardLensTile key={lens.key} D={D} lens={lens} locked={!!lens.locked && !userToken} isCompact={isCompact} />
+                ))}
+            </div>
+        </div>
     );
 
     if (isCompact) {
@@ -2619,7 +2759,7 @@ const PremiumDashboardHero = React.memo(function PremiumDashboardHero({ D, isCom
                 <HeroDarkCarousel D={D} DD={DD} isCompact={isCompact} breadthSnapshot={breadthSnapshot} fiiDiiData={fiiDiiData} niftyPeData={niftyPeData} macroSeries={macroSeries} macroExtras={macroExtras} />
                 <section style={{
                     marginBottom: 14,
-                    borderRadius: 16,
+                    borderRadius: 10,
                     border: `1px solid ${D.panelBorder}`,
                     background: D.panelBg,
                     boxShadow: D.shadowLg,
@@ -2634,7 +2774,7 @@ const PremiumDashboardHero = React.memo(function PremiumDashboardHero({ D, isCom
     return (
         <section style={{
             marginBottom: isCompact ? 14 : 18,
-            borderRadius: 16,
+            borderRadius: 10,
             border: `1px solid ${D.panelBorder}`,
             background: D.isDark ? D.panelBg : "#f6f8fa",
             boxShadow: D.shadowLg,
@@ -2642,9 +2782,9 @@ const PremiumDashboardHero = React.memo(function PremiumDashboardHero({ D, isCom
         }}>
             <div style={{ padding: isCompact ? "18px 16px" : "24px 26px" }}>
                 {!isCompact && (
-                    <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 12, flexWrap: "wrap", marginBottom: 16 }}>
+                    <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 12, flexWrap: "wrap", marginBottom: 14 }}>
                         <div>
-                            <div style={{ fontSize: 16.5, fontWeight: 700, letterSpacing: "-0.01em", color: D.text, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif" }}>Market Snapshot</div>
+                            <div style={{ fontSize: 15, fontWeight: 600, letterSpacing: "-0.01em", color: D.text, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif" }}>Market Snapshot</div>
                             <div style={{ fontSize: 13, color: D.subtext, marginTop: 3, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif" }}>Valuation, breadth, institutional flows, macro cues, metals and yields</div>
                         </div>
                         {(() => {
@@ -2663,7 +2803,7 @@ const PremiumDashboardHero = React.memo(function PremiumDashboardHero({ D, isCom
                                     fontSize: 12, fontWeight: 600, color: D.text, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", whiteSpace: "nowrap",
                                 }}>
                                     <span aria-hidden="true" style={{ width: 6, height: 6, borderRadius: "50%", background: D.accent }} />
-                                    <span style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase", color: D.muted }}>As of</span>
+                                    <span style={{ fontSize: 11, fontWeight: 600, letterSpacing: "0.06em", textTransform: "uppercase", color: D.muted }}>As of</span>
                                     {label}
                                 </span>
                             );
@@ -2672,6 +2812,10 @@ const PremiumDashboardHero = React.memo(function PremiumDashboardHero({ D, isCom
                 )}
                 <HeroDesktopCarousel
                     D={D}
+                    cardMin={300}
+                    maxPerView={4}
+                    gap={14}
+                    peek={0.16}
                     items={[
                         { key: "pe", label: "Nifty 50 P/E", node: <NiftyPePanel D={D} isCompact={false} data={niftyPeData} card /> },
                         { key: "breadth", label: "Market Breadth", node: <BreadthPanel D={D} isCompact={false} snapshot={breadthSnapshot} /> },
@@ -2770,7 +2914,7 @@ function MiniSparkline({ values, tone, width = 216, height = 56, gid = "ix", D }
     const min = Math.min(...values);
     const max = Math.max(...values);
     const flat = !(max - min > 0);
-    const padX = 3, padT = 7, padB = 6;
+    const padX = 3, padT = 5, padB = 4;
     const W = width, H = height;
     const xOf = i => padX + (i / (values.length - 1)) * (W - padX * 2);
     const yOf = v => (flat ? H / 2 : padT + (1 - (v - min) / (max - min)) * (H - padT - padB));
@@ -2798,15 +2942,20 @@ function MiniSparkline({ values, tone, width = 216, height = 56, gid = "ix", D }
                 position: "absolute",
                 left: `${(last[0] / W) * 100}%`,
                 top: last[1],
-                width: 9, height: 9, marginLeft: -4.5, marginTop: -4.5, borderRadius: "50%",
+                width: 7, height: 7, marginLeft: -3.5, marginTop: -3.5, borderRadius: "50%",
                 background: tone,
-                border: `2px solid ${surface}`,
-                boxShadow: `0 0 0 3px ${withAlpha(tone, 0.20)}`,
+                border: `1.5px solid ${surface}`,
+                boxShadow: `0 0 0 3px ${withAlpha(tone, 0.18)}`,
             }} />
         </div>
     );
 }
 
+// Index card — compact, horizontal rhythm (~150px tall):
+//   Nifty 50                    ▲ 0.27%
+//   25,728.55
+//   +68.30 1D              15D −1.61%
+//   ╱╲__╱‾╲_╱  (15-session sparkline)
 function IndexCard({ T, label, value, prevValue, changePct, sparkData, compact = false, gid }) {
     const has = changePct != null && Number.isFinite(changePct);
     const isPos = has ? changePct >= 0 : true;
@@ -2820,79 +2969,68 @@ function IndexCard({ T, label, value, prevValue, changePct, sparkData, compact =
     const sp = Array.isArray(sparkData) && sparkData.length > 1 ? sparkData : null;
     const periodPct = sp && sp[0] ? ((sp[sp.length - 1] - sp[0]) / sp[0]) * 100 : null;
     const periodTone = periodPct == null ? T.muted : periodPct >= 0 ? posC : negC;
-    const arrow = (
-        <svg width="9" height="9" viewBox="0 0 10 10" aria-hidden="true" style={{ transform: isPos ? "none" : "rotate(180deg)", flex: "none" }}>
-            <path d="M5 1.5L9 8H1L5 1.5Z" fill="currentColor" />
-        </svg>
-    );
+    const signed = (v, d = 2) => `${v >= 0 ? "+" : "\u2212"}${Math.abs(v).toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d })}`;
+    const shadowRest = T.isDark ? "0 1px 2px rgba(0,0,0,0.30)" : "0 1px 2px rgba(15,23,42,0.04), 0 4px 14px -8px rgba(15,23,42,0.14)";
+    const shadowHover = T.isDark ? "0 10px 24px rgba(0,0,0,0.38)" : "0 2px 4px rgba(15,23,42,0.05), 0 14px 28px -14px rgba(15,23,42,0.26)";
+    const mono = { fontFamily: HERO_MONO, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" };
     return (
         <div className="sd-ix-card" style={{
             position: "relative",
             display: "flex",
             flexDirection: "column",
-            gap: compact ? 10 : 12,
             minWidth: 0,
             height: "100%",
             boxSizing: "border-box",
             overflow: "hidden",
-            padding: compact ? "16px 16px 14px" : "18px 18px 15px",
-            borderRadius: 14,
+            padding: compact ? "12px 14px 10px" : "14px 16px 12px",
+            borderRadius: 12,
             border: `1px solid ${T.panelBorder}`,
-            background: `linear-gradient(180deg, ${withAlpha(tone, T.isDark ? 0.10 : 0.055)} 0%, ${T.panelBg} 58%)`,
-            boxShadow: T.isDark
-                ? "0 8px 20px rgba(0,0,0,0.28)"
-                : "0 1px 2px rgba(15,23,42,0.04), 0 10px 24px -14px rgba(15,23,42,0.22)",
+            background: `linear-gradient(180deg, ${withAlpha(tone, T.isDark ? 0.08 : 0.04)} 0%, ${T.panelBg} 70%)`,
+            boxShadow: shadowRest,
         }}
-            onMouseEnter={e => { e.currentTarget.style.boxShadow = T.isDark ? "0 14px 28px rgba(0,0,0,0.40)" : "0 2px 4px rgba(15,23,42,0.05), 0 18px 32px -14px rgba(15,23,42,0.30)"; e.currentTarget.style.borderColor = withAlpha(tone, 0.34); }}
-            onMouseLeave={e => { e.currentTarget.style.boxShadow = T.isDark ? "0 8px 20px rgba(0,0,0,0.28)" : "0 1px 2px rgba(15,23,42,0.04), 0 10px 24px -14px rgba(15,23,42,0.22)"; e.currentTarget.style.borderColor = T.panelBorder; }}
+            onMouseEnter={e => { e.currentTarget.style.boxShadow = shadowHover; e.currentTarget.style.borderColor = withAlpha(tone, 0.34); }}
+            onMouseLeave={e => { e.currentTarget.style.boxShadow = shadowRest; e.currentTarget.style.borderColor = T.panelBorder; }}
         >
-            <div aria-hidden="true" style={{ position: "absolute", top: 0, left: 18, right: 18, height: 2, borderRadius: "0 0 2px 2px", background: withAlpha(tone, T.isDark ? 0.75 : 0.6) }} />
+            <div aria-hidden="true" style={{ position: "absolute", top: 0, left: 0, right: 0, height: 2, background: withAlpha(tone, T.isDark ? 0.7 : 0.55) }} />
 
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, minHeight: 24 }}>
+            {/* name + 1D % */}
+            <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
                 <span title={label} style={{
                     minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
-                    fontSize: 14, fontWeight: 700, letterSpacing: "-0.01em", color: T.text, fontFamily: HERO_SANS,
+                    fontSize: compact ? 12 : 12.5, fontWeight: 600, color: T.subtext || T.text, fontFamily: HERO_SANS,
                 }}>{label}</span>
-                <span style={{
-                    flex: "none", display: "inline-flex", alignItems: "center", gap: 5,
-                    padding: "3px 8px", borderRadius: 999,
-                    fontSize: 12, fontWeight: 700, color: tone, fontFamily: HERO_MONO, fontVariantNumeric: "tabular-nums",
-                    background: withAlpha(tone, T.isDark ? 0.16 : 0.09),
-                    border: `1px solid ${withAlpha(tone, 0.18)}`,
-                }}>
-                    {has && arrow}
+                <span style={{ ...mono, flex: "none", display: "inline-flex", alignItems: "center", gap: 4, fontSize: compact ? 11.5 : 12, fontWeight: 600, color: tone }}>
+                    {has && (
+                        <svg width="8" height="8" viewBox="0 0 10 10" aria-hidden="true" style={{ transform: isPos ? "none" : "rotate(180deg)" }}>
+                            <path d="M5 1.5L9 8H1L5 1.5Z" fill="currentColor" />
+                        </svg>
+                    )}
                     {has ? `${Math.abs(changePct).toFixed(2)}%` : EMPTY_VALUE}
                 </span>
             </div>
 
-            <div>
-                <div style={{
-                    fontSize: compact ? 23 : 26, fontWeight: 700, lineHeight: 1.1, color: T.text,
-                    fontFamily: HERO_MONO, letterSpacing: "-0.035em", fontVariantNumeric: "tabular-nums",
-                    whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
-                }}>
-                    {Number.isFinite(cur) ? fmt2(cur) : EMPTY_VALUE}
-                </div>
-                <div style={{ marginTop: 6, display: "flex", alignItems: "baseline", gap: 6, fontFamily: HERO_MONO, fontSize: 12, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
-                    <span style={{ color: tone, fontWeight: 700 }}>{pts == null ? EMPTY_VALUE : `${pts >= 0 ? "+" : "\u2212"}${fmt2(Math.abs(pts))}`}</span>
-                    <span style={{ color: T.muted, fontWeight: 600, letterSpacing: "0.06em", fontSize: 10.5 }}>1D</span>
-                </div>
+            {/* level */}
+            <div style={{
+                ...mono, marginTop: compact ? 6 : 8, fontSize: compact ? 19 : 22, fontWeight: 600, lineHeight: 1.15,
+                letterSpacing: "-0.03em", color: T.text, overflow: "hidden", textOverflow: "ellipsis",
+            }}>
+                {Number.isFinite(cur) ? fmt2(cur) : EMPTY_VALUE}
             </div>
 
-            <div style={{ marginTop: "auto" }}>
-                <MiniSparkline values={sp} tone={tone} height={compact ? 48 : 56} gid={gid} D={T} />
-                <div style={{
-                    marginTop: 10, paddingTop: 9, display: "flex", alignItems: "center", justifyContent: "space-between",
-                    borderTop: `1px solid ${T.isDark ? "rgba(226,232,240,0.08)" : "rgba(15,23,42,0.06)"}`,
-                    fontFamily: HERO_MONO, fontSize: 11, fontVariantNumeric: "tabular-nums",
-                }}>
-                    <span style={{ color: T.muted, fontWeight: 700, letterSpacing: "0.10em", textTransform: "uppercase", fontFamily: HERO_SANS, fontSize: 10.5 }}>
-                        {sp ? `${sp.length}D trend` : "Trend"}
-                    </span>
-                    <span style={{ color: periodTone, fontWeight: 700 }}>
-                        {periodPct == null ? EMPTY_VALUE : `${periodPct >= 0 ? "+" : "\u2212"}${Math.abs(periodPct).toFixed(2)}%`}
-                    </span>
-                </div>
+            {/* 1D points · 15D trend */}
+            <div style={{ ...mono, marginTop: 4, display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8, fontSize: 11.5 }}>
+                <span style={{ display: "inline-flex", alignItems: "baseline", gap: 5, minWidth: 0 }}>
+                    <span style={{ color: tone, fontWeight: 600 }}>{pts == null ? EMPTY_VALUE : signed(pts)}</span>
+                    <span style={{ color: T.muted, fontWeight: 600, fontSize: 10.5, letterSpacing: "0.04em" }}>1D</span>
+                </span>
+                <span title={sp ? `Change over the last ${sp.length} sessions` : undefined} style={{ display: "inline-flex", alignItems: "baseline", gap: 5 }}>
+                    <span style={{ color: T.muted, fontWeight: 600, fontSize: 10.5, letterSpacing: "0.04em" }}>{sp ? `${sp.length}D` : "TREND"}</span>
+                    <span style={{ color: periodTone, fontWeight: 600 }}>{periodPct == null ? EMPTY_VALUE : `${signed(periodPct)}%`}</span>
+                </span>
+            </div>
+
+            <div style={{ marginTop: "auto", paddingTop: compact ? 8 : 10 }}>
+                <MiniSparkline values={sp} tone={tone} height={compact ? 32 : 38} gid={gid} D={T} />
             </div>
         </div>
     );
@@ -3007,12 +3145,12 @@ function MarketOverview({ T, userToken, isCompact, isTablet, isSideBySide = fals
                 display: "flex",
                 alignItems: isCompact ? "flex-start" : "flex-end",
                 justifyContent: "space-between",
-                marginBottom: 16,
+                marginBottom: 14,
                 gap: 12,
                 flexWrap: "wrap",
             }}>
                 <div>
-                    <div style={{ fontSize: 16.5, fontWeight: 700, letterSpacing: "-0.01em", color: T.text, fontFamily: HERO_SANS }}>Indices</div>
+                    <div style={{ fontSize: 15, fontWeight: 600, letterSpacing: "-0.01em", color: T.text, fontFamily: HERO_SANS }}>Indices</div>
                     <div style={{ fontSize: 13, color: T.subtext || T.muted, marginTop: 3, fontFamily: HERO_SANS }}>1-day move with 15-session trend</div>
                 </div>
                 {asOfLabel && (
@@ -3022,29 +3160,29 @@ function MarketOverview({ T, userToken, isCompact, isTablet, isSideBySide = fals
                         fontSize: 12, fontWeight: 600, color: T.text, fontFamily: HERO_SANS, whiteSpace: "nowrap",
                     }}>
                         <span aria-hidden="true" style={{ width: 6, height: 6, borderRadius: "50%", background: T.accent }} />
-                        <span style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase", color: T.muted }}>As of</span>
+                        <span style={{ fontSize: 11, fontWeight: 600, letterSpacing: "0.06em", textTransform: "uppercase", color: T.muted }}>As of</span>
                         {asOfLabel}
                     </span>
                 )}
             </div>
 
-            <TabBar T={T} style={{ marginBottom: 20, flexWrap: "wrap" }}>
+            <TabBar T={T} style={{ marginBottom: 16, flexWrap: "wrap" }}>
                 <TabButton T={T} active={activeIndexTab === "core"} label="Core Indices" count={coreIndices.length} onClick={() => setActiveIndexTab("core")} />
                 <TabButton T={T} active={activeIndexTab === "sectoral"} label="Sectoral Indices" count={sectoralIndices.length} onClick={() => setActiveIndexTab("sectoral")} />
             </TabBar>
 
             {loading ? (
-                <div style={{ display: "flex", gap: 16, overflow: "hidden" }}>
-                    {[...Array(isCompact ? 2 : 5)].map((_, i) => (
-                        <Skeleton key={i} T={T} h={isCompact ? 214 : 232} style={{ borderRadius: 14, flex: `0 0 ${isCompact ? 226 : 244}px` }} />
+                <div style={{ display: "flex", gap: 12, overflow: "hidden" }}>
+                    {[...Array(isCompact ? 2 : 6)].map((_, i) => (
+                        <Skeleton key={i} T={T} h={isCompact ? 132 : 150} style={{ borderRadius: 12, flex: `1 0 ${isCompact ? 180 : 196}px` }} />
                     ))}
                 </div>
             ) : visibleMeta.length === 0 ? (
-                <div style={{ padding: "24px 0", textAlign: "center", color: T.muted, fontSize: 17 }}>
+                <div style={{ padding: "24px 0", textAlign: "center", color: T.muted, fontSize: 15 }}>
                     No index data available
                 </div>
             ) : items.length === 0 ? (
-                <div style={{ padding: "20px 4px 4px", textAlign: "center", color: T.muted, fontSize: 15.5 }}>
+                <div style={{ padding: "20px 4px 4px", textAlign: "center", color: T.muted, fontSize: 15 }}>
                     No indices available in this group
                 </div>
             ) : (
@@ -3052,8 +3190,9 @@ function MarketOverview({ T, userToken, isCompact, isTablet, isSideBySide = fals
                     key={activeIndexTab}
                     D={T}
                     items={items}
-                    cardMin={isCompact ? 200 : 236}
-                    maxPerView={5}
+                    cardMin={isCompact ? 172 : 196}
+                    maxPerView={6}
+                    gap={12}
                     fadeBg={T.panelBg}
                     ariaLabel={activeIndexTab === "core" ? "Core indices" : "Sectoral indices"}
                 />
@@ -3064,7 +3203,7 @@ function MarketOverview({ T, userToken, isCompact, isTablet, isSideBySide = fals
 function Skeleton({ T, h = 16, w = "100%", style = {} }) {
     return (
         <div style={{
-            height: h, width: w, borderRadius: 14,
+            height: h, width: w, borderRadius: 10,
             background: T.skeletonBase || T.softFill || T.mutedFill || "#eef2f7",
             animation: "sdPulse 1.5s ease-in-out infinite",
             ...style,
@@ -3093,7 +3232,7 @@ function PremiumTableShell({ T, children, minWidth, minHeight, maxHeight, isScro
             overflowY: isScrollable ? "auto" : "visible",
             maxHeight: isScrollable ? maxHeight : "none",
             minHeight,
-            borderRadius: 14,
+            borderRadius: 10,
             border: `1px solid ${T.panelBorder}`,
             background: T.panelBg,
             // Without this, dragging past the horizontal (or vertical, when
@@ -3111,7 +3250,7 @@ function PremiumTableShell({ T, children, minWidth, minHeight, maxHeight, isScro
                 minWidth,
                 tableLayout: "auto",
                 fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
-                fontSize: 14,
+                fontSize: 13,
             }}>
                 {children}
             </table>
@@ -3119,28 +3258,264 @@ function PremiumTableShell({ T, children, minWidth, minHeight, maxHeight, isScro
     );
 }
 
-function CardHeader({ T, title, count, right, style = {} }) {
+// Card header shared by every card in Momentum & Leadership: 32px tinted icon
+// tile, title + count chip, one-line subtitle (full text on hover), right slot.
+function CardHeader({ T, title, count, right, subtitle, icon, style = {} }) {
     const accent = T.accent;
     return (
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16, gap: 10, flexWrap: "wrap", ...style }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", minWidth: 0, flex: 1 }}>
-                <span className="sd-card-title" style={{
-                    fontSize: 16, fontWeight: 700, letterSpacing: "-0.01em",
-                    color: T.text, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
-                    overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "100%",
-                }}>{title}</span>
-                {typeof count === "number" && (
-                    <span style={{
-                        fontSize: 12.5, fontWeight: 700, color: accent,
-                        padding: "2px 8px", borderRadius: 999,
-                        background: withAlpha(accent, T.isDark ? 0.16 : 0.08),
-                        border: `1px solid ${withAlpha(accent, 0.22)}`,
-                        fontFamily: "'IBM Plex Mono', monospace",
-                    }}>{count}</span>
+        <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", marginBottom: 16, gap: 12, flexWrap: "wrap", ...style }}>
+            <div style={{ display: "flex", alignItems: subtitle ? "flex-start" : "center", gap: 12, minWidth: 0, flex: "1 1 220px" }}>
+                {icon && (
+                    <span aria-hidden="true" style={{
+                        width: 32, height: 32, minWidth: 32, borderRadius: 9, display: "inline-flex", alignItems: "center", justifyContent: "center",
+                        color: accent, background: withAlpha(accent, T.isDark ? 0.16 : 0.08), border: `1px solid ${withAlpha(accent, T.isDark ? 0.28 : 0.14)}`,
+                    }}>
+                        <DashboardLensIcon type={icon} size={16} />
+                    </span>
                 )}
+                <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                        <span className="sd-card-title" style={{
+                            fontSize: 15.5, fontWeight: 600, letterSpacing: "-0.015em", lineHeight: 1.3,
+                            color: T.text, fontFamily: HERO_SANS,
+                            overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0,
+                        }}>{title}</span>
+                        {typeof count === "number" && (
+                            <span style={{
+                                flexShrink: 0, display: "inline-flex", alignItems: "center", height: 20, padding: "0 7px", borderRadius: 999,
+                                fontSize: 11, fontWeight: 600, color: accent, fontFamily: HERO_MONO, fontVariantNumeric: "tabular-nums",
+                                background: withAlpha(accent, T.isDark ? 0.16 : 0.08),
+                                border: `1px solid ${withAlpha(accent, 0.2)}`,
+                            }}>{count}</span>
+                        )}
+                    </div>
+                    {subtitle && (
+                        <div title={subtitle} style={{
+                            marginTop: 2, fontSize: 12.5, lineHeight: 1.45, color: T.subtext || T.muted, fontFamily: HERO_SANS,
+                            whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
+                        }}>{subtitle}</div>
+                    )}
+                </div>
             </div>
             {right}
         </div>
+    );
+}
+
+// ─── PREMIUM DATA TABLE (Momentum & Leadership) ──────────────────────────────
+// One table for Movers, Volume Shockers, Trend Template and every pattern
+// screen: fixed layout with explicit column widths (so it always fits its card,
+// no sideways scroll on phones), 36px header, 48px rows, hairline dividers on
+// the cells (row borders don't render with border-collapse: separate), and
+// row hover in CSS (.sd-pt rules in the dashboard stylesheet).
+//
+// columns: [{ key, label, align = "right", width, sortKey, anchor, sans, title, render(row, i) }]
+function PremiumDataTable({ T, columns, rows, rowKey, isCompact, index = false, sortKey, sortDir, onSort, rowProps, maxRows, minRows, ariaLabel }) {
+    const rowH = isCompact ? PT_ROW_H_C : PT_ROW_H;
+    const hair = T.isDark ? "rgba(226,232,240,0.07)" : "rgba(15,23,42,0.06)";
+    const scroll = !!maxRows && rows.length > maxRows;
+    const cols = index
+        ? [{ key: "__i", label: "#", align: "left", width: 40, indexCol: true, render: (_, i) => i + 1 }, ...columns]
+        : columns;
+    const padFor = ci => `0 ${ci === cols.length - 1 ? 14 : 10}px 0 ${ci === 0 ? 14 : 10}px`;
+    return (
+        <div style={{
+            position: "relative",
+            overflowY: scroll ? "auto" : "hidden",
+            overflowX: "hidden",
+            maxHeight: scroll ? PT_HEAD_H + maxRows * rowH + 2 : undefined,
+            minHeight: minRows ? PT_HEAD_H + minRows * rowH + 2 : undefined,
+            borderRadius: 10,
+            border: `1px solid ${T.panelBorder}`,
+            background: T.panelBg,
+            overscrollBehavior: "contain",
+            WebkitOverflowScrolling: "touch",
+        }}>
+            <table className="sd-pt" aria-label={ariaLabel} style={{
+                "--pt-hover": T.isDark ? "rgba(255,255,255,0.035)" : withAlpha(T.accent, 0.035),
+                "--pt-text": T.text,
+                fontFamily: HERO_SANS,
+            }}>
+                <colgroup>{cols.map(c => <col key={c.key} style={c.width ? { width: c.width } : undefined} />)}</colgroup>
+                <thead>
+                    <tr>
+                        {cols.map((c, ci) => {
+                            const sortable = !!(onSort && c.sortKey);
+                            const active = sortable && sortKey === c.sortKey;
+                            const align = c.align || "right";
+                            return (
+                                <th
+                                    key={c.key}
+                                    scope="col"
+                                    className={sortable ? "sortable" : undefined}
+                                    title={c.title || c.label}
+                                    aria-sort={active ? (sortDir === "asc" ? "ascending" : "descending") : undefined}
+                                    onClick={sortable ? () => onSort(c.sortKey) : undefined}
+                                    style={{
+                                        height: PT_HEAD_H, padding: padFor(ci), textAlign: align,
+                                        fontSize: 10.5, fontWeight: 600, letterSpacing: "0.07em", textTransform: "uppercase",
+                                        color: active ? T.text : T.muted, fontFamily: HERO_SANS,
+                                        background: T.tableHeadBg, borderBottom: `1px solid ${T.panelBorder}`,
+                                        position: "sticky", top: 0, zIndex: 2,
+                                        whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
+                                    }}
+                                >
+                                    {sortable ? (
+                                        <span style={{ display: "inline-flex", alignItems: "center", gap: 1, maxWidth: "100%" }}>
+                                            <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{c.label}</span>
+                                            <SortIcon dir={active ? sortDir : null} />
+                                        </span>
+                                    ) : c.label}
+                                </th>
+                            );
+                        })}
+                    </tr>
+                </thead>
+                <tbody>
+                    {rows.map((r, i) => {
+                        const rp = rowProps ? rowProps(r) : null;
+                        return (
+                            <tr key={rowKey(r)} onMouseEnter={rp?.onMouseEnter} onMouseLeave={rp?.onMouseLeave} onClick={rp?.onClick} onAuxClick={rp?.onAuxClick}>
+                                {cols.map((c, ci) => (
+                                    <td
+                                        key={c.key}
+                                        data-preview-anchor={c.anchor ? "1" : undefined}
+                                        style={{
+                                            height: rowH, padding: padFor(ci), textAlign: c.align || "right",
+                                            borderBottom: `1px solid ${hair}`,
+                                            fontFamily: c.sans ? HERO_SANS : HERO_MONO,
+                                            fontSize: c.indexCol ? 12 : 13, fontWeight: 500,
+                                            color: c.indexCol ? T.muted : T.text,
+                                            fontVariantNumeric: "tabular-nums", letterSpacing: c.sans ? 0 : "-0.01em",
+                                            whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
+                                        }}
+                                    >{c.render(r, i)}</td>
+                                ))}
+                            </tr>
+                        );
+                    })}
+                </tbody>
+            </table>
+        </div>
+    );
+}
+
+function PremiumTableSkeleton({ T, rows = 5, isCompact }) {
+    const rowH = isCompact ? PT_ROW_H_C : PT_ROW_H;
+    const hair = T.isDark ? "rgba(226,232,240,0.07)" : "rgba(15,23,42,0.06)";
+    return (
+        <div aria-busy="true" aria-label="Loading" style={{ borderRadius: 10, border: `1px solid ${T.panelBorder}`, background: T.panelBg, overflow: "hidden" }}>
+            <div style={{ height: PT_HEAD_H, background: T.tableHeadBg, borderBottom: `1px solid ${T.panelBorder}` }} />
+            {Array.from({ length: rows }).map((_, i) => (
+                <div key={i} style={{ height: rowH, display: "flex", alignItems: "center", gap: 10, padding: "0 14px", borderBottom: i < rows - 1 ? `1px solid ${hair}` : "none" }}>
+                    <Skeleton T={T} h={28} w={28} style={{ borderRadius: 8, flexShrink: 0 }} />
+                    <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 6 }}>
+                        <Skeleton T={T} h={9} w={`${46 - (i % 3) * 8}%`} style={{ borderRadius: 4 }} />
+                        <Skeleton T={T} h={7} w="22%" style={{ borderRadius: 4 }} />
+                    </div>
+                    <Skeleton T={T} h={22} w={64} style={{ borderRadius: 6 }} />
+                </div>
+            ))}
+        </div>
+    );
+}
+
+function PremiumEmptyState({ T, text, minHeight }) {
+    return (
+        <div style={{
+            minHeight, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 10,
+            padding: "28px 20px", textAlign: "center", borderRadius: 10, border: `1px dashed ${T.panelBorder}`, background: T.softFill,
+        }}>
+            <span aria-hidden="true" style={{ width: 36, height: 36, borderRadius: 10, display: "inline-flex", alignItems: "center", justifyContent: "center", color: T.muted, background: T.panelBg, border: `1px solid ${T.panelBorder}` }}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
+            </span>
+            <span style={{ fontSize: 13, color: T.muted, fontFamily: HERO_SANS, maxWidth: 260, lineHeight: 1.5 }}>{text}</span>
+        </div>
+    );
+}
+
+// Signed % change as a tinted pill with a direction caret.
+function ChangePill({ T, value, dp = 2 }) {
+    if (value == null || !Number.isFinite(Number(value))) return <span style={{ color: T.muted }}>{EMPTY_VALUE}</span>;
+    const v = Number(value);
+    const tone = v > 0 ? (T.pos || "#0e7a53") : v < 0 ? (T.neg || "#c23b3b") : T.muted;
+    return (
+        <span style={{
+            display: "inline-flex", alignItems: "center", justifyContent: "flex-end", gap: 4, height: 24, padding: "0 8px", borderRadius: 6,
+            background: withAlpha(tone, T.isDark ? 0.18 : 0.09), color: tone,
+            fontFamily: HERO_MONO, fontSize: 12.5, fontWeight: 600, fontVariantNumeric: "tabular-nums", letterSpacing: "-0.01em",
+        }}>
+            {v !== 0 && <FlowArrow up={v > 0} />}
+            {Math.abs(v).toFixed(dp)}%
+        </span>
+    );
+}
+
+// Neutral metric pill (RS rating, screen scores). tone defaults by RS band.
+function MetricPill({ T, children, tone, minWidth = 30 }) {
+    const c = tone || T.accent;
+    return (
+        <span style={{
+            display: "inline-flex", alignItems: "center", justifyContent: "center", minWidth, height: 22, padding: "0 7px", borderRadius: 6,
+            background: withAlpha(c, T.isDark ? 0.18 : 0.09), border: `1px solid ${withAlpha(c, T.isDark ? 0.3 : 0.18)}`, color: c,
+            fontFamily: HERO_MONO, fontSize: 12, fontWeight: 600, fontVariantNumeric: "tabular-nums",
+        }}>{children}</span>
+    );
+}
+
+function rsTone(T, v) {
+    if (v == null) return T.muted;
+    if (v >= 90) return T.pos || "#0e7a53";
+    if (v >= 80) return T.accent;
+    return T.muted;
+}
+
+function RelVolText({ T, value }) {
+    if (value == null) return <span style={{ color: T.muted }}>{EMPTY_VALUE}</span>;
+    const v = Number(value);
+    const hot = v >= 2;
+    return (
+        <span style={{ color: hot ? (T.pos || "#0e7a53") : T.text, fontWeight: hot ? 600 : 500 }}>
+            {v.toFixed(2)}<span style={{ opacity: 0.55, marginLeft: 1 }}>x</span>
+        </span>
+    );
+}
+
+// Footer row shared by every card: muted meta on the left, action on the right.
+function CardFooter({ T, meta, children }) {
+    return (
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginTop: 12, minHeight: 32 }}>
+            <span style={{ minWidth: 0, fontSize: 12, color: T.muted, fontFamily: HERO_SANS, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", fontVariantNumeric: "tabular-nums" }}>{meta}</span>
+            {children}
+        </div>
+    );
+}
+
+function CardActionButton({ T, label, onClick, icon = "arrow", disabled = false }) {
+    const accent = T.accent || "#1e3a5f";
+    const glyph = icon === "lock"
+        ? <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10" rx="2.5" /><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3" /></svg>
+        : icon === "down"
+            ? <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+            : <ExploreArrow size={12} />;
+    return (
+        <button
+            type="button"
+            className="sd-card-action"
+            onClick={onClick}
+            disabled={disabled}
+            style={{
+                "--ca-hover": withAlpha(accent, T.isDark ? 0.2 : 0.1),
+                flexShrink: 0, display: "inline-flex", alignItems: "center", gap: 6, height: 32, padding: "0 12px",
+                borderRadius: 8, border: `1px solid ${withAlpha(accent, T.isDark ? 0.32 : 0.2)}`,
+                background: withAlpha(accent, T.isDark ? 0.12 : 0.05), color: accent,
+                fontFamily: HERO_SANS, fontSize: 12.5, fontWeight: 600, cursor: disabled ? "default" : "pointer",
+                opacity: disabled ? 0.6 : 1, whiteSpace: "nowrap",
+            }}
+        >
+            {label}
+            <span className="sd-card-action-ico" style={{ display: "inline-flex" }}>{glyph}</span>
+        </button>
     );
 }
 
@@ -3154,13 +3529,13 @@ function TabButton({ T, active, label, count, onClick, hideCount }) {
                 position: "relative",
                 flex: "0 0 auto",
                 padding: "8px 16px",
-                fontSize: 13.5,
-                fontWeight: active ? 700 : 600,
+                fontSize: 13,
+                fontWeight: active ? 600 : 600,
                 letterSpacing: "-0.005em",
                 color: active ? T.text : T.muted,
                 background: active ? T.card : "transparent",
                 border: "none",
-                borderRadius: 9,
+                borderRadius: 10,
                 cursor: "pointer",
                 transition: "color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease",
                 fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
@@ -3182,8 +3557,8 @@ function TabButton({ T, active, label, count, onClick, hideCount }) {
                     height: 17,
                     padding: "0 5px",
                     borderRadius: 999,
-                    fontSize: 11.5,
-                    fontWeight: 700,
+                    fontSize: 11,
+                    fontWeight: 600,
                     fontFamily: "'IBM Plex Mono', monospace",
                     letterSpacing: "0.02em",
                     color: active ? accent : T.muted,
@@ -3208,7 +3583,7 @@ function TabBar({ T, children, style = {} }) {
             gap: 2,
             padding: "4px",
             background: T.pillBg,
-            borderRadius: 12,
+            borderRadius: 10,
             border: `1px solid ${T.panelBorder}`,
             ...style,
         }}>
@@ -3233,7 +3608,7 @@ function RsIndustrySummaryTable({ T, data, loading, onIndustryClick, isCompact }
                 padding: "48px 20px",
                 textAlign: "center",
                 color: T.muted,
-                fontSize: 15.5,
+                fontSize: 15,
                 fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
             }}>
                 No industries with RS &gt; 85 stocks
@@ -3260,7 +3635,7 @@ function RsIndustrySummaryTable({ T, data, loading, onIndustryClick, isCompact }
                             style={{
                                 textAlign: "left",
                                 padding: 16,
-                                borderRadius: 14,
+                                borderRadius: 10,
                                 border: `1px solid ${T.panelBorder}`,
                                 background: T.pillBg,
                                 color: T.text,
@@ -3270,9 +3645,9 @@ function RsIndustrySummaryTable({ T, data, loading, onIndustryClick, isCompact }
                             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
                                 <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
                                     <IndustryIcon industry={row.industry} size={30} />
-                                    <div style={{ fontWeight: 700, lineHeight: 1.4, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.industry}</div>
+                                    <div style={{ fontWeight: 600, lineHeight: 1.4, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.industry}</div>
                                 </div>
-                                <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontWeight: 700, fontSize: 16.5, color: T.text, flexShrink: 0 }}>
+                                <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontWeight: 600, fontSize: 15, color: T.text, flexShrink: 0 }}>
                                     {row.count} <span style={{ color: T.muted, fontWeight: 500, fontSize: 13 }}>RS &gt; 85</span>
                                 </div>
                             </div>
@@ -3286,7 +3661,7 @@ function RsIndustrySummaryTable({ T, data, loading, onIndustryClick, isCompact }
     const thStyle = {
         padding: "10px 14px",
         textAlign: "left",
-        fontWeight: 800,
+        fontWeight: 600,
         fontSize: 12,
         color: T.muted,
         textTransform: "uppercase",
@@ -3333,7 +3708,7 @@ function RsIndustrySummaryTable({ T, data, loading, onIndustryClick, isCompact }
                             </td>
                             <td style={{ padding: "11px 14px", textAlign: "right" }}>
                                 <span style={{
-                                    fontFamily: "'IBM Plex Mono', monospace", fontWeight: 700,
+                                    fontFamily: "'IBM Plex Mono', monospace", fontWeight: 600,
                                     fontSize: 16, color: T.text,
                                 }}>{row.count}</span>
                             </td>
@@ -3392,7 +3767,7 @@ function RsTable({ T, data, loading, isCompact }) {
                 padding: "48px 20px",
                 textAlign: "center",
                 color: T.muted,
-                fontSize: 15.5,
+                fontSize: 15,
                 fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
             }}>
                 No stocks with RS &gt; 85 in this industry
@@ -3401,7 +3776,7 @@ function RsTable({ T, data, loading, isCompact }) {
     }
 
     const thBaseRT = {
-        fontWeight: 800,
+        fontWeight: 600,
         fontSize: 12,
         color: T.muted,
         textTransform: "uppercase",
@@ -3457,6 +3832,7 @@ function RsTable({ T, data, loading, isCompact }) {
                         onMouseEnter={e => { e.currentTarget.style.background = T.isDark ? "rgba(255,255,255,0.03)" : "rgba(248,250,252,0.84)"; preview.onMouseEnter(e); }}
                         onMouseLeave={e => { e.currentTarget.style.background = "transparent"; preview.onMouseLeave(e); }}
                         onClick={preview.onClick}
+                        onAuxClick={preview.onAuxClick}
                     >
                         {/* Name + ticker cell – mirrors MoversTable layout */}
                         <td data-preview-anchor="1" style={{ padding: "11px 14px", maxWidth: 260, minWidth: 180 }}>
@@ -3471,7 +3847,7 @@ function RsTable({ T, data, loading, isCompact }) {
                                 border: `1px solid ${withAlpha(T.pos || "#0ea67a", 0.28)}`,
                                 color: T.pos || "#0ea67a",
                                 fontFamily: "'IBM Plex Mono', monospace",
-                                fontWeight: 700,
+                                fontWeight: 600,
                                 fontSize: 15,
                                 fontVariantNumeric: "tabular-nums",
                             }}>{row.rs_rating != null ? row.rs_rating : EMPTY_VALUE}</span>
@@ -3541,7 +3917,7 @@ const AllRsTable = React.memo(function AllRsTable({ T, data, loading, isCompact 
 
     if (!data.length) {
         return (
-            <div style={{ padding: "40px 20px", textAlign: "center", color: T.muted, fontSize: 17 }}>
+            <div style={{ padding: "40px 20px", textAlign: "center", color: T.muted, fontSize: 15 }}>
                 No data available
             </div>
         );
@@ -3558,7 +3934,7 @@ const AllRsTable = React.memo(function AllRsTable({ T, data, loading, isCompact 
 
 
     const thBaseAR = {
-        fontWeight: 800,
+        fontWeight: 600,
         fontSize: 12,
         color: T.muted,
         textTransform: "uppercase",
@@ -3612,6 +3988,7 @@ const AllRsTable = React.memo(function AllRsTable({ T, data, loading, isCompact 
                         onMouseEnter={e => { e.currentTarget.style.background = T.isDark ? "rgba(255,255,255,0.03)" : "rgba(248,250,252,0.84)"; preview.onMouseEnter(e); }}
                         onMouseLeave={e => { e.currentTarget.style.background = "transparent"; preview.onMouseLeave(e); }}
                         onClick={preview.onClick}
+                        onAuxClick={preview.onAuxClick}
                     >
                         <td style={{ padding: "11px 14px", color: T.muted, fontSize: 13, fontFamily: "'IBM Plex Mono', monospace", textAlign: "left", width: 36, fontVariantNumeric: "tabular-nums" }}>{i + 1}</td>
                         {/* Name + ticker cell – mirrors MoversTable layout */}
@@ -3627,7 +4004,7 @@ const AllRsTable = React.memo(function AllRsTable({ T, data, loading, isCompact 
                                 border: `1px solid ${withAlpha(T.pos || "#0ea67a", 0.28)}`,
                                 color: T.pos || "#0ea67a",
                                 fontFamily: "'IBM Plex Mono', monospace",
-                                fontWeight: 700,
+                                fontWeight: 600,
                                 fontSize: 15,
                                 fontVariantNumeric: "tabular-nums",
                             }}>{row.rs_rating != null ? row.rs_rating : EMPTY_VALUE}</span>
@@ -3758,118 +4135,50 @@ function TrendTemplateCard({ T, userToken, isCompact, onNavigate, onLogin }) {
         }
     };
 
-    const thBase = {
-        fontWeight: 800,
-        fontSize: 10,
-        color: T.muted,
-        textTransform: "uppercase",
-        letterSpacing: "0.12em",
-        cursor: "pointer",
-        userSelect: "none",
-        whiteSpace: "nowrap",
-        fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
-        fontVariantNumeric: "tabular-nums",
-        background: T.tableHeadBg,
-        borderBottom: `1px solid ${T.panelBorder}`,
-        position: "sticky",
-        top: 0,
-        zIndex: 1,
-    };
-
-    const Th = ({ k, label, align = "right" }) => (
-        <th onClick={() => handleSort(k)} style={{ ...thBase, padding: "8px 8px", textAlign: align }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: align === "left" ? "flex-start" : "flex-end", gap: 2 }}>
-                <span style={{ color: sortKey === k ? T.text : T.muted, transition: "color 0.15s" }}>{label}</span>
-                <SortIcon dir={sortKey === k ? sortDir : null} />
-            </div>
-        </th>
-    );
+    const columns = [
+        { key: "name", label: "Name", align: "left", sans: true, anchor: true, sortKey: "name",
+          render: row => <NameCell T={T} name={row.name} ticker={row.ticker} tickerOnly={isCompact} size={isCompact ? 24 : 28} nameFontSize={13.5} tickerFontSize={11.5} /> },
+        { key: "price", label: "Price", width: isCompact ? 78 : 104, sortKey: "close",
+          render: row => (row.close != null && Number.isFinite(row.close) ? `\u20B9${fmt(row.close, isCompact ? 0 : 2)}` : EMPTY_VALUE) },
+        { key: "rs", label: "RS", width: isCompact ? 58 : 62, sortKey: "rs_rating",
+          render: row => row.rs_rating != null ? <MetricPill T={T} tone={rsTone(T, row.rs_rating)}>{Math.round(row.rs_rating)}</MetricPill> : EMPTY_VALUE },
+        ...(isCompact ? [] : [
+            { key: "high", label: "From High", width: 106, sortKey: "pct_from_52w_high", title: "Distance from 52-week high",
+              render: row => row.pct_from_52w_high != null ? <span style={{ color: T.subtext || T.muted }}>{Number(row.pct_from_52w_high).toFixed(1)}%</span> : EMPTY_VALUE },
+            { key: "rv", label: "Rel Vol", width: 90, sortKey: "rel_volume", title: "Relative volume",
+              render: row => <RelVolText T={T} value={row.rel_volume} /> },
+        ]),
+    ];
 
     return (
-        <SectionCard T={T} style={{ marginBottom: 0, minWidth: 0 }}>
-            <CardHeader
-                T={T}
-                title="Trend Template Filter"
-                count={sorted.length}
-                style={{ marginBottom: 4 }}
-            />
-            <div style={{ fontSize: 12, color: T.muted, marginBottom: 14, lineHeight: 1.5 }}>
-                Stocks passing all 8 criteria of Mark Minervini's Trend Template
+        <SectionCard T={T} style={{ marginBottom: 0, minWidth: 0, height: "100%", display: "flex", flexDirection: "column" }}>
+            <CardHeader T={T} icon="trend" title="Trend Template" count={sorted.length} subtitle="Passing all 8 of Minervini's Trend Template criteria" />
+            <div style={{ flex: 1, minWidth: 0 }}>
+                {loading ? (
+                    <PremiumTableSkeleton T={T} rows={TREND_TEMPLATE_PREVIEW_ROWS} isCompact={isCompact} />
+                ) : !sorted.length ? (
+                    <PremiumEmptyState T={T} minHeight={LEADERSHIP_TABLE_MIN_HEIGHT} text="No stocks pass all 8 criteria today" />
+                ) : (
+                    <div ref={wrapRef} style={{ position: "relative" }}>
+                        <PremiumDataTable
+                            T={T}
+                            columns={columns}
+                            rows={visibleRows}
+                            rowKey={r => r.ticker}
+                            isCompact={isCompact}
+                            index={!isCompact}
+                            sortKey={sortKey}
+                            sortDir={sortDir}
+                            onSort={handleSort}
+                            rowProps={r => rowPreviewHandlers(r.ticker, r)}
+                            minRows={TREND_TEMPLATE_PREVIEW_ROWS}
+                            ariaLabel="Trend Template stocks"
+                        />
+                        {PreviewPopover}
+                    </div>
+                )}
             </div>
-
-            {loading ? (
-                <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                    {[...Array(6)].map((_, i) => <Skeleton key={i} T={T} h={48} />)}
-                </div>
-            ) : !sorted.length ? (
-                <div style={{ minHeight: LEADERSHIP_TABLE_MIN_HEIGHT, display: "flex", alignItems: "center", justifyContent: "center", padding: "40px 20px", textAlign: "center", color: T.muted, fontSize: 15 }}>
-                    {"No stocks currently pass all 8 criteria"}
-                </div>
-            ) : (
-                <div ref={wrapRef} style={{ position: "relative" }}>
-                    <PremiumTableShell T={T} minWidth={380} minHeight={LEADERSHIP_TABLE_MIN_HEIGHT} isScrollable={visibleRows.length > DEFAULT_VISIBLE_ITEMS} maxHeight={DEFAULT_TABLE_MAX_HEIGHT}>
-                        <thead>
-                            <tr>
-                                <th style={{ ...thBase, padding: "9px 8px", textAlign: "left", width: 24 }}>#</th>
-                                <Th k="name" label="Name" align="left" />
-                                <Th k="close" label="Price" />
-                                <Th k="rs_rating" label="RS" />
-                                <Th k="pct_from_52w_high" label="From High" />
-                                <Th k="rel_volume" label="Rel Vol" />
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {visibleRows.map((row, i) => {
-                                const preview = rowPreviewHandlers(row.ticker, row);
-                                return (
-                                <tr
-                                    key={row.ticker}
-                                    style={{
-                                        borderBottom: i < visibleRows.length - 1
-                                            ? `1px solid ${T.isDark ? "rgba(51,65,85,0.5)" : "rgba(226,232,240,0.7)"}`
-                                            : "none",
-                                        cursor: "pointer",
-                                        transition: "background 0.12s ease",
-                                    }}
-                                    onMouseEnter={e => { e.currentTarget.style.background = T.isDark ? "rgba(255,255,255,0.035)" : "rgba(248,250,252,0.85)"; preview.onMouseEnter(e); }}
-                                    onMouseLeave={e => { e.currentTarget.style.background = "transparent"; preview.onMouseLeave(e); }}
-                                    onClick={preview.onClick}
-                                >
-                                    <td style={{ padding: "9px 8px", color: T.muted, fontSize: 11.5, fontFamily: "'IBM Plex Mono', monospace", textAlign: "left", width: 24, fontVariantNumeric: "tabular-nums" }}>{i + 1}</td>
-                                    <td data-preview-anchor="1" style={{ padding: "9px 8px", maxWidth: 170, minWidth: 110 }}>
-                                        <NameCell T={T} name={row.name} ticker={row.ticker} tickerOnly size={28} />
-                                    </td>
-                                    <td style={{
-                                        padding: "9px 8px", textAlign: "right",
-                                        color: T.text, fontWeight: 600, fontFamily: "'IBM Plex Mono', monospace", fontSize: 13.5,
-                                    }}>{row.close != null ? `₹${fmt(row.close)}` : EMPTY_VALUE}</td>
-                                    <td style={{ padding: "9px 8px", textAlign: "right" }}>
-                                        <span style={{
-                                            display: "inline-block", padding: "2px 7px", borderRadius: 6,
-                                            background: withAlpha(T.pos || "#0ea67a", T.isDark ? 0.18 : 0.10),
-                                            border: `1px solid ${withAlpha(T.pos || "#0ea67a", 0.28)}`,
-                                            color: T.pos || "#0ea67a", fontFamily: "'IBM Plex Mono', monospace",
-                                            fontWeight: 700, fontSize: 13.5, fontVariantNumeric: "tabular-nums",
-                                        }}>{row.rs_rating != null ? Math.round(row.rs_rating) : EMPTY_VALUE}</span>
-                                    </td>
-                                    <td style={{
-                                        padding: "9px 8px", textAlign: "right",
-                                        color: T.subtext || T.muted, fontWeight: 600, fontFamily: "'IBM Plex Mono', monospace", fontSize: 13.5,
-                                    }}>{row.pct_from_52w_high != null ? `${Number(row.pct_from_52w_high).toFixed(1)}%` : EMPTY_VALUE}</td>
-                                    <td style={{
-                                        padding: "9px 8px", textAlign: "right",
-                                        color: row.rel_volume == null ? T.muted : row.rel_volume >= 2 ? (T.pos || "#0ea67a") : T.text,
-                                        fontWeight: 600, fontFamily: "'IBM Plex Mono', monospace", fontSize: 13.5,
-                                    }}>{row.rel_volume != null ? `${Number(row.rel_volume).toFixed(2)}x` : EMPTY_VALUE}</td>
-                                </tr>
-                                );
-                            })}
-                        </tbody>
-                    </PremiumTableShell>
-                    <ViewAllInScreensLink T={T} onNavigate={onNavigate} totalCount={sorted.length} label="Legend Screens" userToken={userToken} onLogin={onLogin} />
-                    {PreviewPopover}
-                </div>
-            )}
+            <ViewAllInScreensLink T={T} onNavigate={onNavigate} totalCount={sorted.length} shown={visibleRows.length} label="Legend Screens" userToken={userToken} onLogin={onLogin} />
         </SectionCard>
     );
 }
@@ -3878,33 +4187,20 @@ function TrendTemplateCard({ T, userToken, isCompact, onNavigate, onLogin }) {
 // card above and the leadership preview cards below — every preview card here
 // only ever shows TREND_TEMPLATE_PREVIEW_ROWS rows, with the rest one tap away
 // on the matching category of the TechLens → Screens page.
-function ViewAllInScreensLink({ T, onNavigate, totalCount, label, userToken, onLogin, subPage = "screens", ctaLabel = "View all \u2192" }) {
+function ViewAllInScreensLink({ T, onNavigate, totalCount, shown, meta, userToken, onLogin, subPage = "screens", ctaLabel = "View all" }) {
+    const locked = !userToken;
+    const autoMeta = totalCount
+        ? (shown != null && shown < totalCount ? `Top ${shown} of ${totalCount}` : `${totalCount} ${totalCount === 1 ? "stock" : "stocks"}`)
+        : "";
     return (
-        <div style={{ display: "flex", justifyContent: "center", paddingTop: 14 }}>
-            <button
-                type="button"
+        <CardFooter T={T} meta={meta != null ? meta : autoMeta}>
+            <CardActionButton
+                T={T}
+                label={locked ? "Login to view all" : ctaLabel}
+                icon={locked ? "lock" : "arrow"}
                 onClick={() => (userToken ? onNavigate?.("technical", subPage) : onLogin?.())}
-                style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 6,
-                    padding: "8px 16px",
-                    borderRadius: 999,
-                    border: `1px solid ${withAlpha(T.accent || "#2563eb", 0.32)}`,
-                    background: withAlpha(T.accent || "#2563eb", T.isDark ? 0.14 : 0.08),
-                    color: T.accent || "#2563eb",
-                    fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
-                    fontSize: 14,
-                    fontWeight: 700,
-                    cursor: "pointer",
-                    transition: "opacity 0.15s ease",
-                }}
-                onMouseEnter={e => e.currentTarget.style.opacity = "0.85"}
-                onMouseLeave={e => e.currentTarget.style.opacity = "1"}
-            >
-                {ctaLabel}
-            </button>
-        </div>
+            />
+        </CardFooter>
     );
 }
 
@@ -4077,7 +4373,7 @@ const SectorRotationTile = React.memo(function SectorRotationTile({ T, status, i
                 flexDirection: "column",
                 flex: "1 1 auto",
                 padding: dense ? "11px 12px 6px" : "13px 14px 8px",
-                borderRadius: 12,
+                borderRadius: 10,
                 border: `1px solid ${withAlpha(tone, T.isDark ? 0.26 : 0.2)}`,
                 background: withAlpha(tone, T.isDark ? 0.07 : 0.045),
                 fontFamily: font,
@@ -4088,13 +4384,13 @@ const SectorRotationTile = React.memo(function SectorRotationTile({ T, status, i
                     width: 8, height: 8, borderRadius: "50%", background: tone, flexShrink: 0,
                     boxShadow: `0 0 0 3px ${withAlpha(tone, T.isDark ? 0.2 : 0.14)}`,
                 }} />
-                <span style={{ fontSize: dense ? 14 : 14.5, fontWeight: 700, letterSpacing: "-0.01em", color: T.text, flexShrink: 0 }}>{meta.label}</span>
+                <span style={{ fontSize: dense ? 13 : 15, fontWeight: 600, letterSpacing: "-0.01em", color: T.text, flexShrink: 0 }}>{meta.label}</span>
                 <span style={{
-                    fontSize: dense ? 11.5 : 12, color: T.muted, flex: 1, minWidth: 0,
+                    fontSize: dense ? 11 : 12, color: T.muted, flex: 1, minWidth: 0,
                     overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
                 }}>{meta.short}</span>
                 <span style={{
-                    fontSize: 12, fontWeight: 700, fontFamily: mono, color: tone, flexShrink: 0,
+                    fontSize: 12, fontWeight: 600, fontFamily: mono, color: tone, flexShrink: 0,
                     padding: "1px 8px", borderRadius: 999,
                     background: withAlpha(tone, T.isDark ? 0.18 : 0.1),
                     border: `1px solid ${withAlpha(tone, 0.28)}`,
@@ -4116,11 +4412,11 @@ const SectorRotationTile = React.memo(function SectorRotationTile({ T, status, i
                                 borderTop: i === 0 ? `1px solid ${hairline}` : `1px solid ${hairline}`,
                             }}>
                                 <span style={{
-                                    fontSize: dense ? 13.5 : 14, fontWeight: 600, color: T.text, minWidth: 0,
+                                    fontSize: dense ? 13 : 13, fontWeight: 600, color: T.text, minWidth: 0,
                                     overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
                                 }}>{s.label}</span>
                                 <span style={{
-                                    flexShrink: 0, fontFamily: mono, fontWeight: 700, fontSize: dense ? 12 : 12.5,
+                                    flexShrink: 0, fontFamily: mono, fontWeight: 600, fontSize: dense ? 12 : 12,
                                     fontVariantNumeric: "tabular-nums", color: c,
                                     padding: dense ? "2px 6px" : "2px 7px", borderRadius: 6,
                                     background: withAlpha(c, T.isDark ? 0.18 : 0.1),
@@ -4226,17 +4522,17 @@ function SectorRotationCardView({ T, raw, loading, error, onRetry, isCompact, us
         );
     } else if (error && !raw) {
         body = (
-            <div style={{ padding: "44px 20px", textAlign: "center", color: T.muted, fontSize: 14.5, fontFamily: font }}>
+            <div style={{ padding: "44px 20px", textAlign: "center", color: T.muted, fontSize: 15, fontFamily: font }}>
                 <div style={{ marginBottom: 12 }}>Sector rotation is unavailable right now.</div>
                 <button type="button" onClick={onRetry} style={{
-                    padding: "7px 16px", borderRadius: 999, cursor: "pointer", fontFamily: font, fontSize: 13.5, fontWeight: 700,
+                    padding: "7px 16px", borderRadius: 999, cursor: "pointer", fontFamily: font, fontSize: 13, fontWeight: 600,
                     color: T.text, background: T.pillBg, border: `1px solid ${T.pillBorder}`,
                 }}>Retry</button>
             </div>
         );
     } else if (!total) {
         body = (
-            <div style={{ padding: "44px 20px", textAlign: "center", color: T.muted, fontSize: 14.5, fontFamily: font }}>
+            <div style={{ padding: "44px 20px", textAlign: "center", color: T.muted, fontSize: 15, fontFamily: font }}>
                 Not enough history yet for this timeframe.
             </div>
         );
@@ -4245,10 +4541,10 @@ function SectorRotationCardView({ T, raw, loading, error, onRetry, isCompact, us
             <div key={tf} style={{ animation: "sdFadeIn 0.28s ease" }}>
                 {/* Headline + distribution bar */}
                 <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 10, marginBottom: 9, flexWrap: "wrap" }}>
-                    <div style={{ fontSize: isCompact ? 13.5 : 14, color: T.subtext || T.muted, fontFamily: font }}>
-                        <span style={{ fontFamily: mono, fontWeight: 700, color: T.text }}>{gaining}</span>
+                    <div style={{ fontSize: isCompact ? 13 : 13, color: T.subtext || T.muted, fontFamily: font }}>
+                        <span style={{ fontFamily: mono, fontWeight: 600, color: T.text }}>{gaining}</span>
                         {" of "}
-                        <span style={{ fontFamily: mono, fontWeight: 700, color: T.text }}>{total}</span>
+                        <span style={{ fontFamily: mono, fontWeight: 600, color: T.text }}>{total}</span>
                         {" sectors gaining strength"}
                     </div>
                 </div>
@@ -4316,8 +4612,8 @@ function SectorRotationCardView({ T, raw, loading, error, onRetry, isCompact, us
     }
 
     return (
-        <SectionCard T={T} style={{ marginBottom: 0, minWidth: 0 }}>
-            <CardHeader T={T} title="Sector Rotation" count={total || undefined} />
+        <SectionCard T={T} style={{ marginBottom: 0, minWidth: 0, display: "flex", flexDirection: "column" }}>
+            <CardHeader T={T} icon="rotation" title="Sector Rotation" count={total || undefined} subtitle="Sector strength vs momentum, RRG-style" />
             <div style={{
                 display: "flex", alignItems: "center", justifyContent: "space-between",
                 gap: 10, flexWrap: "wrap", marginBottom: 16,
@@ -4334,22 +4630,17 @@ function SectorRotationCardView({ T, raw, loading, error, onRetry, isCompact, us
                         />
                     ))}
                 </TabBar>
-                {asOf && (
-                    <span style={{ fontSize: 12.5, color: T.muted, fontFamily: font, whiteSpace: "nowrap" }}>
-                        As of <span style={{ fontFamily: mono, fontWeight: 600, color: T.subtext || T.muted }}>{asOf}</span>
-                    </span>
-                )}
             </div>
 
-            <div ref={gridRef} style={{ minWidth: 0 }}>{body}</div>
+            <div ref={gridRef} style={{ minWidth: 0, flex: 1 }}>{body}</div>
 
             <ViewAllInScreensLink
                 T={T}
                 onNavigate={onNavigate}
                 totalCount={total}
-                label="Sector Rotation"
+                meta={asOf ? `As of ${asOf}` : ""}
                 subPage="rotation"
-                ctaLabel={"View full rotation \u2192"}
+                ctaLabel="View full rotation"
                 userToken={userToken}
                 onLogin={onLogin}
             />
@@ -4389,34 +4680,38 @@ const LEADERSHIP_SCREEN_CONFIGS = [
     {
         key: "htf",
         title: "High Tight Flag",
-        subtitle: "Sharp prior advance holding a shallow, tightening flag on falling volume",
+        icon: "breakouts",
+        subtitle: "Sharp advance holding a shallow, tightening flag",
         table: "leadership_high_tight_flag",
         scoreKey: "high_tight_flag_score",
-        scoreLabel: "HTF Score",
+        scoreLabel: "HTF",
         navLabel: "Tight Bases",
     },
     {
         key: "vcp",
         title: "Volatility Contraction",
-        subtitle: "Price range tightening step by step on shrinking volume \u2014 a classic VCP",
+        icon: "patterns",
+        subtitle: "Range tightening step by step on shrinking volume",
         table: "leadership_vcp",
         scoreKey: "vcp_score",
-        scoreLabel: "VCP Score",
+        scoreLabel: "VCP",
         navLabel: "Tight Bases",
     },
     {
         key: "weekly_tight",
         title: "Weekly Tight Base",
-        subtitle: "Four straight weeks of narrowing range on contracting volume",
+        icon: "screens",
+        subtitle: "Four weeks of narrowing range on light volume",
         table: "leadership_weekly_tight",
         scoreKey: "weekly_tight_score",
-        scoreLabel: "WKLY Score",
+        scoreLabel: "Score",
         navLabel: "Tight Bases",
     },
     {
         key: "pullback_50dma",
         title: "Pullback to 50DMA",
-        subtitle: "Stage-2 leaders pulling back toward a rising 50-day average",
+        icon: "pullbacks",
+        subtitle: "Stage-2 leaders pulling back to a rising 50DMA",
         table: "pullback_to_50dma",
         scoreKey: "pct_from_50dma",
         scoreLabel: "From 50DMA",
@@ -4427,12 +4722,14 @@ const LEADERSHIP_SCREEN_CONFIGS = [
     {
         key: "fresh_gap_breakout",
         title: "Fresh Gap Breakout",
-        subtitle: "Stocks gapping above a prior base breakout level on a volume surge",
+        icon: "breakouts",
+        subtitle: "Gapping above a prior base on a volume surge",
         table: "fresh_gap_breakout",
         select: "ticker,name,current_price,current_vs_breakout_pct,rs_rating,current_volume_ratio_10w",
         priceKey: "current_price",
         scoreKey: "current_vs_breakout_pct",
-        scoreLabel: "% Above Breakout",
+        scoreLabel: "vs BO",
+        scoreTitle: "% above breakout level",
         scoreIsPct: true,
         relVolKey: "current_volume_ratio_10w",
         navLabel: "Breakouts",
@@ -4440,7 +4737,8 @@ const LEADERSHIP_SCREEN_CONFIGS = [
     {
         key: "adx_momentum",
         title: "ADX Momentum",
-        subtitle: "Strong, well-defined trends flagged by a widening +DI/-DI spread",
+        icon: "flow",
+        subtitle: "Strong trends with a widening +DI / \u2212DI spread",
         table: "adx_di_screen",
         scoreKey: "di_spread",
         scoreLabel: "DI Spread",
@@ -4450,10 +4748,12 @@ const LEADERSHIP_SCREEN_CONFIGS = [
     {
         key: "rsi_momentum",
         title: "RSI Momentum",
-        subtitle: "Rising RSI over the last 5 sessions \u2014 momentum building underneath the price",
+        icon: "leaders",
+        subtitle: "RSI rising over 5 sessions, momentum building",
         table: "rsi_momentum_screen",
         scoreKey: "rsi_change_5d",
-        scoreLabel: "RSI CHG (5D)",
+        scoreLabel: "RSI \u0394 5D",
+        scoreTitle: "RSI change over 5 sessions",
         scoreIsSigned: true,
         navLabel: "Momentum",
     },
@@ -4471,7 +4771,7 @@ function normalizeLeadershipRow(r, scoreKey, priceKey, rsKey, relVolKey) {
 }
 
 function LeadershipScreenCard({ T, userToken, isCompact, onNavigate, config, onLogin }) {
-    const { table, scoreKey, scoreLabel, scoreIsPct, scoreIsSigned, scoreDecimals, title, subtitle, navLabel } = config;
+    const { table, scoreKey, scoreLabel, scoreTitle, scoreIsPct, scoreIsSigned, scoreDecimals, title, subtitle, icon } = config;
     const sortDir = config.sortDir || "desc";
     const priceKey = config.priceKey || "close";
     const rsKey = config.rsKey || "rs_rating";
@@ -4524,115 +4824,55 @@ function LeadershipScreenCard({ T, userToken, isCompact, onNavigate, config, onL
         prefetchWeeklyCharts(visibleRows.map(r => r.ticker));
     }, [visibleRows]);
 
-    const thBase = {
-        fontWeight: 800,
-        fontSize: 10,
-        color: T.muted,
-        textTransform: "uppercase",
-        letterSpacing: "0.12em",
-        whiteSpace: "nowrap",
-        fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
-        fontVariantNumeric: "tabular-nums",
-        background: T.tableHeadBg,
-        borderBottom: `1px solid ${T.panelBorder}`,
-        position: "sticky",
-        top: 0,
-        zIndex: 1,
+    const pos = T.pos || "#0e7a53";
+    const neg = T.neg || "#c23b3b";
+    const renderScore = row => {
+        const v = row[scoreKey];
+        if (v == null) return EMPTY_VALUE;
+        if (scoreIsPct) return <span style={{ color: v >= 0 ? pos : neg, fontWeight: 600 }}>{fmtPct(v)}</span>;
+        if (scoreIsSigned) return <span style={{ color: v >= 0 ? pos : neg, fontWeight: 600 }}>{fmtSigned(v, scoreDecimals ?? 2)}</span>;
+        return <MetricPill T={T}>{scoreDecimals ? Number(v).toFixed(scoreDecimals) : Math.round(v)}</MetricPill>;
     };
+    const columns = [
+        { key: "name", label: "Name", align: "left", sans: true, anchor: true,
+          render: row => <NameCell T={T} name={row.name} ticker={row.ticker} tickerOnly={isCompact} size={isCompact ? 24 : 28} nameFontSize={13.5} tickerFontSize={11.5} /> },
+        { key: "price", label: "Price", width: isCompact ? 78 : 104,
+          render: row => (row[priceKey] != null ? `\u20B9${fmt(row[priceKey], isCompact ? 0 : 2)}` : EMPTY_VALUE) },
+        { key: "score", label: scoreLabel, title: scoreTitle || scoreLabel, width: isCompact ? 66 : 76, render: renderScore },
+        ...(isCompact ? [] : [
+            { key: "rs", label: "RS", width: 56,
+              render: row => row[rsKey] != null ? <MetricPill T={T} tone={rsTone(T, row[rsKey])}>{Math.round(row[rsKey])}</MetricPill> : EMPTY_VALUE },
+            { key: "rv", label: "Rel Vol", width: 80, title: "Relative volume",
+              render: row => <RelVolText T={T} value={row[relVolKey]} /> },
+        ]),
+    ];
 
     return (
-        <SectionCard T={T} style={{ marginBottom: 0, minWidth: 0 }}>
-            <CardHeader T={T} title={title} count={rows.length} style={{ marginBottom: 4 }} />
-            <div style={{ fontSize: 12, color: T.muted, marginBottom: 14, lineHeight: 1.5 }}>
-                {subtitle}
+        <SectionCard T={T} style={{ marginBottom: 0, minWidth: 0, height: "100%", display: "flex", flexDirection: "column" }}>
+            <CardHeader T={T} icon={icon || "screens"} title={title} count={rows.length} subtitle={subtitle} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+                {loading ? (
+                    <PremiumTableSkeleton T={T} rows={TREND_TEMPLATE_PREVIEW_ROWS} isCompact={isCompact} />
+                ) : !rows.length ? (
+                    <PremiumEmptyState T={T} minHeight={LEADERSHIP_TABLE_MIN_HEIGHT} text="No stocks qualify for this screen today" />
+                ) : (
+                    <div ref={wrapRef} style={{ position: "relative" }}>
+                        <PremiumDataTable
+                            T={T}
+                            columns={columns}
+                            rows={visibleRows}
+                            rowKey={r => r.ticker}
+                            isCompact={isCompact}
+                            index={!isCompact}
+                            rowProps={r => rowPreviewHandlers(r.ticker, r)}
+                            minRows={TREND_TEMPLATE_PREVIEW_ROWS}
+                            ariaLabel={`${title} stocks`}
+                        />
+                        {PreviewPopover}
+                    </div>
+                )}
             </div>
-
-            {loading ? (
-                <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                    {[...Array(5)].map((_, i) => <Skeleton key={i} T={T} h={48} />)}
-                </div>
-            ) : !rows.length ? (
-                <div style={{ minHeight: LEADERSHIP_TABLE_MIN_HEIGHT, display: "flex", alignItems: "center", justifyContent: "center", padding: "40px 20px", textAlign: "center", color: T.muted, fontSize: 15 }}>
-                    No stocks currently qualify
-                </div>
-            ) : (
-                <div ref={wrapRef} style={{ position: "relative" }}>
-                    <PremiumTableShell T={T} minWidth={360} minHeight={LEADERSHIP_TABLE_MIN_HEIGHT} isScrollable={false} maxHeight={DEFAULT_TABLE_MAX_HEIGHT}>
-                        <thead>
-                            <tr>
-                                <th style={{ ...thBase, padding: "9px 8px", textAlign: "left", width: 24 }}>#</th>
-                                <th style={{ ...thBase, padding: "8px 8px", textAlign: "left" }}>Name</th>
-                                <th style={{ ...thBase, padding: "8px 8px", textAlign: "right" }}>Price</th>
-                                <th style={{ ...thBase, padding: "8px 8px", textAlign: "right" }}>{scoreLabel}</th>
-                                <th style={{ ...thBase, padding: "8px 8px", textAlign: "right" }}>RS</th>
-                                <th style={{ ...thBase, padding: "8px 8px", textAlign: "right" }}>Rel Vol</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {visibleRows.map((row, i) => {
-                                const preview = rowPreviewHandlers(row.ticker, row);
-                                const scoreVal = row[scoreKey];
-                                return (
-                                    <tr
-                                        key={row.ticker}
-                                        style={{
-                                            borderBottom: i < visibleRows.length - 1
-                                                ? `1px solid ${T.isDark ? "rgba(51,65,85,0.5)" : "rgba(226,232,240,0.7)"}`
-                                                : "none",
-                                            cursor: "pointer",
-                                            transition: "background 0.12s ease",
-                                        }}
-                                        onMouseEnter={e => { e.currentTarget.style.background = T.isDark ? "rgba(255,255,255,0.035)" : "rgba(248,250,252,0.85)"; preview.onMouseEnter(e); }}
-                                        onMouseLeave={e => { e.currentTarget.style.background = "transparent"; preview.onMouseLeave(e); }}
-                                        onClick={preview.onClick}
-                                    >
-                                        <td style={{ padding: "9px 8px", color: T.muted, fontSize: 11.5, fontFamily: "'IBM Plex Mono', monospace", textAlign: "left", width: 24, fontVariantNumeric: "tabular-nums" }}>{i + 1}</td>
-                                        <td data-preview-anchor="1" style={{ padding: "9px 8px", maxWidth: 170, minWidth: 110 }}>
-                                            <NameCell T={T} name={row.name} ticker={row.ticker} tickerOnly size={28} />
-                                        </td>
-                                        <td style={{ padding: "9px 8px", textAlign: "right", color: T.text, fontWeight: 600, fontFamily: "'IBM Plex Mono', monospace", fontSize: 13.5 }}>
-                                            {row[priceKey] != null ? `₹${fmt(row[priceKey])}` : EMPTY_VALUE}
-                                        </td>
-                                        <td style={{ padding: "9px 8px", textAlign: "right" }}>
-                                            {scoreVal != null ? (
-                                                scoreIsPct ? (
-                                                    <span style={{
-                                                        color: scoreVal >= 0 ? (T.pos || "#0ea67a") : (T.neg || "#ef4444"),
-                                                        fontWeight: 600, fontFamily: "'IBM Plex Mono', monospace", fontSize: 13.5,
-                                                    }}>{fmtPct(scoreVal)}</span>
-                                                ) : scoreIsSigned ? (
-                                                    <span style={{
-                                                        color: scoreVal >= 0 ? (T.pos || "#0ea67a") : (T.neg || "#ef4444"),
-                                                        fontWeight: 600, fontFamily: "'IBM Plex Mono', monospace", fontSize: 13.5,
-                                                    }}>{fmtSigned(scoreVal, scoreDecimals ?? 2)}</span>
-                                                ) : (
-                                                    <span style={{
-                                                        display: "inline-block", padding: "2px 7px", borderRadius: 6,
-                                                        background: withAlpha(T.pos || "#0ea67a", T.isDark ? 0.18 : 0.10),
-                                                        border: `1px solid ${withAlpha(T.pos || "#0ea67a", 0.28)}`,
-                                                        color: T.pos || "#0ea67a", fontFamily: "'IBM Plex Mono', monospace",
-                                                        fontWeight: 700, fontSize: 13.5, fontVariantNumeric: "tabular-nums",
-                                                    }}>{scoreDecimals ? Number(scoreVal).toFixed(scoreDecimals) : Math.round(scoreVal)}</span>
-                                                )
-                                            ) : EMPTY_VALUE}
-                                        </td>
-                                        <td style={{ padding: "9px 8px", textAlign: "right", color: T.subtext || T.muted, fontWeight: 600, fontFamily: "'IBM Plex Mono', monospace", fontSize: 13.5 }}>
-                                            {row[rsKey] != null ? Math.round(row[rsKey]) : EMPTY_VALUE}
-                                        </td>
-                                        <td style={{
-                                            padding: "9px 8px", textAlign: "right",
-                                            color: row[relVolKey] == null ? T.muted : row[relVolKey] >= 2 ? (T.pos || "#0ea67a") : T.text,
-                                            fontWeight: 600, fontFamily: "'IBM Plex Mono', monospace", fontSize: 13.5,
-                                        }}>{row[relVolKey] != null ? `${Number(row[relVolKey]).toFixed(2)}x` : EMPTY_VALUE}</td>
-                                    </tr>
-                                );
-                            })}
-                        </tbody>
-                    </PremiumTableShell>
-                    <ViewAllInScreensLink T={T} onNavigate={onNavigate} totalCount={rows.length} label={navLabel} userToken={userToken} onLogin={onLogin} />
-                    {PreviewPopover}
-                </div>
-            )}
+            <ViewAllInScreensLink T={T} onNavigate={onNavigate} totalCount={rows.length} shown={visibleRows.length} userToken={userToken} onLogin={onLogin} />
         </SectionCard>
     );
 }
@@ -4670,7 +4910,7 @@ function LeadershipCarousel({ T, userToken, isCompact, onNavigate, onLogin }) {
 
 
 // â”€â”€â”€ MOVERS TABLE â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-const MoversTable = React.memo(function MoversTable({ T, data, loading, type, isCompact, hasMore = false, loadingMore = false, onLoadMore, tableMaxHeight = DEFAULT_TABLE_MAX_HEIGHT }) {
+const MoversTable = React.memo(function MoversTable({ T, data, loading, type, isCompact, hasMore = false, loadingMore = false, onLoadMore, maxRows }) {
     const [visibleCount, setVisibleCount] = useState(MOVERS_INITIAL_ROWS);
     const { wrapRef, rowPreviewHandlers, PreviewPopover } = useChartRowPreview({ T, accentColor: T.accent });
     const [sortKey, setSortKey] = useState(() => {
@@ -4731,184 +4971,44 @@ const MoversTable = React.memo(function MoversTable({ T, data, loading, type, is
         prefetchWeeklyCharts(visibleRows.map(r => r.ticker));
     }, [visibleRows]);
 
-    if (loading) {
-        return (
-            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                {[...Array(8)].map((_, i) => <Skeleton key={i} T={T} h={52} />)}
-            </div>
-        );
-    }
-
-    if (!data.length) {
-        return (
-            <div style={{
-                padding: "48px 20px",
-                textAlign: "center",
-                color: T.muted,
-                fontSize: isCompact ? 14 : 15.5,
-                fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
-            }}>
-                No data available
-            </div>
-        );
-    }
-
-    const Th = ({ k, label }) => (
-        <th
-            onClick={() => handleSort(k)}
-            style={{
-                padding: "10px 14px",
-                textAlign: k === "ticker" || k === "name" ? "left" : "right",
-                fontWeight: 800,
-                fontSize: 12,
-                color: T.muted,
-                textTransform: "uppercase",
-                letterSpacing: "0.12em",
-                cursor: "pointer",
-                userSelect: "none",
-                fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
-                background: T.tableHeadBg,
-                borderBottom: `1px solid ${T.panelBorder}`,
-                position: "sticky",
-                top: 0,
-                zIndex: 1,
-            }}
-        >
-            <div style={{ display: "flex", alignItems: "center", justifyContent: k === "ticker" || k === "name" ? "flex-start" : "flex-end" }}>
-                {label}
-                <SortIcon dir={sortKey === k ? sortDir : null} />
-            </div>
-        </th>
-    );
+    if (loading) return <PremiumTableSkeleton T={T} rows={isCompact ? 6 : 8} isCompact={isCompact} />;
+    if (!data.length) return <PremiumEmptyState T={T} minHeight={240} text="No movers available right now" />;
 
     const showDist = type === "near_high" || type === "near_low";
-
-    // Mobile and desktop now share the exact same table (matches Trend Template's
-    // approach) — PremiumTableShell handles horizontal scroll on narrow viewports,
-    // so there's no separate card layout to keep in sync anymore.
-    const thBase = {
-        fontWeight: 800,
-        fontSize: 12,
-        color: T.muted,
-        textTransform: "uppercase",
-        letterSpacing: "0.12em",
-        cursor: "pointer",
-        userSelect: "none",
-        whiteSpace: "nowrap",
-        fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
-        background: T.tableHeadBg,
-        borderBottom: `1px solid ${T.panelBorder}`,
-        position: "sticky",
-        top: 0,
-        zIndex: 1,
-    };
-
-    const MTh = ({ k, label, align }) => {
-        const a = align || (k === "ticker" || k === "name" ? "left" : "right");
-        return (
-            <th onClick={() => handleSort(k)} style={{ ...thBase, padding: isCompact ? "10px 8px" : "10px 14px", textAlign: a }}>
-                <div style={{ display: "flex", alignItems: "center", justifyContent: a === "left" ? "flex-start" : "flex-end", gap: 2 }}>
-                    <span style={{ color: sortKey === k ? T.text : T.muted, transition: "color 0.15s" }}>{label}</span>
-                    <SortIcon dir={sortKey === k ? sortDir : null} />
-                </div>
-            </th>
-        );
-    };
+    const columns = [
+        { key: "name", label: "Name", align: "left", sans: true, anchor: true, sortKey: "name",
+          render: row => <NameCell T={T} name={row.name} ticker={row.ticker} size={28} nameFontSize={13.5} tickerFontSize={11.5} /> },
+        { key: "ltp", label: "LTP", width: isCompact ? 82 : 116, sortKey: "ltp", render: row => fmt(row.ltp) },
+        { key: "chg", label: "Chg %", width: isCompact ? 90 : 108, sortKey: "change_pct", render: row => <ChangePill T={T} value={row.change_pct} /> },
+        ...(showDist ? [{ key: "dist", label: type === "near_high" ? "From High" : "From Low", width: 96, sortKey: "dist_pct",
+            render: row => (row.dist_pct != null ? `${fmt(row.dist_pct, 1)}%` : EMPTY_VALUE) }] : []),
+    ];
 
     return (
         <div ref={wrapRef} style={{ position: "relative" }}>
-        <PremiumTableShell T={T} minWidth={isCompact ? (showDist ? 460 : 0) : (showDist ? 720 : 420)} isScrollable={visibleRows.length > DEFAULT_VISIBLE_ITEMS} maxHeight={tableMaxHeight}>
-            <thead>
-                <tr>
-                    {!isCompact && <th style={{ ...thBase, padding: "11px 16px", textAlign: "left", width: 36, cursor: "default" }}>#</th>}
-                    <MTh k="name" label="Name" />
-                    <MTh k="ltp" label="LTP" />
-                    <MTh k="change_pct" label="Chg %" />
-                    {showDist && <MTh k="dist_pct" label={type === "near_high" ? "From High" : "From Low"} />}
-                </tr>
-            </thead>
-            <tbody>
-                {visibleRows.map((row, i) => {
-                    const chg = row.change_pct;
-                    const isPos = chg != null && chg > 0;
-                    const isNeg = chg != null && chg < 0;
-                    const chgColor = isPos ? (T.pos || "#0ea67a") : isNeg ? (T.neg || "#ef4444") : T.muted;
-                    const preview = rowPreviewHandlers(row.ticker, row);
-
-                    return (
-                        <tr
-                            key={`${type}:${row.ticker}`}
-                            style={{
-                                borderBottom: i < visibleRows.length - 1
-                                    ? `1px solid ${T.isDark ? "rgba(51,65,85,0.5)" : "rgba(226,232,240,0.7)"}`
-                                    : "none",
-                                transition: "background 0.12s ease",
-                                cursor: "pointer",
-                            }}
-                            onMouseEnter={e => { e.currentTarget.style.background = T.isDark ? "rgba(255,255,255,0.04)" : "rgba(248,250,252,0.9)"; preview.onMouseEnter(e); }}
-                            onMouseLeave={e => { e.currentTarget.style.background = "transparent"; preview.onMouseLeave(e); }}
-                            onClick={preview.onClick}
-                        >
-                            {/* Row index */}
-                            {!isCompact && <td style={{ padding: isCompact ? "10px 8px" : "12px 16px", color: T.muted, fontSize: 13.5, fontFamily: "'IBM Plex Mono', monospace", textAlign: "left", width: 36, fontVariantNumeric: "tabular-nums" }}>{i + 1}</td>}
-                            {/* Name cell */}
-                            <td data-preview-anchor="1" style={{ padding: isCompact ? "10px 8px" : "12px 16px", maxWidth: 260, minWidth: isCompact ? 0 : 180 }}>
-                                <NameCell T={T} name={row.name} ticker={row.ticker} size={isCompact ? 28 : 32} nameFontSize={isCompact ? 14 : 15.5} tickerFontSize={isCompact ? 12 : 13.5} />
-                            </td>
-                            {/* LTP */}
-                            <td style={{
-                                padding: isCompact ? "10px 8px" : "12px 16px",
-                                textAlign: "right",
-                                color: T.text,
-                                fontFamily: "'IBM Plex Mono', monospace",
-                                fontSize: isCompact ? 14 : 15.5,
-                                fontWeight: 500,
-                                whiteSpace: "nowrap",
-                                fontVariantNumeric: "tabular-nums",
-                            }}>{fmt(row.ltp)}</td>
-                            {/* Chg % — pill badge */}
-                            <td style={{ padding: isCompact ? "10px 8px" : "12px 16px", textAlign: "right", whiteSpace: "nowrap" }}>
-                                <span style={{
-                                    display: "inline-block",
-                                    padding: "3px 8px",
-                                    borderRadius: 6,
-                                    background: isPos
-                                        ? withAlpha(T.pos || "#0ea67a", T.isDark ? 0.18 : 0.10)
-                                        : isNeg
-                                            ? withAlpha(T.neg || "#ef4444", T.isDark ? 0.18 : 0.10)
-                                            : withAlpha(T.muted, 0.10),
-                                    color: chgColor,
-                                    fontFamily: "'IBM Plex Mono', monospace",
-                                    fontWeight: 700,
-                                    fontSize: isCompact ? 14 : 15.5,
-                                    minWidth: isCompact ? 0 : 64,
-                                    textAlign: "right",
-                                }}>{fmtPct(chg)}</span>
-                            </td>
-                            {/* From high/low */}
-                            {showDist && (
-                                <td style={{
-                                    padding: isCompact ? "10px 8px" : "12px 16px",
-                                    textAlign: "right",
-                                    color: T.text,
-                                    fontFamily: "'IBM Plex Mono', monospace",
-                                    fontSize: isCompact ? 14 : 15.5,
-                                }}>{row.dist_pct != null ? `${fmt(row.dist_pct, 1)}%` : EMPTY_VALUE}</td>
-                            )}
-                        </tr>
-                    );
-                })}
-            </tbody>
-        </PremiumTableShell>
-        <LoadMoreRowsButton T={T} visibleCount={visibleRows.length} totalCount={sorted.length} hasMore={hasMore} loading={loadingMore} onLoadMore={loadMoreRows} />
-        {PreviewPopover}
+            <PremiumDataTable
+                T={T}
+                columns={columns}
+                rows={visibleRows}
+                rowKey={r => `${type}:${r.ticker}`}
+                isCompact={isCompact}
+                index={!isCompact}
+                sortKey={sortKey}
+                sortDir={sortDir}
+                onSort={handleSort}
+                rowProps={r => rowPreviewHandlers(r.ticker, r)}
+                maxRows={maxRows}
+                ariaLabel="Market movers"
+            />
+            <LoadMoreRowsButton T={T} visibleCount={visibleRows.length} totalCount={sorted.length} hasMore={hasMore} loading={loadingMore} onLoadMore={loadMoreRows} />
+            {PreviewPopover}
         </div>
     );
 });
 
 
 // ─── VOLUME SHOCKERS TABLE ───────────────────────────────────────────────────
-const VolumeShockersTable = React.memo(function VolumeShockersTable({ T, data, loading, isCompact, hasMore = false, loadingMore = false, onLoadMore, tableMaxHeight = DEFAULT_TABLE_MAX_HEIGHT }) {
+const VolumeShockersTable = React.memo(function VolumeShockersTable({ T, data, loading, isCompact, hasMore = false, loadingMore = false, onLoadMore, maxRows }) {
     const [visibleCount, setVisibleCount] = useState(MOVERS_INITIAL_ROWS);
     const { wrapRef, rowPreviewHandlers, PreviewPopover } = useChartRowPreview({ T, accentColor: T.accent });
     const [sortKey, setSortKey] = useState("volume_ratio");
@@ -4952,131 +5052,41 @@ const VolumeShockersTable = React.memo(function VolumeShockersTable({ T, data, l
         prefetchWeeklyCharts(visibleRows.map(r => r.ticker));
     }, [visibleRows]);
 
-    if (loading) {
-        return (
-            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                {[...Array(8)].map((_, i) => <Skeleton key={i} T={T} h={52} />)}
-            </div>
-        );
-    }
+    if (loading) return <PremiumTableSkeleton T={T} rows={isCompact ? 6 : 8} isCompact={isCompact} />;
+    if (!data.length) return <PremiumEmptyState T={T} minHeight={240} text="No volume shockers right now" />;
 
-    if (!data.length) {
-        return (
-            <div style={{ padding: "40px 20px", textAlign: "center", color: T.muted, fontSize: 17 }}>
-                No volume shockers available
-            </div>
-        );
-    }
-
-    const Th = ({ k, label }) => (
-        <th
-            onClick={() => handleSort(k)}
-            style={{
-                padding: "10px 14px",
-                textAlign: k === "ticker" || k === "name" ? "left" : "right",
-                fontWeight: 800,
-                fontSize: 12,
-                color: T.muted,
-                textTransform: "uppercase",
-                letterSpacing: "0.12em",
-                cursor: "pointer",
-                userSelect: "none",
-                fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
-                background: T.tableHeadBg,
-                borderBottom: `1px solid ${T.panelBorder}`,
-                position: "sticky",
-                top: 0,
-                zIndex: 1,
-            }}
-        >
-            <div style={{ display: "flex", alignItems: "center", justifyContent: k === "ticker" || k === "name" ? "flex-start" : "flex-end" }}>
-                {label}
-                <SortIcon dir={sortKey === k ? sortDir : null} />
-            </div>
-        </th>
-    );
-
-    // Mobile and desktop now share the exact same table (matches Trend Template's
-    // approach) — PremiumTableShell handles horizontal scroll on narrow viewports,
-    // so there's no separate card layout to keep in sync anymore.
-    const thBase = {
-        fontWeight: 800,
-        fontSize: 12,
-        color: T.muted,
-        textTransform: "uppercase",
-        letterSpacing: "0.12em",
-        cursor: "pointer",
-        userSelect: "none",
-        whiteSpace: "nowrap",
-        fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
-        background: T.tableHeadBg,
-        borderBottom: `1px solid ${T.panelBorder}`,
-        position: "sticky",
-        top: 0,
-        zIndex: 1,
-    };
-
-    const VTh = ({ k, label }) => {
-        const a = (k === "ticker" || k === "name") ? "left" : "right";
-        return (
-        <th onClick={() => handleSort(k)} style={{ ...thBase, padding: isCompact ? "10px 8px" : "10px 14px", textAlign: a }}>
-                <div style={{ display: "flex", alignItems: "center", justifyContent: a === "left" ? "flex-start" : "flex-end", gap: 2 }}>
-                    <span style={{ color: sortKey === k ? T.text : T.muted, transition: "color 0.15s" }}>{label}</span>
-                    <SortIcon dir={sortKey === k ? sortDir : null} />
-                </div>
-            </th>
-        );
-    };
+    const amber = T.isDark ? "#f59e0b" : "#b45309";
+    const columns = [
+        { key: "name", label: "Name", align: "left", sans: true, anchor: true, sortKey: "name",
+          render: row => <NameCell T={T} name={row.name} ticker={row.ticker} size={28} nameFontSize={13.5} tickerFontSize={11.5} /> },
+        { key: "ltp", label: "LTP", width: isCompact ? 82 : 116, sortKey: "close", render: row => fmt(row.close) },
+        { key: "rv", label: "Rel Vol", width: isCompact ? 90 : 108, sortKey: "volume_ratio", title: "Volume vs 20-day average",
+          render: row => {
+              const vr = row.volume_ratio;
+              if (vr == null) return EMPTY_VALUE;
+              const tone = vr >= 10 ? (T.pos || "#0e7a53") : vr >= 5 ? amber : T.accent;
+              return <MetricPill T={T} tone={tone} minWidth={56}>{Number(vr).toFixed(2)}x</MetricPill>;
+          } },
+    ];
 
     return (
         <div ref={wrapRef} style={{ position: "relative" }}>
-        <PremiumTableShell T={T} minWidth={isCompact ? 0 : 400} isScrollable={visibleRows.length > DEFAULT_VISIBLE_ITEMS} maxHeight={tableMaxHeight}>
-            <thead>
-                <tr>
-                    {!isCompact && <th style={{ ...thBase, padding: "11px 16px", textAlign: "left", width: 36, cursor: "default" }}>#</th>}
-                    <VTh k="name" label="Name" />
-                    <VTh k="close" label="LTP" />
-                    <VTh k="volume_ratio" label="Rel Vol" />
-                </tr>
-            </thead>
-            <tbody>
-                {visibleRows.map((row, i) => {
-                    const vr = row.volume_ratio;
-                    const vrColor = vr == null ? T.muted
-                        : vr >= 10 ? (T.pos || "#10b981")
-                            : vr >= 5 ? "#f59e0b"
-                                : T.text;
-                    const preview = rowPreviewHandlers(row.ticker, row);
-
-                    return (
-                        <tr
-                            key={`volume_shockers:${row.ticker}`}
-                            style={{
-                                borderBottom: i < visibleRows.length - 1
-                                    ? `1px solid ${T.isDark ? "rgba(51,65,85,0.5)" : "rgba(226,232,240,0.7)"}`
-                                    : "none",
-                                transition: "background 0.12s ease",
-                                cursor: "pointer",
-                            }}
-                            onMouseEnter={e => { e.currentTarget.style.background = T.isDark ? "rgba(255,255,255,0.04)" : "rgba(248,250,252,0.9)"; preview.onMouseEnter(e); }}
-                            onMouseLeave={e => { e.currentTarget.style.background = "transparent"; preview.onMouseLeave(e); }}
-                            onClick={preview.onClick}
-                        >
-                            {!isCompact && <td style={{ padding: isCompact ? "10px 8px" : "12px 16px", color: T.muted, fontSize: 13.5, fontFamily: "'IBM Plex Mono', monospace", textAlign: "left", width: 36, fontVariantNumeric: "tabular-nums" }}>{i + 1}</td>}
-                            <td data-preview-anchor="1" style={{ padding: isCompact ? "10px 8px" : "12px 16px", maxWidth: 260, minWidth: isCompact ? 0 : 180 }}>
-                                <NameCell T={T} name={row.name} ticker={row.ticker} size={isCompact ? 28 : 32} nameFontSize={isCompact ? 14 : 15.5} tickerFontSize={isCompact ? 12 : 13.5} />
-                            </td>
-                            <td style={{ padding: isCompact ? "10px 8px" : "12px 16px", textAlign: "right", color: T.text, fontFamily: "'IBM Plex Mono', monospace", fontSize: isCompact ? 14 : 15.5, fontWeight: 500, fontVariantNumeric: "tabular-nums" }}>{fmt(row.close)}</td>
-                            <td style={{ padding: isCompact ? "10px 8px" : "12px 16px", textAlign: "right", fontFamily: "'IBM Plex Mono', monospace", fontWeight: 600, fontSize: isCompact ? 14 : 15.5, color: vrColor }}>
-                                {vr != null ? `${Number(vr).toFixed(2)}x` : EMPTY_VALUE}
-                            </td>
-                        </tr>
-                    );
-                })}
-            </tbody>
-        </PremiumTableShell>
-        <LoadMoreRowsButton T={T} visibleCount={visibleRows.length} totalCount={sorted.length} hasMore={hasMore} loading={loadingMore} onLoadMore={loadMoreRows} />
-        {PreviewPopover}
+            <PremiumDataTable
+                T={T}
+                columns={columns}
+                rows={visibleRows}
+                rowKey={r => `volume_shockers:${r.ticker}`}
+                isCompact={isCompact}
+                index={!isCompact}
+                sortKey={sortKey}
+                sortDir={sortDir}
+                onSort={handleSort}
+                rowProps={r => rowPreviewHandlers(r.ticker, r)}
+                maxRows={maxRows}
+                ariaLabel="Volume shockers"
+            />
+            <LoadMoreRowsButton T={T} visibleCount={visibleRows.length} totalCount={sorted.length} hasMore={hasMore} loading={loadingMore} onLoadMore={loadMoreRows} />
+            {PreviewPopover}
         </div>
     );
 });
@@ -5115,10 +5125,10 @@ function RsLoginGate({ T, isLocked, onLogin, children }) {
                     </svg>
                 </div>
                 <div style={{ textAlign: "center", maxWidth: 280 }}>
-                    <div style={{ fontSize: 17, fontWeight: 700, color: T.text, marginBottom: 8 }}>
+                    <div style={{ fontSize: 15, fontWeight: 600, color: T.text, marginBottom: 8 }}>
                         Login to access RS Table
                     </div>
-                    <div style={{ fontSize: 16.5, color: T.muted, lineHeight: 1.6 }}>
+                    <div style={{ fontSize: 15, color: T.muted, lineHeight: 1.6 }}>
                         Login to view, filter, and analyse RS ratings across all sectors and industries.
                     </div>
                 </div>
@@ -5131,8 +5141,8 @@ function RsLoginGate({ T, isLocked, onLogin, children }) {
                         background: T.accent || "#2563eb",
                         color: "#fff",
                         border: "none",
-                        fontSize: 17,
-                        fontWeight: 700,
+                        fontSize: 15,
+                        fontWeight: 600,
                         cursor: "pointer",
                         fontFamily: "inherit",
                         letterSpacing: "0.02em",
@@ -5325,122 +5335,160 @@ function ExploreArrow({ size = 14 }) {
     );
 }
 
-function ExplorePromoCard({ D, isCompact, tint, eyebrow, icon, title, blurb, chips, cta, onOpen, children }) {
-    const [hover, setHover] = useState(false);
-    const [focus, setFocus] = useState(false);
-    const base = heroSurface(D);
-    const lifted = hover && !isCompact;
+// Layout is driven by a container query on each card's own width, not the viewport:
+//   • ≥ 540px (desktop 2-up, tablet 1-up): split — copy on the left, sample visual on the right,
+//     so the card is ~290px tall instead of ~590px.
+//   • narrower (mobile): stacked, with the visual capped at a fixed height.
+// Every visual fills whatever height it is given (no empty dead space), and hover / focus
+// states live in CSS so the cards don't re-render on mouse movement.
+const EXPLORE_CSS = `
+.sd-xp{container-type:inline-size;display:flex;min-width:0;height:100%}
+.sd-xp-card{position:relative;overflow:hidden;flex:1 1 auto;min-width:0;display:grid;grid-template-columns:minmax(0,1fr);gap:16px;padding:18px 18px 18px;border-radius:12px;cursor:pointer;outline:none;background:var(--xp-bg);border:1px solid var(--xp-border);box-shadow:var(--xp-shadow);color:var(--xp-text);transition:transform .24s cubic-bezier(.2,.8,.2,1),box-shadow .24s ease,border-color .24s ease}
+.sd-xp-card::before{content:"";position:absolute;top:0;left:20px;right:20px;height:2px;border-radius:0 0 2px 2px;background:linear-gradient(90deg,var(--xp-tint),var(--xp-tint-0));opacity:.7;transition:opacity .24s ease;z-index:2}
+.sd-xp-glow{position:absolute;top:-120px;left:-80px;width:340px;height:340px;border-radius:50%;pointer-events:none;background:radial-gradient(circle,var(--xp-glow) 0%,var(--xp-tint-0) 68%);opacity:.65;transition:opacity .3s ease}
+.sd-xp-card>*:not(.sd-xp-glow){position:relative;z-index:1}
+.sd-xp-card:hover{transform:translateY(-2px);border-color:var(--xp-border-hi);box-shadow:var(--xp-shadow-hi)}
+.sd-xp-card:hover::before{opacity:1}
+.sd-xp-card:hover .sd-xp-glow{opacity:1}
+.sd-xp-card:focus-visible{border-color:var(--xp-border-hi);box-shadow:0 0 0 3px var(--xp-ring)}
+.sd-xp-body{display:flex;flex-direction:column;min-width:0}
+.sd-xp-title{margin-top:14px;font-size:18px;font-weight:600;letter-spacing:-.02em;line-height:1.25;color:var(--xp-text)}
+.sd-xp-blurb{margin-top:8px;font-size:13px;line-height:1.55;color:var(--xp-sub);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.sd-xp-chips{margin-top:14px;display:flex;flex-wrap:wrap;gap:6px;max-height:26px;overflow:hidden}
+.sd-xp-foot{margin-top:auto;padding-top:16px;display:flex;align-items:center;gap:12px}
+.sd-xp-cta{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 14px 0 16px;border-radius:999px;background:var(--xp-tint);color:var(--xp-on);font-size:13px;font-weight:600;white-space:nowrap;box-shadow:0 8px 18px -10px var(--xp-cta-shadow);transition:box-shadow .2s ease}
+.sd-xp-cta-arrow{display:inline-flex;transition:transform .2s ease}
+.sd-xp-card:hover .sd-xp-cta{box-shadow:0 10px 22px -8px var(--xp-cta-shadow)}
+.sd-xp-card:hover .sd-xp-cta-arrow,.sd-xp-card:focus-visible .sd-xp-cta-arrow{transform:translateX(3px)}
+.sd-xp-vis{display:flex;min-width:0;height:184px}
+.sd-xp-panel{flex:1 1 auto;min-width:0;min-height:0;display:flex;flex-direction:column;padding:12px 14px;border-radius:10px;background:var(--xp-panel);border:1px solid var(--xp-border)}
+.sd-xp-fill{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;margin-top:10px}
+@container (min-width:540px){
+  .sd-xp-card{grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:22px;padding:22px 22px 22px 24px;min-height:286px}
+  .sd-xp-vis{height:auto}
+  .sd-xp-title{font-size:20px}
+  .sd-xp-blurb{font-size:13.5px}
+}
+@media (hover:none){.sd-xp-card:hover{transform:none;box-shadow:var(--xp-shadow);border-color:var(--xp-border)}.sd-xp-card:hover .sd-xp-cta-arrow{transform:none}}
+@media (prefers-reduced-motion:reduce){.sd-xp-card,.sd-xp-card::before,.sd-xp-glow,.sd-xp-cta,.sd-xp-cta-arrow{transition:none}.sd-xp-card:hover{transform:none}}
+`;
+
+function ExplorePromoCard({ D, tint, eyebrow, icon, title, blurb, chips, cta, onOpen, children }) {
     const onTint = luminance(tint) > 0.4 ? "#0b1220" : "#ffffff";
+    const vars = {
+        "--xp-tint": tint,
+        "--xp-tint-0": withAlpha(tint, 0),
+        "--xp-glow": withAlpha(tint, D.isDark ? 0.16 : 0.08),
+        "--xp-ring": withAlpha(tint, 0.26),
+        "--xp-on": onTint,
+        "--xp-cta-shadow": withAlpha(tint, 0.6),
+        "--xp-bg": D.panelBg,
+        "--xp-panel": D.isDark ? withAlpha("#94a3b8", 0.06) : "#f7f8fa",
+        "--xp-text": D.text,
+        "--xp-sub": D.subtext,
+        "--xp-border": D.panelBorder,
+        "--xp-border-hi": withAlpha(tint, D.isDark ? 0.5 : 0.32),
+        "--xp-shadow": heroSurface(D).boxShadow,
+        "--xp-shadow-hi": D.isDark ? "0 16px 36px rgba(0,0,0,0.42)" : `0 1px 2px rgba(15,23,42,0.04), 0 22px 40px -20px ${withAlpha(tint, 0.42)}`,
+    };
+    const open = () => onOpen && onOpen();
     return (
-        <div
-            role="link"
-            tabIndex={0}
-            aria-label={`${title}. ${cta}`}
-            onClick={() => onOpen && onOpen()}
-            onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen && onOpen(); } }}
-            onMouseEnter={() => setHover(true)}
-            onMouseLeave={() => setHover(false)}
-            onFocus={() => setFocus(true)}
-            onBlur={() => setFocus(false)}
-            style={{
-                ...base,
-                border: `1px solid ${hover || focus ? withAlpha(tint, D.isDark ? 0.5 : 0.34) : D.panelBorder}`,
-                boxShadow: focus
-                    ? `0 0 0 3px ${withAlpha(tint, 0.22)}`
-                    : lifted
-                        ? (D.isDark ? "0 16px 36px rgba(0,0,0,0.42)" : `0 1px 2px rgba(15,23,42,0.04), 0 20px 36px -18px ${withAlpha(tint, 0.42)}`)
-                        : base.boxShadow,
-                position: "relative",
-                overflow: "hidden",
-                minWidth: 0,
-                cursor: "pointer",
-                outline: "none",
-                display: "flex",
-                flexDirection: "column",
-                gap: isCompact ? 14 : 18,
-                padding: isCompact ? "22px 18px 18px" : "28px 28px 24px",
-                transform: lifted ? "translateY(-2px)" : "translateY(0)",
-                transition: "transform 0.22s ease, box-shadow 0.22s ease, border-color 0.22s ease",
-                fontFamily: HERO_SANS,
-            }}
-        >
-            {/* hairline accent bar + soft corner glow */}
-            <div aria-hidden="true" style={{ position: "absolute", top: 0, left: 22, right: 22, height: 2, borderRadius: "0 0 2px 2px", background: `linear-gradient(90deg, ${withAlpha(tint, D.isDark ? 0.9 : 0.75)}, ${withAlpha(tint, 0)})` }} />
-            <div aria-hidden="true" style={{ position: "absolute", top: -90, right: -70, width: 280, height: 280, borderRadius: "50%", pointerEvents: "none", background: `radial-gradient(circle, ${withAlpha(tint, D.isDark ? 0.2 : 0.11)} 0%, ${withAlpha(tint, 0)} 68%)`, opacity: hover ? 1 : 0.8, transition: "opacity 0.3s ease" }} />
+        <div className="sd-xp">
+            <div
+                className="sd-xp-card"
+                role="link"
+                tabIndex={0}
+                aria-label={`${title}. ${cta}`}
+                onClick={open}
+                onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } }}
+                style={{ ...vars, fontFamily: HERO_SANS }}
+            >
+                <div className="sd-xp-glow" aria-hidden="true" />
 
-            <div style={{ position: "relative", display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-                <span style={{
-                    width: 36, height: 36, minWidth: 36, borderRadius: 11, display: "inline-flex", alignItems: "center", justifyContent: "center",
-                    color: tint, background: withAlpha(tint, D.isDark ? 0.18 : 0.1), border: `1px solid ${withAlpha(tint, D.isDark ? 0.32 : 0.2)}`,
-                }}>
-                    {icon}
-                </span>
-                <span style={{ fontSize: 12, color: D.muted, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.11em", whiteSpace: "nowrap" }}>{eyebrow}</span>
-            </div>
+                <div className="sd-xp-body">
+                    <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+                        <span style={{
+                            width: 32, height: 32, minWidth: 32, borderRadius: 9, display: "inline-flex", alignItems: "center", justifyContent: "center",
+                            color: tint, background: withAlpha(tint, D.isDark ? 0.18 : 0.1), border: `1px solid ${withAlpha(tint, D.isDark ? 0.32 : 0.2)}`,
+                        }}>{icon}</span>
+                        <span style={{ fontSize: 11, color: D.muted, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.12em", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{eyebrow}</span>
+                    </div>
+                    <div className="sd-xp-title">{title}</div>
+                    <div className="sd-xp-blurb">{blurb}</div>
+                    <div className="sd-xp-chips">
+                        {chips.map(c => (
+                            <span key={c} style={{
+                                height: 24, display: "inline-flex", alignItems: "center", padding: "0 9px", borderRadius: 999,
+                                fontSize: 11.5, fontWeight: 600, whiteSpace: "nowrap", color: D.subtext, background: D.softFill, border: `1px solid ${D.panelBorder}`,
+                            }}>{c}</span>
+                        ))}
+                    </div>
+                    <div className="sd-xp-foot">
+                        <span className="sd-xp-cta">
+                            {cta}
+                            <span className="sd-xp-cta-arrow"><ExploreArrow size={13} /></span>
+                        </span>
+                    </div>
+                </div>
 
-            <div style={{ position: "relative", minWidth: 0 }}>
-                <div style={{ fontSize: isCompact ? 21 : 25, fontWeight: 700, letterSpacing: "-0.025em", lineHeight: 1.2, color: D.text }}>{title}</div>
-                <div style={{ marginTop: 10, fontSize: isCompact ? 14 : 14.5, lineHeight: 1.6, color: D.subtext, maxWidth: 520 }}>{blurb}</div>
-            </div>
-
-            <div style={{ position: "relative", minWidth: 0 }}>{children}</div>
-
-            <div style={{ position: "relative", display: "flex", flexWrap: "wrap", gap: 7 }}>
-                {chips.map(c => (
-                    <span key={c} style={{
-                        padding: "5px 10px", borderRadius: 999, fontSize: 12, fontWeight: 600, lineHeight: 1.2, whiteSpace: "nowrap",
-                        color: D.subtext, background: D.softFill, border: `1px solid ${D.panelBorder}`,
-                    }}>{c}</span>
-                ))}
-            </div>
-
-            <div style={{ position: "relative", marginTop: "auto", paddingTop: 2 }}>
-                <span style={{
-                    display: "inline-flex", alignItems: "center", gap: 9, padding: "10px 16px 10px 18px", borderRadius: 999,
-                    background: tint, color: onTint, fontSize: 14, fontWeight: 700, letterSpacing: "0.005em",
-                    boxShadow: `0 8px 18px -8px ${withAlpha(tint, 0.65)}`,
-                }}>
-                    {cta}
-                    <span style={{ display: "inline-flex", transform: hover ? "translateX(3px)" : "translateX(0)", transition: "transform 0.2s ease" }}><ExploreArrow /></span>
-                </span>
+                <div className="sd-xp-vis">{children}</div>
             </div>
         </div>
     );
 }
 
-// Learn: a 4-step path (static, no data) inside a soft inset panel.
-function LearnPathVisual({ D, tint }) {
-    const steps = ["Basics", "Statements", "Ratios", "Stage analysis"];
+// ── Sample visuals (static, no data fetch). Each fills the height it is given. ──
+function PromoSampleTag({ D }) {
+    return <span style={{ fontSize: 10, color: D.muted, fontWeight: 600, letterSpacing: "0.08em", textTransform: "uppercase", padding: "2px 7px", borderRadius: 999, border: `1px solid ${D.panelBorder}`, background: D.panelBg }}>Sample</span>;
+}
+function PromoPanelHead({ D, label, right }) {
     return (
-        <div style={{ padding: "16px 16px 14px", borderRadius: 12, background: D.softFill, border: `1px solid ${D.panelBorder}` }}>
-            <div style={{ display: "grid", gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }}>
-                {steps.map((label, i) => {
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, minWidth: 0 }}>
+            <span style={{ fontSize: 10.5, color: D.muted, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.12em", whiteSpace: "nowrap" }}>{label}</span>
+            {right || <PromoSampleTag D={D} />}
+        </div>
+    );
+}
+
+// Learn: a vertical 4-step path that spreads evenly over the panel height.
+function LearnPathVisual({ D, tint }) {
+    const steps = [
+        { label: "Basics", sub: "How markets and stocks work" },
+        { label: "Statements", sub: "P&L, balance sheet, cash flow" },
+        { label: "Ratios", sub: "Valuation and quality" },
+        { label: "Stage analysis", sub: "Weinstein stages, CAN SLIM" },
+    ];
+    const onTint = luminance(tint) > 0.4 ? "#0b1220" : "#fff";
+    return (
+        <div className="sd-xp-panel">
+            <PromoPanelHead D={D} label="Learning path" right={<span style={{ fontSize: 10.5, fontWeight: 600, color: tint, letterSpacing: "0.04em" }}>Start from zero</span>} />
+            <div className="sd-xp-fill" style={{ justifyContent: "space-between" }}>
+                {steps.map((s, i) => {
                     const first = i === 0;
+                    const last = i === steps.length - 1;
                     return (
-                        <div key={label} style={{ position: "relative", minWidth: 0 }}>
-                            {i < steps.length - 1 && (
-                                <div aria-hidden="true" style={{ position: "absolute", top: 12, left: 34, right: 6, height: 2, borderRadius: 2, background: first ? `linear-gradient(90deg, ${tint}, ${withAlpha(tint, 0.25)})` : withAlpha(D.muted, 0.28) }} />
-                            )}
+                        <div key={s.label} style={{ position: "relative", display: "flex", alignItems: "center", gap: 11, minWidth: 0, flex: last ? "0 0 auto" : "1 1 0", minHeight: 0 }}>
+                            {!last && <span aria-hidden="true" style={{ position: "absolute", left: 10.25, top: 22, bottom: -2, width: 1.5, borderRadius: 2, background: first ? `linear-gradient(${tint}, ${withAlpha(D.muted, 0.28)})` : withAlpha(D.muted, 0.28) }} />}
                             <span style={{
-                                width: 26, height: 26, borderRadius: "50%", display: "inline-flex", alignItems: "center", justifyContent: "center",
-                                fontFamily: HERO_MONO, fontSize: 12, fontWeight: 700,
-                                background: first ? tint : D.panelBg, color: first ? (luminance(tint) > 0.4 ? "#0b1220" : "#fff") : D.muted,
-                                border: `1.5px solid ${first ? tint : withAlpha(D.muted, 0.4)}`,
-                                boxShadow: first ? `0 0 0 4px ${withAlpha(tint, D.isDark ? 0.2 : 0.14)}` : "none",
+                                alignSelf: "flex-start", width: 22, height: 22, minWidth: 22, borderRadius: "50%", display: "inline-flex", alignItems: "center", justifyContent: "center",
+                                fontFamily: HERO_MONO, fontSize: 11, fontWeight: 600,
+                                background: first ? tint : D.panelBg, color: first ? onTint : D.muted,
+                                border: `1.5px solid ${first ? tint : withAlpha(D.muted, 0.38)}`,
+                                boxShadow: first ? `0 0 0 4px ${withAlpha(tint, D.isDark ? 0.2 : 0.13)}` : "none",
                             }}>{i + 1}</span>
-                            <div style={{ marginTop: 9, paddingRight: 6, fontSize: 12, fontWeight: first ? 700 : 600, lineHeight: 1.3, color: first ? D.text : D.subtext }}>{label}</div>
+                            <span style={{ alignSelf: "flex-start", minWidth: 0, marginTop: 1 }}>
+                                <span style={{ display: "block", fontSize: 12.5, fontWeight: 600, lineHeight: 1.25, color: first ? D.text : D.subtext }}>{s.label}</span>
+                                <span style={{ display: "block", marginTop: 1, fontSize: 11.5, lineHeight: 1.3, color: D.muted, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{s.sub}</span>
+                            </span>
                         </div>
                     );
                 })}
             </div>
-            <div style={{ marginTop: 12, paddingTop: 10, borderTop: `1px dashed ${D.panelBorder}`, fontSize: 12, color: D.muted }}>
-                Built for beginners &middot; start from zero
-            </div>
         </div>
     );
 }
 
-// Journal: illustrative equity curve + three stat tiles, clearly marked as a sample.
+// Journal: illustrative equity curve (stretches to fill) + three stat tiles.
 function JournalPreviewVisual({ D, tint }) {
     const line = "M0,62 C20,60 30,48 50,52 S80,58 100,44 S130,30 150,36 S185,46 205,28 S245,14 270,20 S290,10 300,8";
     const gid = "explore-journal-eq";
@@ -5450,30 +5498,112 @@ function JournalPreviewVisual({ D, tint }) {
         { label: "Net P&L", value: "+\u20B942.6K" },
     ];
     return (
-        <div style={{ padding: "14px 16px 14px", borderRadius: 12, background: D.softFill, border: `1px solid ${D.panelBorder}` }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                <span style={{ fontSize: 11, color: D.muted, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.1em" }}>Equity curve</span>
-                <span style={{ fontSize: 10.5, color: D.muted, fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase", padding: "2px 7px", borderRadius: 999, border: `1px solid ${D.panelBorder}` }}>Sample</span>
+        <div className="sd-xp-panel">
+            <PromoPanelHead D={D} label="Equity curve" />
+            <div className="sd-xp-fill">
+                <div style={{ position: "relative", flex: "1 1 auto", minHeight: 56 }}>
+                    <svg width="100%" height="100%" viewBox="0 0 300 80" preserveAspectRatio="none" aria-hidden="true" style={{ position: "absolute", inset: 0, display: "block", overflow: "visible" }}>
+                        <defs>
+                            <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="0%" stopColor={tint} stopOpacity={D.isDark ? 0.34 : 0.22} />
+                                <stop offset="100%" stopColor={tint} stopOpacity="0" />
+                            </linearGradient>
+                        </defs>
+                        <line x1="0" x2="300" y1="62" y2="62" stroke={D.muted} strokeOpacity="0.4" strokeDasharray="3 4" vectorEffect="non-scaling-stroke" />
+                        <path d={`${line} L300,80 L0,80 Z`} fill={`url(#${gid})`} />
+                        <path d={line} fill="none" stroke={tint} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+                    </svg>
+                    <span aria-hidden="true" style={{ position: "absolute", right: -4, top: "10%", marginTop: -4, width: 8, height: 8, borderRadius: "50%", background: tint, boxShadow: `0 0 0 4px ${withAlpha(tint, 0.2)}` }} />
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 6, marginTop: 10 }}>
+                    {stats.map(t => (
+                        <div key={t.label} style={{ minWidth: 0, padding: "6px 8px", borderRadius: 8, background: D.panelBg, border: `1px solid ${D.panelBorder}` }}>
+                            <div style={{ fontSize: 10, color: D.muted, fontWeight: 600, letterSpacing: "0.07em", textTransform: "uppercase", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{t.label}</div>
+                            <div style={{ marginTop: 3, fontFamily: HERO_MONO, fontSize: 12.5, fontWeight: 600, color: D.text, letterSpacing: "-0.02em", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{t.value}</div>
+                        </div>
+                    ))}
+                </div>
             </div>
-            <div style={{ position: "relative", height: 78, marginTop: 8 }}>
-                <svg width="100%" height="100%" viewBox="0 0 300 80" preserveAspectRatio="none" aria-hidden="true" style={{ display: "block", overflow: "visible" }}>
-                    <defs>
-                        <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="0%" stopColor={tint} stopOpacity={D.isDark ? 0.34 : 0.22} />
-                            <stop offset="100%" stopColor={tint} stopOpacity="0" />
-                        </linearGradient>
-                    </defs>
-                    <line x1="0" x2="300" y1="62" y2="62" stroke={D.muted} strokeOpacity="0.4" strokeDasharray="3 4" vectorEffect="non-scaling-stroke" />
-                    <path d={`${line} L300,80 L0,80 Z`} fill={`url(#${gid})`} />
-                    <path d={line} fill="none" stroke={tint} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
-                </svg>
-                <span aria-hidden="true" style={{ position: "absolute", right: -4, top: "10%", marginTop: -4, width: 8, height: 8, borderRadius: "50%", background: tint, boxShadow: `0 0 0 4px ${withAlpha(tint, 0.2)}` }} />
+        </div>
+    );
+}
+
+// FII / DII: diverging daily net-flow bars (FII indigo, DII amber — same identity
+// colours as the FII·DII module) over three 20-session read-outs.
+function FiiDiiPreviewVisual({ D, tint }) {
+    const fiiC = D.isDark ? "#818cf8" : "#4f46e5";
+    const diiC = D.isDark ? "#fbbf24" : "#d97706";
+    const posC = D.pos || "#0e7a53";
+    const negC = D.neg || "#c23b3b";
+    // ₹ '000 crore, oldest → newest (illustrative)
+    const days = [[-2.1, 1.6], [-0.8, 1.1], [1.2, -0.4], [-3.0, 2.4], [-1.5, 1.9], [0.6, 0.9], [-2.4, 2.8], [-1.1, 1.7]];
+    const max = 3.2;
+    const stats = [
+        { label: "FII \u00b7 20D", value: "\u221238.6K", tone: negC },
+        { label: "DII \u00b7 20D", value: "+29.4K", tone: posC },
+        { label: "DII cover", value: "76%", tone: D.text },
+    ];
+    const bar = (v, color, left, last) => {
+        const h = `${(Math.abs(v) / max) * 50}%`;
+        return (
+            <span style={{
+                position: "absolute", left, width: "38%", height: h, top: v >= 0 ? `calc(50% - ${h})` : "50%",
+                borderRadius: v >= 0 ? "3px 3px 0 0" : "0 0 3px 3px",
+                background: color, opacity: last ? 1 : 0.78,
+            }} />
+        );
+    };
+    return (
+        <div className="sd-xp-panel">
+            <PromoPanelHead D={D} label="Daily net flow" />
+            <div className="sd-xp-fill">
+                <div style={{ display: "flex", alignItems: "center", gap: 12, fontSize: 10.5, fontWeight: 600, color: D.muted, letterSpacing: "0.04em" }}>
+                    {[["FII", fiiC], ["DII", diiC]].map(([l, c]) => (
+                        <span key={l} style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                            <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: 2, background: c }} />{l}
+                        </span>
+                    ))}
+                    <span style={{ marginLeft: "auto", fontFamily: HERO_MONO, fontWeight: 500, letterSpacing: 0 }}>{"\u20B9 crore"}</span>
+                </div>
+                <div style={{ position: "relative", flex: "1 1 auto", minHeight: 60, marginTop: 6, display: "flex", gap: 6 }}>
+                    <span aria-hidden="true" style={{ position: "absolute", left: 0, right: 0, top: "50%", height: 1, background: withAlpha(D.muted, 0.4) }} />
+                    {days.map(([f, d], i) => (
+                        <div key={i} aria-hidden="true" style={{ position: "relative", flex: "1 1 0", minWidth: 0 }}>
+                            {bar(f, fiiC, "8%", i === days.length - 1)}
+                            {bar(d, diiC, "54%", i === days.length - 1)}
+                        </div>
+                    ))}
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 6, marginTop: 10 }}>
+                    {stats.map(t => (
+                        <div key={t.label} style={{ minWidth: 0, padding: "6px 8px", borderRadius: 8, background: D.panelBg, border: `1px solid ${D.panelBorder}` }}>
+                            <div style={{ fontSize: 10, color: D.muted, fontWeight: 600, letterSpacing: "0.07em", textTransform: "uppercase", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{t.label}</div>
+                            <div style={{ marginTop: 3, fontFamily: HERO_MONO, fontSize: 12.5, fontWeight: 600, color: t.tone, letterSpacing: "-0.02em", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{t.value}</div>
+                        </div>
+                    ))}
+                </div>
             </div>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8, marginTop: 12 }}>
-                {stats.map(t => (
-                    <div key={t.label} style={{ minWidth: 0, padding: "7px 10px", borderRadius: 10, background: D.panelBg, border: `1px solid ${D.panelBorder}` }}>
-                        <div style={{ fontSize: 10, color: D.muted, fontWeight: 700, letterSpacing: "0.07em", textTransform: "uppercase", whiteSpace: "nowrap" }}>{t.label}</div>
-                        <div style={{ marginTop: 4, fontFamily: HERO_MONO, fontSize: 14, fontWeight: 700, color: D.text, letterSpacing: "-0.02em", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{t.value}</div>
+        </div>
+    );
+}
+
+// Watchlist: three saved lists with RS and stock count.
+function WatchlistPreviewVisual({ D, tint }) {
+    const lists = [
+        { name: "Breakout ideas", n: 12, stage2: true, rs: 91 },
+        { name: "Long-term holds", n: 8, stage2: true, rs: 84 },
+        { name: "Earnings watch", n: 5, stage2: false, rs: 72 },
+    ];
+    return (
+        <div className="sd-xp-panel">
+            <PromoPanelHead D={D} label="Saved lists" />
+            <div className="sd-xp-fill" style={{ justifyContent: "center", gap: 8 }}>
+                {lists.map(l => (
+                    <div key={l.name} style={{ flex: "1 1 0", maxHeight: 48, minHeight: 34, display: "flex", alignItems: "center", gap: 9, padding: "0 10px", borderRadius: 9, background: D.panelBg, border: `1px solid ${D.panelBorder}`, minWidth: 0 }}>
+                        <span aria-hidden="true" title={l.stage2 ? "Stage 2" : "Stage 1"} style={{ width: 7, height: 7, minWidth: 7, borderRadius: "50%", background: l.stage2 ? (D.pos || "#0e7a53") : withAlpha(D.muted, 0.6) }} />
+                        <span style={{ flex: 1, minWidth: 0, fontSize: 12.5, fontWeight: 600, color: D.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{l.name}</span>
+                        <span style={{ fontFamily: HERO_MONO, fontSize: 10.5, fontWeight: 600, color: tint, background: withAlpha(tint, D.isDark ? 0.18 : 0.1), borderRadius: 6, padding: "2px 6px", whiteSpace: "nowrap" }}>RS {l.rs}</span>
+                        <span style={{ fontFamily: HERO_MONO, fontSize: 12, fontWeight: 600, color: D.muted, minWidth: 18, textAlign: "right" }}>{l.n}</span>
                     </div>
                 ))}
             </div>
@@ -5481,48 +5611,256 @@ function JournalPreviewVisual({ D, tint }) {
     );
 }
 
-const ExploreCards = React.memo(function ExploreCards({ D, isCompact, onNavigate }) {
+// Announcements: a short feed of category pills over skeleton lines.
+function AnnouncementsPreviewVisual({ D, tint }) {
+    const rows = [
+        { cat: "Results", t: "2h", w: "82%" },
+        { cat: "Board meet", t: "4h", w: "64%" },
+        { cat: "Dividend", t: "1d", w: "74%" },
+        { cat: "Order win", t: "1d", w: "56%" },
+    ];
+    const bar = (w, a) => <div aria-hidden="true" style={{ height: 6, width: w, borderRadius: 4, background: withAlpha(D.muted, a) }} />;
+    return (
+        <div className="sd-xp-panel">
+            <PromoPanelHead D={D} label="Latest filings" />
+            <div className="sd-xp-fill" style={{ justifyContent: "space-between" }}>
+                {rows.map((r, i) => (
+                    <div key={r.cat} style={{ flex: "1 1 0", minHeight: 0, display: "flex", alignItems: "center", gap: 10, borderTop: i ? `1px dashed ${D.panelBorder}` : "none", minWidth: 0 }}>
+                        <span style={{ flex: "0 0 84px", fontSize: 10.5, fontWeight: 600, textAlign: "center", color: tint, background: withAlpha(tint, D.isDark ? 0.18 : 0.1), border: `1px solid ${withAlpha(tint, D.isDark ? 0.32 : 0.2)}`, borderRadius: 999, padding: "3px 6px", whiteSpace: "nowrap" }}>{r.cat}</span>
+                        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 5 }}>{bar(r.w, 0.32)}{bar("42%", 0.18)}</div>
+                        <span style={{ fontFamily: HERO_MONO, fontSize: 10.5, color: D.muted, fontWeight: 600 }}>{r.t}</span>
+                    </div>
+                ))}
+            </div>
+        </div>
+    );
+}
+
+// Sector Rotation: a miniature relative rotation graph with four labelled quadrants.
+function RotationPreviewVisual({ D, tint }) {
+    const pos = D.pos || "#0e7a53";
+    const neg = D.neg || "#c23b3b";
+    const amber = "#d97706";
+    const q = (x, y, c, label, anchor) => (
+        <g key={label}>
+            <rect x={x} y={y} width="150" height="75" fill={c} fillOpacity={D.isDark ? 0.12 : 0.08} />
+            <text x={anchor === "end" ? x + 144 : x + 7} y={y === 0 ? 14 : y + 68} textAnchor={anchor} fontSize="9" fontWeight="600" letterSpacing="0.08em" fill={c} fillOpacity="0.9">{label}</text>
+        </g>
+    );
+    const trails = [
+        { d: "M196,50 C210,42 224,38 236,28", x: 236, y: 28, c: pos },
+        { d: "M96,98 C90,84 88,70 98,56", x: 98, y: 56, c: tint },
+        { d: "M206,70 C220,82 222,96 214,112", x: 214, y: 112, c: amber },
+        { d: "M70,120 C56,114 50,106 52,96", x: 52, y: 96, c: neg },
+    ];
+    return (
+        <div className="sd-xp-panel">
+            <PromoPanelHead D={D} label="Relative rotation" />
+            <div className="sd-xp-fill" style={{ borderRadius: 8, overflow: "hidden", border: `1px solid ${D.panelBorder}`, background: D.panelBg }}>
+                <svg viewBox="0 0 300 150" width="100%" height="100%" preserveAspectRatio="none" style={{ display: "block", flex: "1 1 auto" }} aria-hidden="true">
+                    {q(0, 0, tint, "IMPROVING", "start")}
+                    {q(150, 0, pos, "LEADING", "end")}
+                    {q(0, 75, neg, "LAGGING", "start")}
+                    {q(150, 75, amber, "WEAKENING", "end")}
+                    <line x1="150" x2="150" y1="0" y2="150" stroke={D.muted} strokeOpacity="0.35" vectorEffect="non-scaling-stroke" />
+                    <line x1="0" x2="300" y1="75" y2="75" stroke={D.muted} strokeOpacity="0.35" vectorEffect="non-scaling-stroke" />
+                    {trails.map((t, i) => (
+                        <g key={i}>
+                            <path d={t.d} fill="none" stroke={t.c} strokeWidth="1.8" strokeLinecap="round" strokeOpacity="0.6" strokeDasharray="1 4" vectorEffect="non-scaling-stroke" />
+                            <circle cx={t.x} cy={t.y} r="5" fill={t.c} stroke={D.panelBg} strokeWidth="2" />
+                        </g>
+                    ))}
+                </svg>
+            </div>
+        </div>
+    );
+}
+
+// Technical Screens: the pattern screens as a tile grid that fills the panel.
+function ScreensPreviewVisual({ D, tint }) {
+    const names = ["Trend Template", "VCP", "High Tight Flag", "Tight Base", "50DMA Pullback", "RS Leaders"];
+    return (
+        <div className="sd-xp-panel">
+            <PromoPanelHead D={D} label="Pattern screens" />
+            <div className="sd-xp-fill" style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gridAutoRows: "1fr", gap: 6 }}>
+                {names.map(n => (
+                    <div key={n} style={{ display: "flex", alignItems: "center", gap: 7, padding: "0 9px", minHeight: 30, borderRadius: 8, background: D.panelBg, border: `1px solid ${D.panelBorder}`, minWidth: 0 }}>
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={tint} strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flex: "0 0 auto" }}><path d="M5 12l5 5L20 7" /></svg>
+                        <span style={{ fontSize: 12, fontWeight: 600, color: D.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{n}</span>
+                    </div>
+                ))}
+            </div>
+        </div>
+    );
+}
+
+// Learn, Journal, FII / DII Flows, Watchlist, Announcements, Sector Rotation and Technical Screens
+// share one swipeable row (same carousel as the cards above): two per view on
+// desktop with the next card peeking in, one per view on compact screens.
+const ExploreCards = React.memo(function ExploreCards({ D, isCompact, onNavigate, userToken, onLogin }) {
     const learnTint = D.accent || "#1e3a5f";
     const journalTint = D.pos || "#0e7a53";
+    const watchTint = D.isDark ? "#a78bfa" : "#6d28d9";
+    const annTint = D.isDark ? "#fb923c" : "#c2410c";
+    const rotTint = D.isDark ? "#22d3ee" : "#0e7490";
+    const screenTint = D.isDark ? "#818cf8" : "#4338ca";
+    const flowTint = D.isDark ? "#2dd4bf" : "#0f766e";
     const iconProps = { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" };
+    const items = useMemo(() => [
+        {
+            key: "learn",
+            label: "Learn",
+            node: (
+                <ExplorePromoCard
+                    D={D}
+                    isCompact={isCompact}
+                    tint={learnTint}
+                    eyebrow="Learn"
+                    icon={<svg {...iconProps}><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" /><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" /></svg>}
+                    title="Learn to read the business and the chart"
+                    blurb="Bite-sized lessons from financial statements to stage analysis and CAN SLIM, built for beginners."
+                    chips={["P&L", "Balance sheet", "Cash flow", "Stage analysis", "CAN SLIM"]}
+                    cta="Start learning"
+                    onOpen={() => onNavigate && onNavigate("learn")}
+                >
+                    <LearnPathVisual D={D} tint={learnTint} />
+                </ExplorePromoCard>
+            ),
+        },
+        {
+            key: "journal",
+            label: "Journal",
+            node: (
+                <ExplorePromoCard
+                    D={D}
+                    isCompact={isCompact}
+                    tint={journalTint}
+                    eyebrow="Journal"
+                    icon={<svg {...iconProps}><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>}
+                    title="Find your edge, one trade at a time"
+                    blurb="Log every trade and see what really works: win rate, expectancy, FY capital gains, XIRR and dividends."
+                    chips={["Trade log", "Analytics", "Capital gains", "Funds & XIRR", "Dividends"]}
+                    cta="Open Journal"
+                    onOpen={() => onNavigate && onNavigate("tradevault", "dashboard")}
+                >
+                    <JournalPreviewVisual D={D} tint={journalTint} />
+                </ExplorePromoCard>
+            ),
+        },
+        {
+            key: "fii-dii",
+            label: "FII / DII Flows",
+            node: (
+                <ExplorePromoCard
+                    D={D}
+                    isCompact={isCompact}
+                    tint={flowTint}
+                    eyebrow="FII / DII Flows"
+                    icon={<svg {...iconProps}><path d="M7 4v16" /><path d="M3 8l4-4 4 4" /><path d="M17 20V4" /><path d="M13 16l4 4 4-4" /></svg>}
+                    title="Follow the institutional money"
+                    blurb="Daily FII and DII cash flows with 20-day trends, a monthly flow map and FII positioning in index futures."
+                    chips={["Daily net", "20D rolling", "Monthly map", "DII cover", "F&O positioning"]}
+                    cta="Open Flow Desk"
+                    onOpen={() => onNavigate && onNavigate("financial", "fiidii")}
+                >
+                    <FiiDiiPreviewVisual D={D} tint={flowTint} />
+                </ExplorePromoCard>
+            ),
+        },
+        {
+            key: "watchlist",
+            label: "Watchlist",
+            node: (
+                <ExplorePromoCard
+                    D={D}
+                    isCompact={isCompact}
+                    tint={watchTint}
+                    eyebrow="Watchlist"
+                    icon={<svg {...iconProps}><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z" /><circle cx="12" cy="12" r="3" /></svg>}
+                    title="Keep every setup in one place"
+                    blurb="Save the stocks you track into lists, with relative strength, stage, returns and volume side by side."
+                    chips={["Saved lists", "RS rating", "Stage", "52W high", "Rel. volume"]}
+                    cta="Open Watchlist"
+                    onOpen={() => onNavigate && onNavigate("watchlist")}
+                >
+                    <WatchlistPreviewVisual D={D} tint={watchTint} />
+                </ExplorePromoCard>
+            ),
+        },
+        {
+            key: "announcements",
+            label: "Announcements",
+            node: (
+                <ExplorePromoCard
+                    D={D}
+                    isCompact={isCompact}
+                    tint={annTint}
+                    eyebrow="Announcements"
+                    icon={<svg {...iconProps}><path d="M4 11v2a1 1 0 0 0 1 1h2l5 4V6L7 10H5a1 1 0 0 0-1 1z" /><path d="M16 9a4 4 0 0 1 0 6" /><path d="M18.5 6.5a8 8 0 0 1 0 11" /></svg>}
+                    title="Never miss a filing"
+                    blurb="NSE and BSE corporate filings as they land: results, board meetings, dividends and order wins."
+                    chips={["Results", "Board meetings", "Dividends", "Orders", "Presentations"]}
+                    cta="View announcements"
+                    onOpen={() => onNavigate && onNavigate("financial", "announcements")}
+                >
+                    <AnnouncementsPreviewVisual D={D} tint={annTint} />
+                </ExplorePromoCard>
+            ),
+        },
+        {
+            key: "sector-rotation",
+            label: "Sector Rotation",
+            node: (
+                <ExplorePromoCard
+                    D={D}
+                    isCompact={isCompact}
+                    tint={rotTint}
+                    eyebrow="Sector Rotation"
+                    icon={<svg {...iconProps}><path d="M21 12a9 9 0 1 1-3-6.7" /><polyline points="21 3 21 9 15 9" /></svg>}
+                    title="See where the money is moving"
+                    blurb="A relative rotation graph of which sectors are leading, improving, weakening or lagging the market."
+                    chips={["Leading", "Improving", "Weakening", "Lagging"]}
+                    cta="Open Sector Rotation"
+                    onOpen={() => onNavigate && onNavigate("technical", "rotation")}
+                >
+                    <RotationPreviewVisual D={D} tint={rotTint} />
+                </ExplorePromoCard>
+            ),
+        },
+        {
+            key: "technical-screens",
+            label: "Technical Screens",
+            node: (
+                <ExplorePromoCard
+                    D={D}
+                    isCompact={isCompact}
+                    tint={screenTint}
+                    eyebrow="Technical Screens"
+                    icon={<svg {...iconProps}><path d="M3 4h18l-7 8.5V19l-4 2v-8.5z" /></svg>}
+                    title="Find leaders before the crowd"
+                    blurb="Trend template and classic pattern screens that surface breakouts, tight bases and pullbacks in strong stocks."
+                    chips={["Trend Template", "VCP", "High Tight Flag", "Tight Base", "Pullbacks"]}
+                    cta="Open Screens"
+                    onOpen={() => (userToken ? onNavigate && onNavigate("technical", "screens") : onLogin && onLogin())}
+                >
+                    <ScreensPreviewVisual D={D} tint={screenTint} />
+                </ExplorePromoCard>
+            ),
+        },
+    ], [D, isCompact, onNavigate, userToken, onLogin, learnTint, journalTint, flowTint, watchTint, annTint, rotTint, screenTint]);
     return (
-        <div style={{
-            minWidth: 0,
-            marginTop: isCompact ? 14 : 18,
-            display: isCompact ? "flex" : "grid",
-            flexDirection: isCompact ? "column" : undefined,
-            gridTemplateColumns: isCompact ? undefined : "minmax(0, 1fr) minmax(0, 1fr)",
-            gap: isCompact ? 14 : 18,
-            alignItems: "stretch",
-        }}>
-            <ExplorePromoCard
+        <div style={{ minWidth: 0, marginTop: isCompact ? 14 : 18 }}>
+            <style>{EXPLORE_CSS}</style>
+            <HeroDesktopCarousel
                 D={D}
-                isCompact={isCompact}
-                tint={learnTint}
-                eyebrow="Learn"
-                icon={<svg {...iconProps}><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" /><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" /></svg>}
-                title="Learn to read the business and the chart"
-                blurb="Step-by-step lessons that take you from financial statements to Weinstein stage analysis and O'Neil's CAN SLIM, written for complete beginners."
-                chips={["P&L", "Balance sheet", "Cash flow", "Stage analysis", "CAN SLIM"]}
-                cta="Start learning"
-                onOpen={() => onNavigate && onNavigate("learn")}
-            >
-                <LearnPathVisual D={D} tint={learnTint} />
-            </ExplorePromoCard>
-            <ExplorePromoCard
-                D={D}
-                isCompact={isCompact}
-                tint={journalTint}
-                eyebrow="Journal"
-                icon={<svg {...iconProps}><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>}
-                title="Find your edge, one trade at a time"
-                blurb="Log every trade, then see what is really working: win rate, expectancy, capital gains by Indian financial year, XIRR and dividends in one place."
-                chips={["Trade log", "Analytics", "Capital gains", "Funds & XIRR", "Dividends"]}
-                cta="Open Journal"
-                onOpen={() => onNavigate && onNavigate("tradevault", "dashboard")}
-            >
-                <JournalPreviewVisual D={D} tint={journalTint} />
-            </ExplorePromoCard>
+                items={items}
+                cardMin={isCompact ? 300 : 540}
+                maxPerView={isCompact ? 1 : 2}
+                gap={isCompact ? 12 : 16}
+                peek={isCompact ? 0.1 : 0.2}
+                fadeBg={D.shellBg}
+                ariaLabel="Learn, journal, FII / DII flows, watchlist, announcements, sector rotation and technical screens"
+            />
         </div>
     );
 });
@@ -6375,10 +6713,10 @@ export default function StockDashboard({ T, userToken, onLogin, onNavigate }) {
                 {error && (
                     <div style={{
                         display: "flex", alignItems: "flex-start", gap: 10,
-                        padding: "12px 16px", marginBottom: 16, borderRadius: 14,
+                        padding: "12px 16px", marginBottom: 16, borderRadius: 10,
                         background: D.negSoft,
                         border: `1px solid ${withAlpha(D.neg || "#ef4444", 0.22)}`,
-                        fontSize: 16.5, color: D.negText || D.neg,
+                        fontSize: 15, color: D.negText || D.neg,
                         boxShadow: D.shadowMd,
                     }}>
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
@@ -6390,7 +6728,7 @@ export default function StockDashboard({ T, userToken, onLogin, onNavigate }) {
                         <span style={{ flex: 1 }}>{String(error || "")}</span>
                         <button onClick={() => setError(null)} style={{
                             background: "none", border: "none", cursor: "pointer",
-                            color: "inherit", fontSize: 18, lineHeight: 1, padding: 0,
+                            color: "inherit", fontSize: 20, lineHeight: 1, padding: 0,
                         }}>x</button>
                     </div>
                 )}
@@ -6427,8 +6765,10 @@ export default function StockDashboard({ T, userToken, onLogin, onNavigate }) {
                     <SectionCard T={D} style={{ marginBottom: 0, minWidth: 0 }}>
                         <CardHeader
                             T={D}
+                            icon="movers"
                             title="Market Movers"
                             count={currentMoversData.length}
+                            subtitle="Biggest moves and volume spikes on NSE"
                         />
                         <TabBar T={D} style={{ marginBottom: 16, flexWrap: "wrap" }}>
                             <TabButton T={D} active={activeMoversTab === "gainers"} label={isCompact ? "Gainers" : "Top Gainers"} count={gainers.length} onClick={() => setActiveMoversTab("gainers")} hideCount={isCompact} />
@@ -6438,8 +6778,8 @@ export default function StockDashboard({ T, userToken, onLogin, onNavigate }) {
                             <TabButton T={D} active={activeMoversTab === "volume_shockers"} label={isCompact ? "Vol Shockers" : "Volume Shockers"} count={volumeShockers.length} onClick={() => setActiveMoversTab("volume_shockers")} hideCount={isCompact} />
                         </TabBar>
         {activeMoversTab === "volume_shockers"
-            ? <VolumeShockersTable key="volume_shockers" T={D} data={volumeShockers} loading={loadingVolumeShockers} isCompact={isCompact} tableMaxHeight={isCompact ? DEFAULT_TABLE_MAX_HEIGHT : MOVERS_DESKTOP_TABLE_MAX_HEIGHT} hasMore={volumeShockersHasMore} loadingMore={loadingMoreVolumeShockers} onLoadMore={loadMoreVolumeShockers} />
-            : <MoversTable T={D} data={currentMoversData} loading={loadingMovers} type={activeMoversTab} isCompact={isCompact} tableMaxHeight={isCompact ? DEFAULT_TABLE_MAX_HEIGHT : MOVERS_DESKTOP_TABLE_MAX_HEIGHT} hasMore={moversHasMore} loadingMore={loadingMoreMovers} onLoadMore={loadMoreMovers} />
+            ? <VolumeShockersTable key="volume_shockers" T={D} data={volumeShockers} loading={loadingVolumeShockers} isCompact={isCompact} maxRows={isCompact ? MOVERS_VISIBLE_ROWS_COMPACT : MOVERS_VISIBLE_ROWS} hasMore={volumeShockersHasMore} loadingMore={loadingMoreVolumeShockers} onLoadMore={loadMoreVolumeShockers} />
+            : <MoversTable T={D} data={currentMoversData} loading={loadingMovers} type={activeMoversTab} isCompact={isCompact} maxRows={isCompact ? MOVERS_VISIBLE_ROWS_COMPACT : MOVERS_VISIBLE_ROWS} hasMore={moversHasMore} loadingMore={loadingMoreMovers} onLoadMore={loadMoreMovers} />
         }
                     </SectionCard>
 
@@ -6459,8 +6799,8 @@ export default function StockDashboard({ T, userToken, onLogin, onNavigate }) {
                 </div>
                 </LeadershipPanel>
 
-                {/* ── LEARN + JOURNAL PROMO CARDS ─────────────────────────────────── */}
-                <ExploreCards D={D} isCompact={isCompact} onNavigate={onNavigate} />
+                {/* ── LEARN / JOURNAL / WATCHLIST / ANNOUNCEMENTS / ROTATION / SCREENS PROMO CARDS ─────────────────────────────────── */}
+                <ExploreCards D={D} isCompact={isCompact} onNavigate={onNavigate} userToken={userToken} onLogin={onLogin} />
 
                 <style>{`
                 .stock-dashboard-shell * {
@@ -6468,7 +6808,7 @@ export default function StockDashboard({ T, userToken, onLogin, onNavigate }) {
                 }
                 .stock-dashboard-shell {
                     font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
-                    font-size: 14px;
+                    font-size: 13px;
                     line-height: 1.5;
                     color: ${D.text};
                     -webkit-font-smoothing: antialiased;
@@ -6492,11 +6832,24 @@ export default function StockDashboard({ T, userToken, onLogin, onNavigate }) {
                     background: transparent;
                 }
                 @media (max-width: 480px) {
-                    .stock-dashboard-shell .sd-card { padding: 16px 14px !important; border-radius: 13px !important; }
+                    .stock-dashboard-shell .sd-card { padding: 16px 14px !important; border-radius: 10px !important; }
                     .stock-dashboard-shell .sd-card-title { font-size: 15px !important; }
                     .stock-dashboard-shell .sd-tab { padding: 7px 11px !important; font-size: 13px !important; }
                 }
                 .stock-dashboard-shell .sd-sector-track { scrollbar-width: none; }
+                .sd-pt { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
+                .sd-pt tbody tr { cursor: pointer; }
+                .sd-pt tbody td { transition: background .12s ease; }
+                .sd-pt tbody tr:hover td { background: var(--pt-hover); }
+                .sd-pt tbody tr:last-child td { border-bottom: none !important; }
+                .sd-pt th.sortable { cursor: pointer; user-select: none; transition: color .15s ease; }
+                .sd-pt th.sortable:hover { color: var(--pt-text) !important; }
+                .sd-pt th.sortable:hover svg { opacity: 1; }
+                .sd-card-action { transition: background .15s ease, border-color .15s ease; }
+                .sd-card-action:hover:not(:disabled) { background: var(--ca-hover) !important; }
+                .sd-card-action-ico { transition: transform .18s ease; }
+                .sd-card-action:hover:not(:disabled) .sd-card-action-ico { transform: translateX(2px); }
+                @media (prefers-reduced-motion: reduce) { .sd-pt tbody td, .sd-card-action, .sd-card-action-ico { transition: none; } }
                 .stock-dashboard-shell .sd-sector-track::-webkit-scrollbar { display: none; }
                 @keyframes sdFadeIn {
                     from { opacity: 0; transform: translateY(6px); }
@@ -6515,31 +6868,13 @@ export default function StockDashboard({ T, userToken, onLogin, onNavigate }) {
 StockDashboard.warmStockDashboardCaches = warmStockDashboardCaches;
 
 function LoadMoreRowsButton({ T, visibleCount, totalCount, hasMore = false, loading = false, onLoadMore }) {
-    if (visibleCount >= totalCount && !hasMore) return null;
-    const remaining = Math.max(totalCount - visibleCount, 0);
-    const step = Math.min(MOVERS_LOAD_MORE_ROWS, remaining || MOVERS_LOAD_MORE_ROWS);
+    const canMore = visibleCount < totalCount || hasMore;
+    const meta = totalCount > visibleCount ? `Showing ${visibleCount} of ${totalCount}` : `Showing ${visibleCount}`;
     return (
-        <div style={{ display: "flex", justifyContent: "center", paddingTop: 12 }}>
-            <button
-                type="button"
-                onClick={onLoadMore}
-                disabled={loading}
-                style={{
-                    padding: "8px 14px",
-                    borderRadius: 999,
-                    border: `1px solid ${T.panelBorder}`,
-                    background: T.pillBg,
-                    color: T.text,
-                    fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
-                    fontSize: 14.5,
-                    fontWeight: 700,
-                    cursor: "pointer",
-                    boxShadow: T.isDark ? "none" : "0 4px 12px rgba(15,23,42,0.06)",
-                    opacity: loading ? 0.65 : 1,
-                }}
-            >
-                {loading ? "Loading..." : "Show more"}
-            </button>
-        </div>
+        <CardFooter T={T} meta={meta}>
+            {canMore && (
+                <CardActionButton T={T} label={loading ? "Loading\u2026" : "Show more"} icon="down" disabled={loading} onClick={onLoadMore} />
+            )}
+        </CardFooter>
     );
 }

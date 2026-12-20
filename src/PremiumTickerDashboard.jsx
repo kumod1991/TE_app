@@ -1,35 +1,29 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 // ─── SUPABASE CONFIG ──────────────────────────────────────────────────────────
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY;
-// ─── DESIGN TOKEN BUILDER (mirrors WatchlistDashboard + StockDashboard T.*) ──
-//  buildDashboardTheme(T) → enhanced T object with panelBg, shellBg, pillBg, etc.
-//  Fonts: 'DM Sans' (UI), 'DM Mono' (numbers/tickers), 'IBM Plex Mono' (data)
+
+// ─── TYPOGRAPHY (matches rest of TradeEdge: IBM Plex, numerics in Mono) ──────
+const SANS = "'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+const MONO = "'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace";
+
+// ─── COLOUR HELPERS ───────────────────────────────────────────────────────────
 function hexToRgb(hex) {
     if (!hex || typeof hex !== "string") return null;
     const value = hex.trim().replace("#", "");
-    const normalized = value.length === 3
-        ? value.split("").map(ch => ch + ch).join("")
-        : value;
+    const normalized = value.length === 3 ? value.split("").map(ch => ch + ch).join("") : value;
     if (!/^[0-9a-fA-F]{6}$/.test(normalized)) return null;
     const num = parseInt(normalized, 16);
     return { r: (num >> 16) & 255, g: (num >> 8) & 255, b: num & 255 };
 }
-
 function withAlpha(color, alpha) {
     if (!color) return `rgba(15, 23, 42, ${alpha})`;
-    if (color.startsWith("rgba")) {
-        return color.replace(/rgba\(([^,]+),([^,]+),([^,]+),[^)]+\)/, `rgba($1,$2,$3,${alpha})`);
-    }
-    if (color.startsWith("rgb(")) {
-        return color.replace("rgb(", "rgba(").replace(")", `, ${alpha})`);
-    }
+    if (color.startsWith("rgba")) return color.replace(/rgba\(([^,]+),([^,]+),([^,]+),[^)]+\)/, `rgba($1,$2,$3,${alpha})`);
+    if (color.startsWith("rgb(")) return color.replace("rgb(", "rgba(").replace(")", `, ${alpha})`);
     const rgb = hexToRgb(color);
-    if (rgb) return `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${alpha})`;
-    return color;
+    return rgb ? `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${alpha})` : color;
 }
-
 function luminance(color) {
     const rgb = hexToRgb(color);
     if (!rgb) return 1;
@@ -37,66 +31,45 @@ function luminance(color) {
     return 0.2126 * ch(rgb.r) + 0.7152 * ch(rgb.g) + 0.0722 * ch(rgb.b);
 }
 
+// Token-driven theme. No glass / blur: flat surfaces, hairline borders, soft shadow.
+// Key names panelBorder / subtext / isDark are kept because MarkdownLite reads them.
 function buildDashboardTheme(T = {}) {
-    const bg      = T.bg      || "#f4f7fb";
-    const isDark  = luminance(bg) < 0.35;
-    const accent  = T.accent  || (isDark ? "#7dd3fc" : "#2563eb");
-    const accentAlt = T.pos   || "#10b981";
-    const surface = T.surface || (isDark ? "#111827" : "#ffffff");
-    const card    = T.card    || surface;
-    const text    = T.text    || (isDark ? "#f8fafc" : "#0f172a");
-    const muted   = T.muted   || (isDark ? "#94a3b8" : "#64748b");
+    const bg = T.bg || "#f4f6f9";
+    const isDark = luminance(bg) < 0.35;
+    const card = T.card || T.surface || (isDark ? "#101a2c" : "#ffffff");
+    const text = T.text || (isDark ? "#f1f5f9" : "#0f172a");
+    const muted = T.muted || (isDark ? "#94a3b8" : "#64748b");
     const subtext = T.subtext || muted;
-    const border  = T.border  || (isDark ? "rgba(148,163,184,0.18)" : "rgba(15,23,42,0.09)");
-    const pos     = T.pos     || (isDark ? "#34d399" : "#10b981");
-    const neg     = T.neg     || (isDark ? "#f87171" : "#ef4444");
-    const green   = T.green   || pos;
-
+    const border = T.border || (isDark ? "rgba(148,163,184,0.18)" : "rgba(15,23,42,0.09)");
+    const accent = T.accent || (isDark ? "#7dd3fc" : "#2563eb");
     return {
-        ...T,
-        bg, card, surface, text, muted, subtext, border, accent, isDark, pos, neg, green,
-        // Panel / Shell
-        panelBg: isDark
-            ? `linear-gradient(180deg, ${withAlpha(card, 0.98)} 0%, ${withAlpha("#020617", 0.9)} 100%)`
-            : `linear-gradient(180deg, ${withAlpha(card, 0.98)} 0%, ${withAlpha("#f8fafc", 0.98)} 100%)`,
-        shellBg: isDark
-            ? `radial-gradient(circle at top left, ${withAlpha(accent, 0.18)} 0%, transparent 34%), radial-gradient(circle at top right, ${withAlpha(accentAlt, 0.14)} 0%, transparent 28%), ${bg}`
-            : `radial-gradient(circle at top left, ${withAlpha(accent, 0.12)} 0%, transparent 34%), radial-gradient(circle at top right, ${withAlpha(accentAlt, 0.1)} 0%, transparent 30%), linear-gradient(180deg, #f8fbff 0%, ${bg} 100%)`,
-        // Borders & fills
-        panelBorder: isDark ? withAlpha("#cbd5e1", 0.14) : withAlpha("#0f172a", 0.08),
-        insetBorder: isDark ? withAlpha("#ffffff", 0.08) : withAlpha("#ffffff", 0.8),
-        softFill:    isDark ? withAlpha("#94a3b8", 0.10) : withAlpha("#e2e8f0", 0.70),
-        hover:       isDark ? withAlpha(accent, 0.09) : withAlpha(accent, 0.06),
-        tableHeadBg: isDark ? withAlpha("#0f172a", 0.76) : withAlpha("#f8fafc", 0.92),
-        // Shadows
-        shadowLg: isDark ? "0 24px 60px rgba(2, 6, 23, 0.45)" : "0 24px 60px rgba(15, 23, 42, 0.10)",
-        shadowMd: isDark ? "0 14px 34px rgba(2, 6, 23, 0.34)" : "0 14px 34px rgba(15, 23, 42, 0.08)",
-        // Pills / tabs
-        ring:       withAlpha(accent, isDark ? 0.32 : 0.18),
-        pillBg:     isDark ? withAlpha("#0f172a", 0.72) : withAlpha("#ffffff", 0.8),
-        pillBorder: isDark ? withAlpha("#cbd5e1", 0.12) : withAlpha("#0f172a", 0.08),
-        // Positive / negative fills
-        posSoft: withAlpha(pos, isDark ? 0.14 : 0.10),
-        negSoft: withAlpha(neg, isDark ? 0.14 : 0.08),
+        ...T, bg, card, text, muted, subtext, border, accent, isDark,
+        panelBorder: border,
+        soft: isDark ? "rgba(148,163,184,0.08)" : "rgba(15,23,42,0.035)",
+        hover: isDark ? "rgba(148,163,184,0.10)" : "rgba(15,23,42,0.045)",
+        shadow: isDark ? "0 1px 2px rgba(0,0,0,0.30), 0 10px 28px -12px rgba(0,0,0,0.45)" : "0 1px 2px rgba(15,23,42,0.04), 0 10px 28px -14px rgba(15,23,42,0.12)",
+        ring: withAlpha(accent, isDark ? 0.38 : 0.25),
     };
 }
 
-// ─── SHARED COLOUR PALETTE (mirrors WatchlistDashboard screen pill colours) ──
+// Status palette (good / ok / weak) + chart palette
 function buildColorPalette(isDark) {
     return {
-        blue:   isDark ? "#60a5fa" : "#2563eb",
+        blue: isDark ? "#60a5fa" : "#2563eb",
         purple: isDark ? "#a78bfa" : "#7c3aed",
-        green:  isDark ? "#34d399" : "#059669",
-        amber:  isDark ? "#fbbf24" : "#d97706",
-        rose:   isDark ? "#fb7185" : "#e11d48",
-        cyan:   isDark ? "#22d3ee" : "#0891b2",
+        green: isDark ? "#34d399" : "#059669",
+        amber: isDark ? "#fbbf24" : "#d97706",
+        rose: isDark ? "#fb7185" : "#e11d48",
+        cyan: isDark ? "#22d3ee" : "#0891b2",
         indigo: isDark ? "#818cf8" : "#4f46e5",
     };
 }
+const statusColor = (C, s) => s === "good" ? C.green : s === "ok" ? C.amber : s === "weak" ? C.rose : "#94a3b8";
+const statusWord = s => s === "good" ? "Strong" : s === "ok" ? "Fair" : s === "weak" ? "Weak" : "n/a";
 
 // ─── MATH HELPERS ─────────────────────────────────────────────────────────────
 const CR = 1e7;
-function n(v) { return v != null && !isNaN(Number(v)) ? Number(v) : null; }
+function n(v) { return v != null && v !== "" && !isNaN(Number(v)) ? Number(v) : null; }
 function ratio(a, b, d = 2) { return n(a) != null && n(b) != null && Number(b) !== 0 ? Number((Number(a) / Number(b)).toFixed(d)) : null; }
 function pct(a, b, d = 2) { return n(a) != null && n(b) != null && Number(b) !== 0 ? Number((((Number(a) / Number(b)) * 100)).toFixed(d)) : null; }
 function growth(curr, prev, d = 1) {
@@ -105,11 +78,11 @@ function growth(curr, prev, d = 1) {
         : null;
 }
 function fmt(v, kind = "pct", d = 2) {
-    if (v == null) return "--";
+    if (v == null || isNaN(Number(v))) return "--";
     if (kind === "pct") return `${Number(v).toFixed(d)}%`;
-    if (kind === "x")   return `${Number(v).toFixed(d)}x`;
+    if (kind === "x") return `${Number(v).toFixed(d)}x`;
     if (kind === "days") return `${Number(v).toFixed(1)}d`;
-    if (kind === "cr")  return `${Math.round(Number(v)).toLocaleString("en-IN")} Cr`;
+    if (kind === "cr") return `${Math.round(Number(v)).toLocaleString("en-IN")} Cr`;
     return Number(v).toFixed(d);
 }
 function ebitdaOf(row) {
@@ -118,8 +91,63 @@ function ebitdaOf(row) {
     if (row.EBIT != null && row.Depreciation != null) return Number(row.EBIT) + Number(row.Depreciation);
     return null;
 }
+// company_financials already stores figures in ₹ Crore — do NOT rescale
+const toCr = v => (n(v) != null ? Number(v) : null);
+const avg = arr => { const v = arr.filter(x => x != null && !isNaN(x)); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+const sgn = (v, d = 1, suf = "%") => (v == null ? "--" : `${v >= 0 ? "+" : ""}${Number(v).toFixed(d)}${suf}`);
+const inr = (v, d = 2) => (v == null ? "--" : `₹${Number(v).toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d })}`);
+const compact = v => (v == null ? "" : Math.abs(v) >= 1000 ? Math.round(v).toLocaleString("en-IN") : Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(1));
+function cagr(first, last, years) {
+    if (first == null || last == null || first <= 0 || last <= 0 || years <= 0) return null;
+    return (Math.pow(last / first, 1 / years) - 1) * 100;
+}
+const monthYear = p => {
+    if (!p) return "";
+    const d = new Date(String(p).slice(0, 10) + "T00:00:00Z");
+    if (isNaN(d)) return String(p).slice(0, 7);
+    return d.toLocaleString("en-US", { month: "short", timeZone: "UTC" }) + " " + String(d.getUTCFullYear()).slice(2);
+};
 
-// ─── VIEWPORT HOOK (matches WatchlistDashboard + StockDashboard pattern) ─────
+// Piecewise-linear 0-100 score. (lo, mid, hi): lo → 0, mid → 60, hi → 100.
+// Pass lo > hi for "lower is better" metrics (e.g. debt/equity).
+function scoreBand(v, lo, mid, hi) {
+    if (v == null || isNaN(v)) return null;
+    const f = lo > hi ? -1 : 1;
+    const x = v * f, a = lo * f, b = mid * f, c = hi * f;
+    if (x <= a) return 0;
+    if (x >= c) return 100;
+    return x <= b ? ((x - a) / (b - a)) * 60 : 60 + ((x - b) / (c - b)) * 40;
+}
+const statusOf = s => (s == null ? "na" : s >= 70 ? "good" : s >= 45 ? "ok" : "weak");
+
+// ─── TECHNICALS FROM THE BACKEND SNAPSHOT ─────────────────────────────────────
+// get_ticker_technicals() returns pre-computed indicators (technical_snapshot) plus the last
+// 12 months of [date, close, sma50, sma200]. Nothing is calculated from raw prices in the browser.
+function techFromSnapshot(sn, rows) {
+    if (!sn || !rows || rows.length < 30) return null;
+    const L = rows.length - 1;
+    const cl = rows.map(r => r.close), s50 = rows.map(r => r.sma50), s200 = rows.map(r => r.sma200);
+    const num = k => n(sn[k]);
+    // 50/200-DMA crossovers inside the chart window (markers only; the latest cross comes from the snapshot)
+    const crosses = [];
+    for (let i = 1; i <= L; i++) {
+        if (s50[i] == null || s200[i] == null || s50[i - 1] == null || s200[i - 1] == null) continue;
+        const a = s50[i - 1] - s200[i - 1], b = s50[i] - s200[i];
+        if (a <= 0 && b > 0) crosses.push({ i, type: "golden" });
+        else if (a >= 0 && b < 0) crosses.push({ i, type: "death" });
+    }
+    return {
+        L, price: num("close") ?? cl[L], dates: rows.map(r => r.date), cl, s50, s200,
+        sma: { 20: num("sma20"), 50: num("sma50"), 150: num("sma150"), 200: num("sma200") },
+        slope200: num("slope200"), rsi: num("rsi"), rsi5: num("rsi5"),
+        macd: num("macd"), macdSig: num("macd_sig"), hist: num("hist"), histPrev: num("hist_prev"),
+        relVol: num("rel_vol"), acc: num("acc"), avgMove: num("avg_move"),
+        hi52: num("hi52"), lo52: num("lo52"), dayChg: num("day_chg"), ret3m: num("ret_3m"), ret6m: num("ret_6m"),
+        crosses, lastCross: sn.cross_type ? { type: sn.cross_type, ago: Number(sn.cross_ago) } : null,
+    };
+}
+
+// ─── HOOKS ────────────────────────────────────────────────────────────────────
 function useViewportFlags() {
     const getWidth = () => (typeof window === "undefined" ? 1440 : window.innerWidth);
     const [width, setWidth] = useState(getWidth);
@@ -128,493 +156,682 @@ function useViewportFlags() {
         let raf = null;
         const onResize = () => {
             if (raf != null) return;
-            raf = requestAnimationFrame(() => {
-                raf = null;
-                setWidth(window.innerWidth);
-            });
+            raf = requestAnimationFrame(() => { raf = null; setWidth(window.innerWidth); });
         };
         window.addEventListener("resize", onResize);
-        return () => {
-            window.removeEventListener("resize", onResize);
-            if (raf != null) cancelAnimationFrame(raf);
-        };
+        return () => { window.removeEventListener("resize", onResize); if (raf != null) cancelAnimationFrame(raf); };
     }, []);
-    return { width, isPhone: width <= 640, isTablet: width > 640 && width <= 1080, isCompact: width < 768 };
+    return { width, isPhone: width <= 640, isTablet: width > 640 && width <= 1080 };
 }
 
-// ─── LIGHTWEIGHT CHARTS SPARKLINE ─────────────────────────────────────────────
-const LW_CDN = "https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js";
-let lwLoaded = false, lwCallbacks = [];
-function ensureLightweightCharts(cb) {
-    if (typeof window === "undefined") return;
-    if (window.LightweightCharts) { cb(); return; }
-    if (lwLoaded) { lwCallbacks.push(cb); return; }
-    lwLoaded = true; lwCallbacks.push(cb);
-    const script = document.createElement("script");
-    script.src = LW_CDN;
-    script.onload = () => { lwCallbacks.forEach(fn => fn()); lwCallbacks = []; };
-    document.head.appendChild(script);
-}
-function hexToRgba(hex, alpha) {
-    const h = hex.replace("#", "");
-    const r = parseInt(h.length === 3 ? h[0]+h[0] : h.slice(0,2), 16);
-    const g = parseInt(h.length === 3 ? h[1]+h[1] : h.slice(2,4), 16);
-    const b = parseInt(h.length === 3 ? h[2]+h[2] : h.slice(4,6), 16);
-    return `rgba(${r},${g},${b},${alpha})`;
-}
-
-function Sparkline({ values, color, height = 70 }) {
-    const wrapRef = useRef(null);
-    const containerRef = useRef(null);
-    const chartRef = useRef(null);
-    const tooltipRef = useRef(null);
-    const [ready, setReady] = useState(!!window?.LightweightCharts);
-    const data = useMemo(() => {
-        const valid = (values || []).filter(v => v != null && !isNaN(v));
-        return valid.map((v, i) => ({ time: i + 1, value: Number(v) }));
-    }, [values]);
-    useEffect(() => { if (ready) return; ensureLightweightCharts(() => setReady(true)); }, [ready]);
+function useMeasure() {
+    const ref = useRef(null);
+    const [w, setW] = useState(0);
     useLayoutEffect(() => {
-        if (!ready || !containerRef.current || data.length < 2) return;
-        const LC = window.LightweightCharts;
-        const el = containerRef.current;
-        const parentEl = wrapRef.current;
-        const w = (parentEl ? parentEl.getBoundingClientRect().width : 0) || el.clientWidth || 240;
-        const chart = LC.createChart(el, {
-            width: Math.floor(w), height,
-            layout: { background: { type: "solid", color: "transparent" }, textColor: "transparent", attributionLogo: false },
-            grid: { vertLines: { visible: false }, horzLines: { visible: false } },
-            crosshair: { vertLine: { visible: true, width: 1, color: hexToRgba(color, 0.4), style: 1, labelVisible: false }, horzLine: { visible: false, labelVisible: false } },
-            rightPriceScale: { visible: false }, leftPriceScale: { visible: false },
-            timeScale: { visible: false, borderVisible: false },
-            handleScroll: false, handleScale: false,
+        const el = ref.current;
+        if (!el) return;
+        setW(el.clientWidth);
+        if (typeof ResizeObserver === "undefined") return;
+        const ro = new ResizeObserver(es => {
+            const cw = Math.floor(es[0].contentRect.width);
+            setW(p => (p === cw ? p : cw));
         });
-        const series = chart.addAreaSeries({
-            lineColor: color, lineWidth: 2,
-            topColor: hexToRgba(color, 0.18), bottomColor: hexToRgba(color, 0.00),
-            priceLineVisible: false, lastValueVisible: false,
-            crosshairMarkerVisible: true, crosshairMarkerRadius: 4,
-            crosshairMarkerBorderColor: color, crosshairMarkerBackgroundColor: "#ffffff", crosshairMarkerBorderWidth: 2,
-        });
-        series.setData(data);
-        chart.timeScale().fitContent();
-        chart.subscribeCrosshairMove(param => {
-            const tooltip = tooltipRef.current;
-            if (!tooltip) return;
-            if (!param.point || !param.seriesData?.size) { tooltip.style.display = "none"; return; }
-            const point = param.seriesData.get(series);
-            if (!point) { tooltip.style.display = "none"; return; }
-            tooltip.style.display = "block";
-            tooltip.textContent = point.value.toFixed(2);
-            const tooltipLeft = Math.max(0, Math.min(param.point.x, w - 80));
-            tooltip.style.left = `${tooltipLeft}px`;
-            tooltip.style.top = "-32px";
-        });
-        chartRef.current = chart;
-        let ro = null;
-        if (typeof ResizeObserver !== "undefined" && parentEl) {
-            ro = new ResizeObserver(entries => {
-                const entry = entries[0];
-                if (!entry || !chartRef.current) return;
-                const newW = Math.floor(entry.contentRect.width);
-                if (newW > 0) { chartRef.current.applyOptions({ width: newW }); chartRef.current.timeScale().fitContent(); }
-            });
-            ro.observe(parentEl);
-        }
-        return () => { if (ro) ro.disconnect(); chart.remove(); chartRef.current = null; };
-    }, [ready, data, color, height]);
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, []);
+    return [ref, w];
+}
 
-    if (!ready || data.length < 2) {
-        return (
-            <div ref={wrapRef} style={{ position: "relative", width: "100%", minWidth: 0, height }}>
-                <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11, opacity: 0.35, fontFamily: "'DM Sans', sans-serif" }}>
-                    {!ready ? "Loading…" : "No data"}
-                </div>
-            </div>
-        );
-    }
+
+// ─── PRIMITIVES ───────────────────────────────────────────────────────────────
+function Card({ D, children, style = {}, pad = 20, id }) {
     return (
-        <div ref={wrapRef} style={{ position: "relative", width: "100%", minWidth: 0, overflow: "visible", height }}>
-            <div ref={tooltipRef} style={{
-                position: "absolute", display: "none",
-                background: "#000000", color: "#ffffff",
-                padding: "5px 10px", borderRadius: 6, fontSize: 12, fontWeight: 700,
-                pointerEvents: "none", transform: "translateX(-50%)", zIndex: 999,
-                whiteSpace: "nowrap", boxShadow: "0 6px 20px rgba(0,0,0,0.5)",
-                fontFamily: "'DM Mono', monospace",
-                border: "1px solid rgba(255,255,255,0.15)",
-            }} />
-            <div ref={containerRef} style={{ width: "100%", minWidth: 0, overflow: "hidden" }} />
+        <section id={id} style={{
+            background: D.card, border: `1px solid ${D.border}`, borderRadius: 16,
+            boxShadow: D.shadow, padding: pad, minWidth: 0, scrollMarginTop: 64, ...style,
+        }}>{children}</section>
+    );
+}
+
+function CardTitle({ D, kicker, title, sub, right }) {
+    return (
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, marginBottom: 14 }}>
+            <div style={{ minWidth: 0 }}>
+                {kicker && <div style={{ fontSize: 10.5, fontWeight: 600, letterSpacing: ".14em", textTransform: "uppercase", color: D.muted, marginBottom: 5 }}>{kicker}</div>}
+                <div style={{ fontSize: 17, fontWeight: 600, letterSpacing: "-0.015em", color: D.text, lineHeight: 1.25 }}>{title}</div>
+                {sub && <div style={{ fontSize: 12.5, color: D.subtext, marginTop: 4, lineHeight: 1.5 }}>{sub}</div>}
+            </div>
+            {right && <div style={{ flexShrink: 0 }}>{right}</div>}
         </div>
     );
 }
 
-// ─── SECTION CARD (matches StockDashboard SectionCard) ────────────────────────
-function SectionCard({ D, children, style = {} }) {
+function Chip({ color, children, solid = false, style = {} }) {
+    return (
+        <span style={{
+            display: "inline-flex", alignItems: "center", gap: 6, padding: "4px 10px", borderRadius: 999,
+            fontSize: 11.5, fontWeight: 600, whiteSpace: "nowrap", lineHeight: 1.3,
+            color: solid ? "#fff" : color, background: solid ? color : withAlpha(color, 0.12),
+            border: `1px solid ${withAlpha(color, solid ? 0 : 0.28)}`, ...style,
+        }}>{children}</span>
+    );
+}
+
+// ─── SPARKLINE (inline SVG, hover shows value; no external chart lib) ─────────
+function Spark({ values, labels, color, height = 44, fmtVal, strokeW = 1.75, fill = true }) {
+    const gid = useRef("sp" + Math.random().toString(36).slice(2, 9)).current;
+    const [hi, setHi] = useState(null);
+    const pairs = (values || []).map((v, i) => ({ v: n(v), l: labels ? labels[i] : null })).filter(p => p.v != null);
+    if (pairs.length < 2) return <div style={{ height }} />;
+    const vals = pairs.map(p => p.v);
+    const W = 100, pad = 5;
+    const mn = Math.min(...vals), mx = Math.max(...vals), rg = mx - mn || 1;
+    const pts = vals.map((v, i) => [(i / (vals.length - 1)) * W, pad + (1 - (v - mn) / rg) * (height - pad * 2)]);
+    const line = pts.map(p => `${p[0].toFixed(2)},${p[1].toFixed(2)}`).join(" ");
+    const cur = hi != null ? hi : vals.length - 1;
+    const [cx, cy] = pts[cur];
+    const move = clientX => (e) => {
+        const r = e.currentTarget.getBoundingClientRect();
+        if (!r.width) return;
+        const f = (clientX(e) - r.left) / r.width;
+        setHi(Math.max(0, Math.min(vals.length - 1, Math.round(f * (vals.length - 1)))));
+    };
+    return (
+        <div style={{ position: "relative", height }}
+            onMouseMove={move(e => e.clientX)} onTouchMove={move(e => e.touches[0].clientX)}
+            onMouseLeave={() => setHi(null)} onTouchEnd={() => setHi(null)}>
+            <svg viewBox={`0 0 ${W} ${height}`} preserveAspectRatio="none" style={{ width: "100%", height, display: "block", overflow: "visible" }}>
+                <defs>
+                    <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor={color} stopOpacity="0.22" />
+                        <stop offset="100%" stopColor={color} stopOpacity="0" />
+                    </linearGradient>
+                </defs>
+                {fill && <polygon points={`0,${height} ${line} ${W},${height}`} fill={`url(#${gid})`} />}
+                <polyline points={line} fill="none" stroke={color} strokeWidth={strokeW} vectorEffect="non-scaling-stroke" strokeLinejoin="round" strokeLinecap="round" />
+            </svg>
+            <div style={{
+                position: "absolute", left: `${cx}%`, top: cy, width: 8, height: 8, borderRadius: "50%", background: color,
+                transform: "translate(-50%,-50%)", boxShadow: `0 0 0 3px ${withAlpha(color, 0.22)}`, pointerEvents: "none",
+            }} />
+            {hi != null && (
+                <div style={{
+                    position: "absolute", top: -30, left: `${Math.min(Math.max(cx, 14), 86)}%`, transform: "translateX(-50%)",
+                    background: "#0b1220", color: "#fff", padding: "4px 9px", borderRadius: 6, fontSize: 11, fontWeight: 600,
+                    fontFamily: MONO, whiteSpace: "nowrap", pointerEvents: "none", zIndex: 5, boxShadow: "0 6px 18px rgba(0,0,0,0.35)",
+                }}>
+                    {pairs[hi].l ? <span style={{ opacity: 0.65, marginRight: 6 }}>{pairs[hi].l}</span> : null}
+                    {fmtVal ? fmtVal(pairs[hi].v) : Number(pairs[hi].v).toFixed(2)}
+                </div>
+            )}
+        </div>
+    );
+}
+
+// ─── SCORE RING (used on the dark hero) ───────────────────────────────────────
+function ScoreRing({ score, color, size = 124 }) {
+    const r = size / 2 - 9, c = size / 2, circ = 2 * Math.PI * r;
+    const frac = Math.min(Math.max((score || 0) / 100, 0), 1);
+    return (
+        <div style={{ position: "relative", width: size, height: size }}>
+            <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
+                <circle cx={c} cy={c} r={r} fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth="7" />
+                <circle cx={c} cy={c} r={r} fill="none" stroke={color} strokeWidth="7" strokeLinecap="round"
+                    strokeDasharray={`${frac * circ} ${circ}`} transform={`rotate(-90 ${c} ${c})`}
+                    style={{ transition: "stroke-dasharray .9s cubic-bezier(.4,0,.2,1)" }} />
+            </svg>
+            <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center" }}>
+                <div style={{ fontFamily: MONO, fontSize: size * 0.3, fontWeight: 600, color: "#fff", letterSpacing: "-0.03em", lineHeight: 1 }}>{Math.round(score)}</div>
+                <div style={{ fontSize: 10, color: "rgba(255,255,255,0.55)", letterSpacing: ".12em", marginTop: 4 }}>OUT OF 100</div>
+            </div>
+        </div>
+    );
+}
+
+// ─── CHARTS ───────────────────────────────────────────────────────────────────
+function Legend({ series, D }) {
+    return (
+        <div style={{ display: "flex", gap: 14, flexWrap: "wrap", marginBottom: 8 }}>
+            {series.map(s => (
+                <span key={s.name} style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11.5, color: D.subtext, fontWeight: 500 }}>
+                    <span style={{ width: 9, height: 9, borderRadius: 3, background: s.color }} />{s.name}
+                </span>
+            ))}
+        </div>
+    );
+}
+
+function Tip({ x, w, children }) {
     return (
         <div style={{
-            background: D.panelBg,
-            border: `1px solid ${D.panelBorder}`,
-            boxShadow: D.shadowMd,
-            borderRadius: 24,
-            padding: 20,
-            marginBottom: 18,
-            backdropFilter: "blur(18px)",
-            WebkitBackdropFilter: "blur(18px)",
-            position: "relative",
-            overflow: "hidden",
-            ...style,
-        }}>
-            {/* Inset highlight border (matches StockDashboard) */}
+            position: "absolute", top: 0, left: Math.min(Math.max(x, 64), Math.max(w - 64, 64)), transform: "translateX(-50%)",
+            background: "#0b1220", color: "#fff", padding: "7px 10px", borderRadius: 8, fontSize: 11.5, lineHeight: 1.55,
+            fontFamily: MONO, pointerEvents: "none", zIndex: 6, boxShadow: "0 8px 22px rgba(0,0,0,0.35)", whiteSpace: "nowrap",
+        }}>{children}</div>
+    );
+}
+
+function GroupedBars({ labels, series, D, height = 190, fmtVal = compact }) {
+    const [ref, w] = useMeasure();
+    const [hi, setHi] = useState(null);
+    const cnt = labels.length;
+    const padL = 6, padR = 6, padT = 22, padB = 24;
+    const vals = series.flatMap(s => s.values).filter(v => v != null);
+    if (!cnt || !vals.length) return <div style={{ height, display: "flex", alignItems: "center", justifyContent: "center", color: D.muted, fontSize: 12 }}>No data</div>;
+    const vmax = Math.max(0, ...vals), vmin = Math.min(0, ...vals), rg = vmax - vmin || 1;
+    const plotH = height - padT - padB, plotW = Math.max(0, w - padL - padR);
+    const y = v => padT + ((vmax - v) / rg) * plotH;
+    const y0 = y(0);
+    const gw = plotW / cnt, gap = 3;
+    const bw = Math.max(4, Math.min(28, (gw * 0.7 - gap * (series.length - 1)) / series.length));
+    const showLabels = gw / series.length >= 34;
+    return (
+        <div>
+            <Legend series={series} D={D} />
+            <div ref={ref} style={{ position: "relative", width: "100%" }} onMouseLeave={() => setHi(null)}>
+                {w > 0 && (
+                    <svg width={w} height={height} style={{ display: "block", overflow: "visible" }}>
+                        <line x1={padL} x2={w - padR} y1={y0} y2={y0} stroke={D.border} strokeWidth="1" />
+                        {labels.map((lb, i) => {
+                            const groupW = bw * series.length + gap * (series.length - 1);
+                            const gx = padL + i * gw + (gw - groupW) / 2;
+                            return (
+                                <g key={i}>
+                                    {hi === i && <rect x={padL + i * gw + 2} y={padT - 8} width={gw - 4} height={plotH + 12} rx="8" fill={D.soft} />}
+                                    {series.map((s, j) => {
+                                        const v = s.values[i];
+                                        if (v == null) return null;
+                                        const bx = gx + j * (bw + gap), top = Math.min(y(v), y0), bh = Math.max(1.5, Math.abs(y(v) - y0));
+                                        return (
+                                            <g key={s.name}>
+                                                <rect x={bx} y={top} width={bw} height={bh} rx="3" fill={s.color} opacity={hi == null || hi === i ? 1 : 0.55} />
+                                                {showLabels && (
+                                                    <text x={bx + bw / 2} y={v >= 0 ? top - 5 : top + bh + 11} textAnchor="middle" fontSize="9.5" fontFamily={MONO} fill={D.subtext}>{fmtVal(v)}</text>
+                                                )}
+                                            </g>
+                                        );
+                                    })}
+                                    <text x={padL + i * gw + gw / 2} y={height - 6} textAnchor="middle" fontSize="10.5" fontFamily={SANS} fill={hi === i ? D.text : D.muted}>{lb}</text>
+                                    <rect x={padL + i * gw} y={0} width={gw} height={height} fill="transparent" onMouseEnter={() => setHi(i)} onTouchStart={() => setHi(i)} />
+                                </g>
+                            );
+                        })}
+                    </svg>
+                )}
+                {hi != null && w > 0 && (
+                    <Tip x={padL + (hi + 0.5) * gw} w={w}>
+                        <div style={{ opacity: 0.6 }}>{labels[hi]}</div>
+                        {series.map(s => <div key={s.name}><span style={{ color: s.color }}>●</span> {s.name} {s.values[hi] == null ? "--" : fmtVal(s.values[hi])}</div>)}
+                    </Tip>
+                )}
+            </div>
+        </div>
+    );
+}
+
+function MultiLine({ labels, series, D, height = 190, fmtVal = v => `${v.toFixed(1)}%` }) {
+    const [ref, w] = useMeasure();
+    const [hi, setHi] = useState(null);
+    const all = series.flatMap(s => s.values).filter(v => v != null);
+    if (labels.length < 2 || !all.length) return <div style={{ height, display: "flex", alignItems: "center", justifyContent: "center", color: D.muted, fontSize: 12 }}>Not enough history</div>;
+    const padL = 36, padR = 14, padT = 14, padB = 24;
+    const mn = Math.min(...all), mx = Math.max(...all), span = mx - mn || 1;
+    let lo = mn - span * 0.2, hiV = mx + span * 0.2;
+    if (mn >= 0 && lo < 0) lo = 0;
+    const plotW = Math.max(0, w - padL - padR), plotH = height - padT - padB;
+    const x = i => padL + (i / (labels.length - 1)) * plotW;
+    const y = v => padT + ((hiV - v) / (hiV - lo)) * plotH;
+    const grid = [lo, (lo + hiV) / 2, hiV];
+    return (
+        <div>
+            <Legend series={series} D={D} />
+            <div ref={ref} style={{ position: "relative", width: "100%" }} onMouseLeave={() => setHi(null)}>
+                {w > 0 && (
+                    <svg width={w} height={height} style={{ display: "block", overflow: "visible" }}>
+                        {grid.map((g, i) => (
+                            <g key={i}>
+                                <line x1={padL} x2={w - padR} y1={y(g)} y2={y(g)} stroke={D.border} strokeDasharray={i === 0 ? "0" : "3 4"} />
+                                <text x={padL - 6} y={y(g) + 3.5} textAnchor="end" fontSize="9.5" fontFamily={MONO} fill={D.muted}>{g.toFixed(0)}%</text>
+                            </g>
+                        ))}
+                        {hi != null && <line x1={x(hi)} x2={x(hi)} y1={padT} y2={padT + plotH} stroke={D.muted} strokeDasharray="3 3" opacity=".6" />}
+                        {series.map(s => {
+                            let d = "";
+                            s.values.forEach((v, i) => { if (v == null) return; d += (d && s.values[i - 1] != null ? "L" : "M") + x(i).toFixed(1) + "," + y(v).toFixed(1) + " "; });
+                            return (
+                                <g key={s.name}>
+                                    <path d={d} fill="none" stroke={s.color} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+                                    {s.values.map((v, i) => v == null ? null : <circle key={i} cx={x(i)} cy={y(v)} r={i === s.values.length - 1 || hi === i ? 4 : 2.5} fill={D.card} stroke={s.color} strokeWidth="2" />)}
+                                </g>
+                            );
+                        })}
+                        {labels.map((lb, i) => (
+                            <g key={i}>
+                                <text x={x(i)} y={height - 6} textAnchor="middle" fontSize="10.5" fontFamily={SANS} fill={hi === i ? D.text : D.muted}>{lb}</text>
+                                <rect x={x(i) - plotW / (labels.length - 1) / 2} y={0} width={plotW / (labels.length - 1)} height={height} fill="transparent" onMouseEnter={() => setHi(i)} onTouchStart={() => setHi(i)} />
+                            </g>
+                        ))}
+                    </svg>
+                )}
+                {hi != null && w > 0 && (
+                    <Tip x={x(hi)} w={w}>
+                        <div style={{ opacity: 0.6 }}>{labels[hi]}</div>
+                        {series.map(s => <div key={s.name}><span style={{ color: s.color }}>●</span> {s.name} {s.values[hi] == null ? "--" : fmtVal(s.values[hi])}</div>)}
+                    </Tip>
+                )}
+            </div>
+        </div>
+    );
+}
+
+// ─── SCORECARD ROW ────────────────────────────────────────────────────────────
+function PillarRow({ pillar, C, D }) {
+    const st = statusOf(pillar.score);
+    const col = statusColor(C, st);
+    return (
+        <div style={{ padding: "12px 0", borderBottom: `1px solid ${D.border}` }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                <div style={{ width: 104, flexShrink: 0, fontSize: 13, fontWeight: 600, color: D.text }}>{pillar.label}</div>
+                <div style={{ flex: 1, position: "relative", height: 8, borderRadius: 4, background: D.soft }}>
+                    <div style={{ width: `${pillar.score == null ? 0 : Math.max(pillar.score, 3)}%`, height: "100%", borderRadius: 4, background: col, transition: "width .8s cubic-bezier(.4,0,.2,1)" }} />
+                    {[45, 70].map(t => <div key={t} style={{ position: "absolute", top: -2, bottom: -2, left: `${t}%`, width: 1, background: D.border }} />)}
+                </div>
+                <div style={{ width: 78, flexShrink: 0, textAlign: "right", display: "flex", alignItems: "baseline", justifyContent: "flex-end", gap: 6 }}>
+                    <span style={{ fontFamily: MONO, fontSize: 14, fontWeight: 600, color: D.text }}>{pillar.score == null ? "--" : Math.round(pillar.score)}</span>
+                    <span style={{ fontSize: 11, fontWeight: 600, color: col }}>{statusWord(st)}</span>
+                </div>
+            </div>
+            {pillar.drivers.length > 0 && (
+                <div style={{ marginTop: 6, marginLeft: 116, fontSize: 11.5, color: D.subtext, fontFamily: MONO, lineHeight: 1.55 }}>{pillar.drivers.join("  ·  ")}</div>
+            )}
+        </div>
+    );
+}
+
+function SignalItem({ s, C, D }) {
+    const col = s.tone === "pos" ? C.green : C.rose;
+    return (
+        <div style={{ display: "flex", gap: 12, padding: "10px 0", alignItems: "flex-start" }}>
             <div style={{
-                position: "absolute", inset: 1, borderRadius: 23,
-                border: `1px solid ${D.insetBorder}`,
-                pointerEvents: "none",
-            }} />
-            <div style={{ position: "relative", zIndex: 1 }}>
+                width: 22, height: 22, borderRadius: 7, flexShrink: 0, marginTop: 1, display: "flex", alignItems: "center", justifyContent: "center",
+                background: withAlpha(col, 0.14), color: col, fontSize: 12, fontWeight: 700,
+            }}>{s.tone === "pos" ? "✓" : "!"}</div>
+            <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: 13.5, fontWeight: 600, color: D.text, lineHeight: 1.4 }}>{s.title}</div>
+                <div style={{ fontSize: 12.5, color: D.subtext, lineHeight: 1.5, marginTop: 2 }}>{s.detail}</div>
+            </div>
+        </div>
+    );
+}
+
+// ─── VALUATION TILE ───────────────────────────────────────────────────────────
+function Tile({ label, value, band, status, C, D }) {
+    const col = statusColor(C, status);
+    return (
+        <div style={{ padding: "14px 14px 12px", borderRadius: 12, background: D.soft, border: `1px solid ${D.border}`, minWidth: 0 }}>
+            <div style={{ fontSize: 10.5, fontWeight: 600, letterSpacing: ".12em", textTransform: "uppercase", color: D.muted }}>{label}</div>
+            <div style={{ fontFamily: MONO, fontSize: 22, fontWeight: 600, color: D.text, letterSpacing: "-0.02em", margin: "6px 0 6px" }}>{value}</div>
+            <div style={{ fontSize: 11.5, fontWeight: 600, color: status ? col : D.muted, display: "flex", alignItems: "center", gap: 6 }}>
+                {status && <span style={{ width: 6, height: 6, borderRadius: "50%", background: col }} />}{band || " "}
+            </div>
+        </div>
+    );
+}
+
+// ─── OWNERSHIP ────────────────────────────────────────────────────────────────
+function OwnershipBlock({ own, C, D }) {
+    const rows = [
+        { key: "promoter", label: "Promoters", color: C.blue },
+        { key: "fii", label: "FIIs", color: C.purple },
+        { key: "dii", label: "DIIs", color: C.green },
+        { key: "other", label: "Public & others", color: D.isDark ? "#475569" : "#cbd5e1" },
+    ];
+    return (
+        <div>
+            <div style={{ display: "flex", height: 14, borderRadius: 7, overflow: "hidden", background: D.soft, marginBottom: 16 }}>
+                {rows.map(r => own[r.key] != null && own[r.key] > 0 && <div key={r.key} title={`${r.label} ${own[r.key].toFixed(1)}%`} style={{ width: `${own[r.key]}%`, background: r.color }} />)}
+            </div>
+            {rows.map(r => {
+                const d = own.delta?.[r.key];
+                const up = d != null && d > 0.05, dn = d != null && d < -0.05;
+                // promoter / institutional increases read as positive; public increase is neutral
+                const good = r.key === "other" ? null : up ? true : dn ? false : null;
+                const dc = good == null ? D.muted : good ? C.green : C.rose;
+                return (
+                    <div key={r.key} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 0", borderBottom: `1px solid ${D.border}` }}>
+                        <span style={{ width: 10, height: 10, borderRadius: 3, background: r.color, flexShrink: 0 }} />
+                        <span style={{ flex: 1, fontSize: 13, color: D.text, fontWeight: 500 }}>{r.label}</span>
+                        <span style={{ fontFamily: MONO, fontSize: 13.5, fontWeight: 600, color: D.text, width: 62, textAlign: "right" }}>{own[r.key] == null ? "--" : `${own[r.key].toFixed(1)}%`}</span>
+                        <span style={{ fontFamily: MONO, fontSize: 11.5, fontWeight: 600, color: dc, width: 70, textAlign: "right" }}>
+                            {d == null ? "" : `${up ? "▲" : dn ? "▼" : "•"} ${Math.abs(d).toFixed(1)}pp`}
+                        </span>
+                    </div>
+                );
+            })}
+            {own.window && <div style={{ fontSize: 11.5, color: D.muted, marginTop: 10 }}>Change is {own.window}. Latest filing: {own.asOf}.</div>}
+        </div>
+    );
+}
+
+// ─── RATIO DEEP-DIVE CARD ─────────────────────────────────────────────────────
+const LOWER_BETTER = new Set(["Debt / Equity", "LT Debt / Equity", "ST Debt / Equity", "Financial Leverage", "Debtor Days", "Inventory Days", "Cash Conversion Cycle", "Dep / Sales", "Receivables / Sales", "Inventory / Sales"]);
+const NEUTRAL = new Set(["Payable Days", "Asset Turns", "CE Turnover"]);
+
+// ─── RATIO MINI-CHART ─────────────────────────────────────────────────────────
+// kind: "line"    trend of a %-metric (margins): line + area, dots per period
+//       "bars"    discrete annual levels (turns, days, leverage)
+//       "bench"   bars coloured against a benchmark (refValue) with a dashed reference line
+//       "diverge" growth: bars above/below zero, green when growing, red when shrinking
+function RatioChart({ kind = "line", values, labels, color, refValue = null, refOk = null, lowerBetter = false, fmtVal, C, D, height = 104 }) {
+    const [ref, w] = useMeasure();
+    const [hi, setHi] = useState(null);
+    const N = values.length;
+    const padT = 16, padB = 18, padX = 2;
+    const plotH = height - padT - padB, plotW = Math.max(0, w - padX * 2);
+    let body = null, tipX = 0;
+    if (N >= 1 && w > 0) {
+        const isBar = kind !== "line";
+        const extra = refValue != null ? [refValue] : [];
+        let lo = Math.min(...values, ...extra), top = Math.max(...values, ...extra);
+        if (isBar) { lo = Math.min(0, lo); top = Math.max(0, top); const sp = top - lo || 1; top += sp * 0.12; if (lo < 0) lo -= sp * 0.12; }
+        else { const sp = top - lo || Math.abs(top) || 1; lo -= sp * 0.18; top += sp * 0.22; }
+        if (top === lo) top = lo + 1;
+        const y = v => padT + ((top - v) / (top - lo)) * plotH;
+        const slot = plotW / N, cx = i => padX + slot * (i + 0.5);
+        const L = N - 1, y0 = y(Math.max(lo, Math.min(0, top)));
+        const okT = refOk != null ? refOk : refValue == null ? null : lowerBetter ? refValue * 1.5 : refValue * 0.7;
+        const status = v => (refValue == null ? null : lowerBetter ? (v <= refValue ? "good" : v <= okT ? "ok" : "weak") : (v >= refValue ? "good" : v >= okT ? "ok" : "weak"));
+        const colOf = v => (kind === "bench" ? statusColor(C, status(v)) : kind === "diverge" ? ((v >= 0) !== lowerBetter ? C.green : C.rose) : color);
+        const every = N <= 6 || slot >= 34 ? 1 : 2;
+        const showX = i => i === L || (L - i) % every === 0;
+        const bw = Math.max(6, Math.min(26, slot * 0.6));
+        tipX = hi != null ? cx(hi) : 0;
+        const gid = `rc${String(color).replace(/[^a-z0-9]/gi, "")}${N}${kind}`;
+        let line = "";
+        if (!isBar) values.forEach((v, i) => { line += `${i ? "L" : "M"}${cx(i).toFixed(1)},${y(v).toFixed(1)} `; });
+        body = (
+            <svg width={w} height={height} style={{ display: "block", overflow: "visible" }}>
+                {!isBar && (
+                    <defs>
+                        <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor={color} stopOpacity="0.22" />
+                            <stop offset="100%" stopColor={color} stopOpacity="0" />
+                        </linearGradient>
+                    </defs>
+                )}
+                {isBar && <line x1={padX} x2={w - padX} y1={y0} y2={y0} stroke={D.border} strokeWidth="1" />}
+                {hi != null && <rect x={cx(hi) - slot / 2 + 1} y={padT - 6} width={slot - 2} height={plotH + 8} rx="6" fill={D.soft} />}
+                {refValue != null && <line x1={padX} x2={w - padX} y1={y(refValue)} y2={y(refValue)} stroke={withAlpha(D.muted, 0.75)} strokeDasharray="4 3" />}
+                {isBar && values.map((v, i) => {
+                    const c = colOf(v), yv = y(v), t = Math.min(yv, y0), h = Math.max(2, Math.abs(yv - y0));
+                    const latest = i === L;
+                    return (
+                        <g key={i}>
+                            <rect x={cx(i) - bw / 2} y={t} width={bw} height={h} rx={Math.min(4, bw / 3)} fill={c}
+                                opacity={hi == null ? (latest ? 1 : 0.55) : hi === i ? 1 : 0.35} style={{ transition: "opacity .12s" }} />
+                            {latest && kind === "bars" && <rect x={cx(i) - bw / 2} y={t} width={bw} height={h} rx={Math.min(4, bw / 3)} fill="none" stroke={withAlpha(D.text, 0.25)} strokeWidth="1" />}
+                            {latest && hi == null && (
+                                <text x={cx(i)} y={v >= 0 ? t - 4 : t + h + 10} textAnchor="middle" fontSize="9.5" fontFamily={MONO} fontWeight="700" fill={c}>{fmtVal(v)}</text>
+                            )}
+                        </g>
+                    );
+                })}
+                {!isBar && (
+                    <g>
+                        <path d={`${line}L${cx(L).toFixed(1)},${padT + plotH} L${cx(0).toFixed(1)},${padT + plotH} Z`} fill={`url(#${gid})`} />
+                        <path d={line} fill="none" stroke={color} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+                        {values.map((v, i) => (
+                            <circle key={i} cx={cx(i)} cy={y(v)} r={i === L || hi === i ? 4 : 2.5} fill={i === L ? color : D.card} stroke={color} strokeWidth="2" />
+                        ))}
+                        {hi == null && (
+                            <text x={cx(L)} y={y(values[L]) - 8} textAnchor={N > 1 ? "end" : "middle"} fontSize="9.5" fontFamily={MONO} fontWeight="700" fill={color}
+                                stroke={D.card} strokeWidth="3" paintOrder="stroke">{fmtVal(values[L])}</text>
+                        )}
+                    </g>
+                )}
+                {labels.map((lb, i) => showX(i) && (
+                    <text key={`l${i}`} x={cx(i)} y={height - 3} textAnchor="middle" fontSize="9.5" fontFamily={SANS}
+                        fontWeight={i === L ? 700 : 500} fill={i === L || hi === i ? D.subtext : D.muted}>{lb}</text>
+                ))}
+                {values.map((_, i) => (
+                    <rect key={`h${i}`} x={cx(i) - slot / 2} y={0} width={slot} height={height} fill="transparent"
+                        onMouseEnter={() => setHi(i)} onTouchStart={() => setHi(i)} />
+                ))}
+            </svg>
+        );
+    }
+    return (
+        <div ref={ref} style={{ position: "relative", width: "100%", height }} onMouseLeave={() => setHi(null)}>
+            {N === 0 ? <div style={{ height, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11.5, color: D.muted }}>No history</div> : body}
+            {hi != null && w > 0 && (
+                <div style={{
+                    position: "absolute", top: -26, left: Math.min(Math.max(tipX, 46), w - 46), transform: "translateX(-50%)",
+                    background: "#0b1220", color: "#fff", padding: "4px 9px", borderRadius: 6, fontSize: 11, fontWeight: 600,
+                    fontFamily: MONO, whiteSpace: "nowrap", pointerEvents: "none", zIndex: 5, boxShadow: "0 6px 18px rgba(0,0,0,0.35)",
+                }}>
+                    <span style={{ opacity: 0.6, marginRight: 6 }}>{labels[hi]}</span>{fmtVal(values[hi])}
+                </div>
+            )}
+        </div>
+    );
+}
+
+function RatioCard({ card, C, D }) {
+    const pairs = (card.series || []).map((v, i) => ({ v: n(v), l: card.labels ? card.labels[i] : "" })).filter(p => p.v != null);
+    const s = pairs.map(p => p.v);
+    const last = s.length > 1 ? s[s.length - 1] : null, prev = s.length > 1 ? s[s.length - 2] : null;
+    const d = last != null && prev != null ? last - prev : null;
+    const val = String(card.value);
+    const unit = val.endsWith("%") ? "%" : val.endsWith("x") ? "x" : val.endsWith("d") ? "d" : "";
+    const suffix = unit === "%" ? "pp" : unit;
+    const lowerBetter = LOWER_BETTER.has(card.title), neutral = NEUTRAL.has(card.title);
+    const improving = d == null || Math.abs(d) < 1e-9 ? null : lowerBetter ? d < 0 : d > 0;
+    const dc = neutral || improving == null ? D.muted : improving ? C.green : C.rose;
+    const fmtV = v => (unit === "%" ? `${v.toFixed(Math.abs(v) >= 100 ? 0 : 1)}%` : unit === "x" ? `${v.toFixed(Math.abs(v) >= 100 ? 0 : Math.abs(v) >= 10 ? 1 : 2)}x` : unit === "d" ? `${Math.round(v)}d` : v.toFixed(2));
+    const hist = s.length > 1 ? s.slice(0, -1) : s;
+    const avgV = hist.length ? hist.reduce((a, b) => a + b, 0) / hist.length : null;
+    const span = pairs.length > 1 ? `${pairs[0].l}–${pairs[pairs.length - 2].l}` : null;
+    // Headline colour follows the verdict on benchmark cards (vs the benchmark) and growth cards (sign).
+    const lastV = s.length ? s[s.length - 1] : null;
+    let valCol = card.color;
+    if (card.chart === "bench" && card.ref != null && lastV != null) {
+        const okT = card.refOk ?? (lowerBetter ? card.ref * 1.5 : card.ref * 0.7);
+        valCol = statusColor(C, lowerBetter ? (lastV <= card.ref ? "good" : lastV <= okT ? "ok" : "weak") : (lastV >= card.ref ? "good" : lastV >= okT ? "ok" : "weak"));
+    } else if (card.chart === "diverge" && lastV != null) valCol = lastV >= 0 ? C.green : C.rose;
+    return (
+        <div style={{ padding: "16px 16px 12px", borderRadius: 14, border: `1px solid ${D.border}`, background: D.card, minWidth: 0 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "flex-start" }}>
+                <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: 10.5, fontWeight: 600, letterSpacing: ".12em", textTransform: "uppercase", color: D.muted }}>{card.title}</div>
+                    <div style={{ fontSize: 11.5, color: D.subtext, marginTop: 2, lineHeight: 1.4 }}>{card.subtitle}</div>
+                </div>
+                {d != null && (
+                    <span title={`Change vs ${pairs[pairs.length - 2].l}`} style={{ fontFamily: MONO, fontSize: 11, fontWeight: 600, color: dc, background: withAlpha(dc, 0.1), padding: "3px 7px", borderRadius: 6, whiteSpace: "nowrap" }}>
+                        {d > 0 ? "▲" : d < 0 ? "▼" : "•"} {Math.abs(d).toFixed(Math.abs(d) >= 10 ? 1 : 2)}{suffix}
+                    </span>
+                )}
+            </div>
+            <div style={{ fontFamily: MONO, fontSize: 26, fontWeight: 600, color: valCol, letterSpacing: "-0.03em", margin: "10px 0 16px" }}>{card.value}</div>
+            <RatioChart kind={card.chart} values={s} labels={pairs.map(p => p.l)} color={card.color} refValue={card.ref ?? null} refOk={card.refOk ?? null}
+                lowerBetter={lowerBetter} fmtVal={fmtV} C={C} D={D} />
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 8, marginTop: 8, paddingTop: 8, borderTop: `1px solid ${D.border}`, fontSize: 11, color: D.muted }}>
+                <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                    {avgV != null && span ? <>Avg {span} <span style={{ fontFamily: MONO, fontWeight: 600, color: D.subtext }}>{fmtV(avgV)}</span></> : " "}
+                </span>
+                {card.ref != null && (
+                    <span style={{ whiteSpace: "nowrap" }}>{lowerBetter ? "Below" : "Above"} <span style={{ fontFamily: MONO, fontWeight: 600, color: D.subtext }}>{fmtV(card.ref)}</span> is healthy</span>
+                )}
+            </div>
+        </div>
+    );
+}
+
+// ─── HERO SCORE (ring + verdict; used for both fundamental and technical) ─────
+function HeroScore({ score, color, size, label, verdict, isPhone, children }) {
+    return (
+        <div style={{ display: "flex", alignItems: "center", gap: 16, flexDirection: isPhone ? "row" : "column", textAlign: isPhone ? "left" : "center", maxWidth: isPhone ? "none" : 168 }}>
+            <ScoreRing score={score} color={color} size={size} />
+            <div>
+                <div style={{ fontSize: 10.5, fontWeight: 600, letterSpacing: ".14em", textTransform: "uppercase", color: "rgba(255,255,255,0.5)" }}>{label}</div>
+                <div style={{ fontSize: 14.5, fontWeight: 600, color, marginTop: 4, lineHeight: 1.3 }}>{verdict}</div>
                 {children}
             </div>
         </div>
     );
 }
 
-// ─── CARD HEADER (matches StockDashboard CardHeader) ─────────────────────────
-function CardHeader({ D, title, subtitle, right, kicker }) {
+// ─── PRICE + 50/200-DMA CHART (inline SVG, hover tooltip, crossover markers) ──
+function PriceMAChart({ labels, price, s50, s200, crosses, D, C, height = 250 }) {
+    const [ref, w] = useMeasure();
+    const [hi, setHi] = useState(null);
+    const gid = useRef("pm" + Math.random().toString(36).slice(2, 9)).current;
+    const N = price.length;
+    const padL = 54, padR = 12, padT = 14, padB = 26;
+    const all = [...price, ...s50, ...s200].filter(v => v != null);
+    const mn = Math.min(...all), mx = Math.max(...all), span = mx - mn || 1;
+    const lo = Math.max(0, mn - span * 0.06), top = mx + span * 0.06;
+    const plotW = Math.max(0, w - padL - padR), plotH = height - padT - padB;
+    const x = i => padL + (i / (N - 1)) * plotW;
+    const y = v => padT + ((top - v) / (top - lo)) * plotH;
+    const path = arr => {
+        let d = "";
+        arr.forEach((v, i) => { if (v == null) return; d += (d && arr[i - 1] != null ? "L" : "M") + x(i).toFixed(1) + "," + y(v).toFixed(1) + " "; });
+        return d;
+    };
+    const grid = [0, 1, 2, 3].map(k => lo + ((top - lo) * k) / 3);
+    const ticks = [0, 1, 2, 3, 4].map(k => Math.round((k / 4) * (N - 1)));
+    const move = clientX => {
+        const r = ref.current ? ref.current.getBoundingClientRect() : null;
+        if (!r || !r.width || plotW <= 0) return;
+        const f = (clientX - r.left - padL) / plotW;
+        setHi(Math.max(0, Math.min(N - 1, Math.round(f * (N - 1)))));
+    };
+    const fmtY = v => (v >= 100 ? Math.round(v).toLocaleString("en-IN") : v.toFixed(1));
     return (
-        <div style={{ marginBottom: 18 }}>
-            {kicker && (
-                <div style={{ fontSize: 10, color: D.subtext, textTransform: "uppercase", letterSpacing: ".14em", fontWeight: 700, marginBottom: 5, fontFamily: "'DM Sans', sans-serif" }}>
-                    {kicker}
-                </div>
-            )}
-            <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12 }}>
-                <div style={{ minWidth: 0 }}>
-                    <div style={{ fontSize: 15, fontWeight: 700, color: D.text, letterSpacing: "-0.02em", fontFamily: "'DM Sans', sans-serif" }}>
-                        {title}
-                    </div>
-                    {subtitle && (
-                        <div style={{ fontSize: 12, color: D.subtext, marginTop: 3, fontFamily: "'DM Sans', sans-serif", lineHeight: 1.45 }}>
-                            {subtitle}
-                        </div>
-                    )}
-                </div>
-                {right && <div style={{ flexShrink: 0 }}>{right}</div>}
-            </div>
-        </div>
-    );
-}
-
-// ─── METRIC CARD (styled with shared token system) ────────────────────────────
-function MetricCard({ title, subtitle, value, series, color, D }) {
-    const [isHovered, setIsHovered] = useState(false);
-    const isDark = D.isDark;
-    return (
-        <div
-            onMouseEnter={() => setIsHovered(true)}
-            onMouseLeave={() => setIsHovered(false)}
-            style={{
-                position: "relative",
-                padding: "18px 18px 16px",
-                borderRadius: 18,
-                border: `1px solid ${isHovered ? withAlpha(color, isDark ? 0.35 : 0.22) : D.panelBorder}`,
-                background: isDark
-                    ? `linear-gradient(135deg, ${withAlpha("#1e293b", 0.90)} 0%, ${withAlpha("#0f172a", 0.85)} 100%)`
-                    : `linear-gradient(135deg, ${withAlpha("#ffffff", 0.99)} 0%, ${withAlpha("#f8fafc", 0.97)} 100%)`,
-                boxShadow: isHovered
-                    ? (isDark ? `0 20px 48px rgba(0,0,0,0.40), 0 0 0 1px ${withAlpha(color, 0.18)}` : `0 20px 48px rgba(100,116,139,0.18), 0 0 0 1px ${withAlpha(color, 0.12)}`)
-                    : D.shadowMd,
-                overflow: "hidden",
-                minWidth: 0,
-                transition: "all 0.22s cubic-bezier(0.4, 0, 0.2, 1)",
-                transform: isHovered ? "translateY(-4px)" : "translateY(0)",
-                cursor: "default",
-            }}
-        >
-            {/* Glow overlay */}
-            <div style={{
-                position: "absolute", top: 0, right: 0, width: "55%", height: "55%",
-                background: `radial-gradient(circle at top right, ${withAlpha(color, isDark ? 0.10 : 0.07)} 0%, transparent 55%)`,
-                pointerEvents: "none", opacity: isHovered ? 1 : 0.6, transition: "opacity 0.22s ease",
-            }} />
-            {/* Inset border (matches SectionCard) */}
-            <div style={{
-                position: "absolute", inset: 1, borderRadius: 17,
-                border: `1px solid ${isDark ? withAlpha("#ffffff", 0.06) : withAlpha("#ffffff", 0.75)}`,
-                pointerEvents: "none",
-            }} />
-
-            <div style={{ position: "relative", zIndex: 1 }}>
-                {/* Title */}
-                <div style={{ fontSize: 10, color: D.subtext, textTransform: "uppercase", letterSpacing: ".14em", fontWeight: 700, marginBottom: 3, opacity: 0.85, fontFamily: "'DM Sans', sans-serif" }}>
-                    {title}
-                </div>
-                {/* Subtitle */}
-                <div style={{ fontSize: 11, color: D.subtext, marginBottom: 12, lineHeight: 1.4, opacity: 0.65, fontFamily: "'DM Sans', sans-serif" }}>
-                    {subtitle}
-                </div>
-                {/* Value */}
-                <div style={{
-                    fontSize: 30, fontWeight: 800, color: color,
-                    letterSpacing: "-0.03em",
-                    textShadow: isDark ? "0 2px 8px rgba(0,0,0,0.22)" : "0 4px 16px rgba(255,255,255,0.5)",
-                    marginBottom: series && series.filter(Boolean).length > 1 ? 14 : 0,
-                    transition: "transform 0.2s ease",
-                    transform: isHovered ? "scale(1.04)" : "scale(1)",
-                    fontFamily: "'DM Mono', monospace",
-                }}>
-                    {value}
-                </div>
-                {/* Sparkline */}
-                {series && series.filter(Boolean).length > 1 && (
-                    <div style={{ opacity: isHovered ? 1 : 0.8, transition: "opacity 0.22s ease" }}>
-                        <Sparkline values={series.filter(Boolean)} color={color} height={64} />
-                    </div>
-                )}
-            </div>
-        </div>
-    );
-}
-
-// ─── HERO SUMMARY PILL (ticker / sector tags) ─────────────────────────────────
-function HeroPill({ label, D }) {
-    const isDark = D.isDark;
-    return (
-        <span style={{
-            padding: "8px 15px", borderRadius: 999,
-            border: `1px solid ${D.pillBorder}`,
-            background: D.pillBg,
-            color: D.text, fontSize: 12, fontWeight: 700,
-            boxShadow: isDark ? "0 8px 24px rgba(0,0,0,0.20)" : "0 4px 16px rgba(15,23,42,0.08)",
-            letterSpacing: "0.02em", fontFamily: "'DM Mono', monospace",
-        }}>
-            {label}
-        </span>
-    );
-}
-
-// ─── LOADING SKELETON ─────────────────────────────────────────────────────────
-function SkeletonCard({ D }) {
-    return (
-        <div style={{
-            padding: "18px 18px 16px", borderRadius: 18,
-            border: `1px solid ${D.panelBorder}`,
-            background: D.isDark
-                ? `linear-gradient(135deg, ${withAlpha("#1e293b", 0.85)} 0%, ${withAlpha("#0f172a", 0.80)} 100%)`
-                : `linear-gradient(135deg, ${withAlpha("#ffffff", 0.97)} 0%, ${withAlpha("#f8fafc", 0.95)} 100%)`,
-            boxShadow: D.shadowMd,
-        }}>
-            {[100, 60, 80].map((w, i) => (
-                <div key={i} style={{ width: `${w}%`, height: i === 2 ? 28 : 11, borderRadius: 4, background: D.border, opacity: 0.5 - i * 0.1, marginBottom: i < 2 ? 10 : 0, animation: "ptdPulse 1.4s ease-in-out infinite", animationDelay: `${i * 0.12}s` }} />
-            ))}
-        </div>
-    );
-}
-
-// ─── GROUP TAB BAR (matches StockDashboard tab style) ────────────────────────
-function GroupTabBar({ groups, activeIdx, onSelect, D, isPhone }) {
-    const isDark = D.isDark;
-    const [isOpen, setIsOpen] = useState(false);
-    const dropdownRef = useRef(null);
-
-    // Close dropdown when clicking outside
-    useEffect(() => {
-        if (!isPhone || !isOpen) return;
-        
-        const handleClickOutside = (event) => {
-            if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
-                setIsOpen(false);
-            }
-        };
-
-        document.addEventListener('mousedown', handleClickOutside);
-        return () => document.removeEventListener('mousedown', handleClickOutside);
-    }, [isPhone, isOpen]);
-
-    // Mobile: Dropdown selector
-    if (isPhone) {
-        const activeGroup = groups[activeIdx];
-        
-        return (
-            <div ref={dropdownRef} style={{ position: 'relative', marginBottom: 20 }}>
-                {/* Dropdown button */}
-                <button
-                    onClick={() => setIsOpen(!isOpen)}
-                    style={{
-                        width: '100%',
-                        padding: '12px 16px',
-                        fontSize: 13,
-                        fontWeight: 600,
-                        borderRadius: 16,
-                        border: `1px solid ${D.panelBorder}`,
-                        cursor: 'pointer',
-                        background: D.softFill,
-                        color: D.text,
-                        fontFamily: "'DM Sans', sans-serif",
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        transition: 'all 0.15s ease',
-                        boxShadow: isOpen ? `0 0 0 2px ${D.ring}` : 'none',
-                    }}
-                >
-                    <span>{activeGroup.shortTitle || activeGroup.title}</span>
-                    <svg 
-                        width="16" 
-                        height="16" 
-                        viewBox="0 0 16 16" 
-                        fill="none"
-                        style={{
-                            transition: 'transform 0.2s ease',
-                            transform: isOpen ? 'rotate(180deg)' : 'rotate(0deg)',
-                        }}
-                    >
-                        <path 
-                            d="M4 6L8 10L12 6" 
-                            stroke="currentColor" 
-                            strokeWidth="2" 
-                            strokeLinecap="round" 
-                            strokeLinejoin="round"
-                        />
+        <div>
+            <Legend D={D} series={[{ name: "Price", color: C.blue }, { name: "50-DMA", color: C.amber }, { name: "200-DMA", color: C.purple }]} />
+            <div ref={ref} style={{ position: "relative", width: "100%" }}
+                onMouseMove={e => move(e.clientX)} onTouchMove={e => move(e.touches[0].clientX)}
+                onMouseLeave={() => setHi(null)} onTouchEnd={() => setHi(null)}>
+                {w > 0 && (
+                    <svg width={w} height={height} style={{ display: "block", overflow: "visible" }}>
+                        <defs>
+                            <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="0%" stopColor={C.blue} stopOpacity="0.16" />
+                                <stop offset="100%" stopColor={C.blue} stopOpacity="0" />
+                            </linearGradient>
+                        </defs>
+                        {grid.map((g, i) => (
+                            <g key={i}>
+                                <line x1={padL} x2={w - padR} y1={y(g)} y2={y(g)} stroke={D.border} strokeDasharray={i === 0 ? "0" : "3 4"} />
+                                <text x={padL - 8} y={y(g) + 3.5} textAnchor="end" fontSize="9.5" fontFamily={MONO} fill={D.muted}>{fmtY(g)}</text>
+                            </g>
+                        ))}
+                        <path d={`${path(price)}L${x(N - 1).toFixed(1)},${padT + plotH} L${x(0).toFixed(1)},${padT + plotH} Z`} fill={`url(#${gid})`} />
+                        <path d={path(s200)} fill="none" stroke={C.purple} strokeWidth="1.75" strokeLinejoin="round" strokeLinecap="round" />
+                        <path d={path(s50)} fill="none" stroke={C.amber} strokeWidth="1.75" strokeLinejoin="round" strokeLinecap="round" />
+                        <path d={path(price)} fill="none" stroke={C.blue} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+                        {crosses.map(c => s200[c.i] == null ? null : (
+                            <g key={c.i}>
+                                <circle cx={x(c.i)} cy={y(s200[c.i])} r="5" fill={D.card} stroke={c.type === "golden" ? C.green : C.rose} strokeWidth="2" />
+                                <title>{c.type === "golden" ? "Golden cross: 50-DMA crossed above 200-DMA" : "Death cross: 50-DMA crossed below 200-DMA"} ({labels[c.i]})</title>
+                            </g>
+                        ))}
+                        {hi != null && (
+                            <g>
+                                <line x1={x(hi)} x2={x(hi)} y1={padT} y2={padT + plotH} stroke={D.muted} strokeDasharray="3 3" opacity=".6" />
+                                <circle cx={x(hi)} cy={y(price[hi])} r="4" fill={D.card} stroke={C.blue} strokeWidth="2" />
+                            </g>
+                        )}
+                        {ticks.map((t, k) => (
+                            <text key={k} x={x(t)} y={height - 6} textAnchor={k === 0 ? "start" : k === ticks.length - 1 ? "end" : "middle"} fontSize="10.5" fontFamily={SANS} fill={D.muted}>{monthYear(labels[t])}</text>
+                        ))}
                     </svg>
-                </button>
-
-                {/* Dropdown menu */}
-                {isOpen && (
-                    <div
-                        style={{
-                            position: 'absolute',
-                            top: 'calc(100% + 6px)',
-                            left: 0,
-                            right: 0,
-                            zIndex: 1000,
-                            background: isDark 
-                                ? `linear-gradient(135deg, ${withAlpha('#1e293b', 0.98)} 0%, ${withAlpha('#0f172a', 0.96)} 100%)`
-                                : `linear-gradient(135deg, ${withAlpha('#ffffff', 0.98)} 0%, ${withAlpha('#f8fafc', 0.96)} 100%)`,
-                            border: `1px solid ${D.panelBorder}`,
-                            borderRadius: 16,
-                            boxShadow: D.shadowLg,
-                            backdropFilter: 'blur(20px)',
-                            WebkitBackdropFilter: 'blur(20px)',
-                            overflow: 'hidden',
-                            animation: 'ptdFadeIn 0.2s ease',
-                        }}
-                    >
-                        {/* Inset border for glass effect */}
-                        <div style={{
-                            position: 'absolute',
-                            inset: 1,
-                            borderRadius: 15,
-                            border: `1px solid ${isDark ? withAlpha('#ffffff', 0.06) : withAlpha('#ffffff', 0.75)}`,
-                            pointerEvents: 'none',
-                        }} />
-                        
-                        <div style={{ 
-                            position: 'relative', 
-                            zIndex: 1,
-                            padding: '6px',
-                        }}>
-                            {groups.map((g, i) => {
-                                const active = activeIdx === i;
-                                return (
-                                    <button
-                                        key={g.title}
-                                        onClick={() => {
-                                            onSelect(i);
-                                            setIsOpen(false);
-                                        }}
-                                        style={{
-                                            width: '100%',
-                                            padding: '10px 12px',
-                                            fontSize: 13,
-                                            fontWeight: active ? 700 : 600,
-                                            borderRadius: 12,
-                                            border: 'none',
-                                            cursor: 'pointer',
-                                            background: active
-                                                ? (isDark ? withAlpha(D.accent, 0.18) : withAlpha(D.accent, 0.12))
-                                                : 'transparent',
-                                            color: active ? D.accent : D.text,
-                                            boxShadow: active ? `0 0 0 1px ${withAlpha(D.accent, 0.28)}` : 'none',
-                                            transition: 'all 0.15s ease',
-                                            fontFamily: "'DM Sans', sans-serif",
-                                            textAlign: 'left',
-                                            display: 'block',
-                                            marginBottom: i < groups.length - 1 ? '2px' : 0,
-                                        }}
-                                        onMouseEnter={e => {
-                                            if (!active) {
-                                                e.currentTarget.style.background = D.hover;
-                                            }
-                                        }}
-                                        onMouseLeave={e => {
-                                            if (!active) {
-                                                e.currentTarget.style.background = 'transparent';
-                                            }
-                                        }}
-                                    >
-                                        {g.shortTitle || g.title}
-                                    </button>
-                                );
-                            })}
-                        </div>
-                    </div>
+                )}
+                {hi != null && w > 0 && (
+                    <Tip x={x(hi)} w={w}>
+                        <div style={{ opacity: 0.6 }}>{labels[hi]}</div>
+                        <div><span style={{ color: C.blue }}>●</span> Price {inr(price[hi])}</div>
+                        <div><span style={{ color: C.amber }}>●</span> 50-DMA {s50[hi] == null ? "--" : inr(s50[hi])}</div>
+                        <div><span style={{ color: C.purple }}>●</span> 200-DMA {s200[hi] == null ? "--" : inr(s200[hi])}</div>
+                    </Tip>
                 )}
             </div>
-        );
-    }
-
-    // Desktop/Tablet: Horizontal tabs (original design)
-    return (
-        <div style={{
-            display: "flex", 
-            gap: 6, 
-            padding: "6px", 
-            marginBottom: 20,
-            background: D.softFill, 
-            borderRadius: 999,
-            border: `1px solid ${D.panelBorder}`,
-            flexWrap: "wrap",
-        }}>
-            {groups.map((g, i) => {
-                const active = activeIdx === i;
-                return (
-                    <button 
-                        key={g.title} 
-                        onClick={() => onSelect(i)}
-                        style={{
-                            padding: "7px 14px", 
-                            fontSize: 12, 
-                            fontWeight: 600,
-                            borderRadius: 999, 
-                            border: "none", 
-                            cursor: "pointer",
-                            background: active
-                                ? (isDark ? withAlpha(D.accent, 0.18) : withAlpha(D.accent, 0.12))
-                                : "transparent",
-                            color: active ? D.accent : D.subtext,
-                            boxShadow: active ? `0 0 0 1px ${withAlpha(D.accent, 0.28)}` : "none",
-                            transition: "all 0.15s ease",
-                            fontFamily: "'DM Sans', sans-serif",
-                            whiteSpace: "nowrap",
-                        }}
-                        onMouseEnter={e => { 
-                            if (!active) { 
-                                e.currentTarget.style.color = D.text; 
-                                e.currentTarget.style.background = D.hover; 
-                            } 
-                        }}
-                        onMouseLeave={e => { 
-                            if (!active) { 
-                                e.currentTarget.style.color = D.subtext; 
-                                e.currentTarget.style.background = "transparent"; 
-                            } 
-                        }}
-                    >
-                        {g.shortTitle || g.title}
-                    </button>
-                );
-            })}
         </div>
+    );
+}
+
+// ─── TREND-TEMPLATE CHECKLIST ROW ─────────────────────────────────────────────
+function TemplateRow({ item, C, D }) {
+    const col = item.ok == null ? D.muted : item.ok ? C.green : C.rose;
+    return (
+        <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "4px 12px", padding: "10px 0", borderBottom: `1px solid ${D.border}` }}>
+            <span style={{ width: 20, height: 20, borderRadius: 6, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", background: withAlpha(col, 0.14), color: col, fontSize: 11.5, fontWeight: 700 }}>
+                {item.ok == null ? "–" : item.ok ? "✓" : "✕"}
+            </span>
+            <span style={{ flex: "1 1 170px", minWidth: 0, fontSize: 13, color: D.text, fontWeight: 500, lineHeight: 1.35 }}>{item.label}</span>
+            <span style={{ fontFamily: MONO, fontSize: 11.5, color: D.subtext, whiteSpace: "nowrap" }}>{item.detail || "n/a"}</span>
+        </div>
+    );
+}
+
+// ─── SCREEN FOOTPRINT ROW ─────────────────────────────────────────────────────
+function FootprintRow({ group, hits, total, color, D }) {
+    return (
+        <div className="ptd-foot-row">
+            <div>
+                <div style={{ fontSize: 13, fontWeight: 600, color: D.text }}>{group.label}</div>
+                <div style={{ fontFamily: MONO, fontSize: 11.5, color: hits.length ? color : D.muted, marginTop: 2 }}>{hits.length} of {total}</div>
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, minWidth: 0, alignItems: "center" }}>
+                {hits.length
+                    ? hits.map(s => <Chip key={s.id} color={color}>{s.label}</Chip>)
+                    : <span style={{ fontSize: 12.5, color: D.muted }}>Not flagged</span>}
+            </div>
+        </div>
+    );
+}
+
+// ─── BUSINESS ANALYSIS (research) ─────────────────────────────────────────────
+const ANALYSIS_TABS = [
+    { key: "business_overview", label: "Overview", desc: "Company profile & market position" },
+    { key: "financial_analysis", label: "Financials", desc: "P&L, balance sheet & cash flows" },
+    { key: "investment_thesis", label: "Thesis", desc: "Bull & bear case arguments" },
+    { key: "risks_and_outlook", label: "Risks", desc: "Key risks & 12–18M outlook" },
+];
+const TAB_COLORS = ["#3b82f6", "#10b981", "#f59e0b", "#ef4444"];
+
+function ResearchCard({ analysis, D, C }) {
+    const [active, setActive] = useState(0);
+    if (!analysis) return null;
+    const tab = ANALYSIS_TABS[active], tc = TAB_COLORS[active];
+    const content = analysis[tab.key] || "";
+    const date = analysis.analyzed_at ? new Date(analysis.analyzed_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : null;
+    return (
+        <Card D={D} id="ptd-research" pad={0} style={{ overflow: "hidden" }}>
+            <div style={{ padding: "22px 24px 0", display: "flex", justifyContent: "space-between", gap: 16, flexWrap: "wrap", alignItems: "flex-start" }}>
+                <div>
+                    <div style={{ fontSize: 10.5, fontWeight: 600, letterSpacing: ".14em", textTransform: "uppercase", color: D.muted, marginBottom: 5 }}>Research & analysis</div>
+                    <div style={{ fontSize: 22, fontWeight: 600, letterSpacing: "-0.02em", color: D.text }}>Business analysis</div>
+                    <div style={{ fontSize: 12.5, color: D.subtext, marginTop: 5 }}>
+                        {[analysis.company_name, analysis.sector, date].filter(Boolean).join("  ·  ")}
+                    </div>
+                </div>
+            </div>
+            <div style={{ display: "flex", gap: 4, padding: "18px 24px 0", overflowX: "auto", scrollbarWidth: "none", borderBottom: `1px solid ${D.border}` }}>
+                {ANALYSIS_TABS.map((t, i) => (
+                    <button key={t.key} onClick={() => setActive(i)} style={{
+                        border: "none", background: "transparent", cursor: "pointer", padding: "10px 14px 12px", fontFamily: SANS, fontSize: 13,
+                        fontWeight: active === i ? 600 : 500, color: active === i ? TAB_COLORS[i] : D.subtext, whiteSpace: "nowrap",
+                        borderBottom: `2px solid ${active === i ? TAB_COLORS[i] : "transparent"}`, marginBottom: -1, transition: "color .15s",
+                    }}>{t.label}</button>
+                ))}
+            </div>
+            <div style={{ padding: "6px 24px 0", fontSize: 12, color: D.muted }}>{tab.desc}</div>
+            <div key={active} style={{ padding: "8px 24px 28px", maxHeight: 620, overflowY: "auto", animation: "ptdFadeIn .3s ease both" }}>
+                {content ? <MarkdownLite text={content} D={D} accentColor={tc} /> : <div style={{ padding: "28px 0", color: D.muted, fontSize: 13 }}>No content for this section yet.</div>}
+            </div>
+        </Card>
     );
 }
 
@@ -740,488 +957,2245 @@ function MarkdownLite({ text, D, accentColor }) {
     return <div>{elements}</div>;
 }
 
-// ─── SCORE RING (Premium) ─────────────────────────────────────────────────────
-function ScoreRing({ score, D, C }) {
-    const fraction = Math.min(Math.max(score / 10, 0), 1);
-    const r = 40, cx = 52, cy = 52, strokeW = 6;
-    const circumference = 2 * Math.PI * r;
-    const dash = fraction * circumference;
-    const color = score >= 7.5 ? C.green : score >= 5.5 ? C.amber : C.rose;
-    const label = score >= 7.5 ? "Strong" : score >= 5.5 ? "Moderate" : "Weak";
-    return (
-        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 4, minWidth: 104 }}>
-            <div style={{ position: "relative", width: 104, height: 104 }}>
-                {/* Glow behind ring */}
-                <div style={{ position: "absolute", inset: 0, borderRadius: "50%", background: `radial-gradient(circle, ${withAlpha(color, 0.12)} 0%, transparent 70%)`, pointerEvents: "none" }} />
-                <svg width={104} height={104} viewBox="0 0 104 104" style={{ position: "relative", zIndex: 1 }}>
-                    {/* Track */}
-                    <circle cx={cx} cy={cy} r={r} fill="none" stroke={D.isDark ? withAlpha(D.text, 0.07) : withAlpha(D.text, 0.08)} strokeWidth={strokeW} />
-                    {/* Progress */}
-                    <circle cx={cx} cy={cy} r={r} fill="none" stroke={color} strokeWidth={strokeW}
-                        strokeDasharray={`${dash} ${circumference - dash}`}
-                        strokeLinecap="round"
-                        transform={`rotate(-90 ${cx} ${cy})`}
-                        style={{ transition: "stroke-dasharray 1s cubic-bezier(0.4,0,0.2,1)", filter: `drop-shadow(0 0 6px ${withAlpha(color, 0.5)})` }}
-                    />
-                    {/* Score number */}
-                    <text x={cx} y={cy - 5} textAnchor="middle" fill={color} fontSize={22} fontWeight={800} fontFamily="'DM Mono', monospace">{score.toFixed(1)}</text>
-                    <text x={cx} y={cy + 13} textAnchor="middle" fill={D.subtext} fontSize={9} fontFamily="'DM Sans', sans-serif" fontWeight={600} opacity={0.7}>OUT OF 10</text>
-                </svg>
-            </div>
-            {/* Label badge */}
-            <div style={{
-                padding: "3px 10px", borderRadius: 999, fontSize: 10, fontWeight: 800,
-                letterSpacing: ".1em", textTransform: "uppercase", fontFamily: "'DM Sans', sans-serif",
-                color, background: withAlpha(color, 0.12), border: `1px solid ${withAlpha(color, 0.25)}`,
-            }}>{label}</div>
-        </div>
-    );
+// ─── SHAREHOLDING / PRICE PARSERS ─────────────────────────────────────────────
+const MONTH_IDX = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+function parseQuarterLabel(s) {
+    const str = String(s || "");
+    const m = str.match(/([A-Za-z]{3})[A-Za-z]*[\s,'\-]*(\d{4})/);
+    if (m && MONTH_IDX[m[1].toLowerCase()] != null) return Date.UTC(Number(m[2]), MONTH_IDX[m[1].toLowerCase()], 1);
+    const t = Date.parse(str);
+    return isNaN(t) ? NaN : t;
+}
+function parseHolding(q) {
+    let arr = q;
+    if (typeof arr === "string") { try { arr = JSON.parse(arr); } catch { arr = null; } }
+    if (!Array.isArray(arr)) return [];
+    return arr
+        .map(r => ({ date: r?.date, t: parseQuarterLabel(r?.date), promoter: n(r?.promoters), fii: n(r?.fiis), dii: n(r?.diis) }))
+        .filter(r => !isNaN(r.t) && (r.promoter != null || r.fii != null || r.dii != null))
+        .sort((a, b) => a.t - b.t);
 }
 
-// ─── ANALYSIS TABS CONFIG ─────────────────────────────────────────────────────
-const ANALYSIS_TABS = [
-    { key: "business_overview",  label: "Overview",    shortLabel: "Overview",  icon: "◈", desc: "Company profile & market position" },
-    { key: "financial_analysis", label: "Financials",  shortLabel: "P&L",       icon: "◉", desc: "P&L, balance sheet & cash flows" },
-    { key: "investment_thesis",  label: "Thesis",      shortLabel: "Thesis",    icon: "◎", desc: "Bull & bear case arguments" },
-    { key: "risks_and_outlook",  label: "Risks",       shortLabel: "Risks",     icon: "◐", desc: "Key risks & 12–18M outlook" },
-    { key: "full_report",        label: "Full Report", shortLabel: "Report",    icon: "▣", desc: "Complete institutional deep dive" },
+// ─── TECHLENS SCREEN FOOTPRINT ────────────────────────────────────────────────
+// Matches come from the screen_flags materialized view (one row per ticker + screen id, ids = table names).
+// Names and groupings mirror the Screens tab.
+const SCREEN_GROUPS = [
+    { key: "breakouts", label: "Breakouts", colorKey: "green" },
+    { key: "postgap", label: "Post-breakout (weekly)", colorKey: "cyan" },
+    { key: "pullbacks", label: "Pullbacks", colorKey: "blue" },
+    { key: "bases", label: "Tight bases", colorKey: "purple" },
+    { key: "trend", label: "Trend & strength", colorKey: "indigo" },
+    { key: "momentum", label: "Momentum", colorKey: "amber" },
+    { key: "bearish", label: "Bearish", colorKey: "rose" },
+];
+const SCREEN_DEFS = [
+    { id: "fresh_breakout", table: "fresh_breakout", label: "Fresh Breakout", group: "breakouts" },
+    { id: "fresh_breakout_weekly", table: "fresh_breakout_weekly", label: "Fresh Breakout (Weekly)", group: "breakouts" },
+    { id: "high_52w_breakout", table: "high_52w_breakout", label: "52W High Breakout", group: "breakouts" },
+    { id: "pivot_breakout", table: "pivot_breakout", label: "Pivot Breakout", group: "breakouts" },
+    { id: "volume_breakout", table: "volume_breakout", label: "Volume Breakout", group: "breakouts" },
+    { id: "fresh_gap_breakout", table: "fresh_gap_breakout", label: "Fresh Gap Breakout (Weekly)", group: "breakouts" },
+    { id: "multiyear_high_breakout", table: "multiyear_high_breakout", label: "Multiyear High Breakout", group: "breakouts" },
+    { id: "multiyear_high_soon", table: "multiyear_high_soon", label: "Multiyear High Soon", group: "breakouts" },
+    { id: "weekly_breakout_soon", table: "weekly_breakout_soon", label: "Weekly Breakout Soon", group: "breakouts" },
+
+    { id: "post_gap_tight_base", table: "post_gap_tight_base", label: "Post Breakout Tight Base", group: "postgap" },
+    { id: "post_gap_consolidation", table: "post_gap_consolidation", label: "Post Breakout Consolidation", group: "postgap" },
+    { id: "post_gap_extended", table: "post_gap_extended", label: "Post Breakout Extended", group: "postgap" },
+
+    { id: "pullback_to_50dma", table: "pullback_to_50dma", label: "Pullback to 50 DMA", group: "pullbacks" },
+    { id: "pivot_retest", table: "pivot_retest", label: "Pivot Retest", group: "pullbacks" },
+    { id: "shallow_pullback", table: "shallow_pullback", label: "Shallow Pullback", group: "pullbacks" },
+    { id: "weekly_pullback", table: "weekly_pullback", label: "Weekly Pullback", group: "pullbacks" },
+    { id: "volume_dryup_pullback", table: "volume_dryup_pullback", label: "Volume Dry-up Pullback", group: "pullbacks" },
+    { id: "multiyear_breakout_pullback", table: "multiyear_breakout_pullback", label: "Multiyear High + Pullback", group: "pullbacks" },
+
+    { id: "leadership_tight_base", table: "leadership_tight_base", label: "Strict Tight Base", group: "bases" },
+    { id: "leadership_vcp", table: "leadership_vcp", label: "Volatility Contraction", group: "bases" },
+    { id: "leadership_near_breakout", table: "leadership_near_breakout", label: "Tight Near Breakout", group: "bases" },
+    { id: "leadership_weekly_tight", table: "leadership_weekly_tight", label: "Weekly Tight Base", group: "bases" },
+    { id: "leadership_high_tight_flag", table: "leadership_high_tight_flag", label: "High Tight Flag", group: "bases" },
+
+    { id: "minervini_screen", table: "minervini_screen", extra: "&passes_all=eq.true", label: "Trend Template: all 8", group: "trend" },
+    { id: "trend_template_7of8", table: "trend_template_7of8", label: "Trend Template: 7 of 8", group: "trend" },
+    { id: "power_trend", table: "power_trend", label: "Power Trend", group: "trend" },
+    { id: "stage2_early", table: "stage2_early", label: "Stage 2 Early", group: "trend" },
+    { id: "rs_rating_leaders", table: "rs_rating_leaders", label: "RS Rating Leaders", group: "trend" },
+    { id: "rs_improving", table: "rs_improving", label: "RS Improving", group: "trend" },
+
+    { id: "adx_di_screen", table: "adx_di_screen", label: "ADX / DI Momentum", group: "momentum" },
+    { id: "rsi_momentum_screen", table: "rsi_momentum_screen", label: "RSI Momentum", group: "momentum" },
+    { id: "volume_momentum_screen", table: "volume_momentum_screen", label: "Volume Momentum", group: "momentum" },
+
+    { id: "stage4_downtrend", table: "stage4_downtrend", label: "Stage 4 Downtrend", group: "bearish" },
+    { id: "fresh_breakdown", table: "fresh_breakdown", label: "Fresh Breakdown", group: "bearish" },
+    { id: "bearish_tight_base", table: "bearish_tight_base", label: "Bearish Tight Base", group: "bearish" },
 ];
 
-// Per-tab accent colours for visual differentiation
-const TAB_COLORS = ["#3b82f6", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6"];
+// ─── CORPORATE ANNOUNCEMENTS · DATA LAYER ─────────────────────────────────────
+// Source: public.corporate_announcements (NSE feed). The query selects only the columns the UI needs;
+// search_vector, isin, created_at and the pipeline flags (priority/processed/status) never leave the server.
+// Paging is keyset-based on (announcement_datetime, seq_id) so each page is a single index range scan.
+const ANN_PAGE = 100;
+const ANN_COLS = "seq_id,category,announcement_text,announcement_datetime,attachment_url,attachment_size,tags";
+const ANN_TTL = 5 * 60 * 1000;
+const ANN_CACHE = new Map(); // symbol -> { rows, hasMore, ts }  (revisits within 5 min are instant)
+const IST_MS = 330 * 60000;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-// ─── TAB ICONS (SVG-based, sharper than glyphs) ───────────────────────────────
-const TAB_ICONS = [
-    // Overview – compass rose
-    ({ color, size = 16 }) => (
-        <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
-            <circle cx="8" cy="8" r="6.5" stroke={color} strokeWidth="1.2" opacity="0.4"/>
-            <circle cx="8" cy="8" r="1.5" fill={color}/>
-            <path d="M8 2v2M8 12v2M2 8h2M12 8h2" stroke={color} strokeWidth="1.2" strokeLinecap="round"/>
-            <path d="M5.5 5.5L7.2 7.2M8.8 8.8L10.5 10.5" stroke={color} strokeWidth="1" strokeLinecap="round" opacity="0.6"/>
-        </svg>
-    ),
-    // Financials – bar chart
-    ({ color, size = 16 }) => (
-        <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
-            <rect x="2" y="9" width="3" height="5" rx="1" fill={color} opacity="0.9"/>
-            <rect x="6.5" y="5" width="3" height="9" rx="1" fill={color}/>
-            <rect x="11" y="2" width="3" height="12" rx="1" fill={color} opacity="0.7"/>
-        </svg>
-    ),
-    // Thesis – lightbulb
-    ({ color, size = 16 }) => (
-        <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
-            <path d="M8 2C5.8 2 4 3.8 4 6c0 1.5.8 2.8 2 3.5V11h4V9.5C11.2 8.8 12 7.5 12 6c0-2.2-1.8-4-4-4z" stroke={color} strokeWidth="1.2" fill="none"/>
-            <path d="M6 12h4M6.5 13.5h3" stroke={color} strokeWidth="1.2" strokeLinecap="round"/>
-        </svg>
-    ),
-    // Risks – shield
-    ({ color, size = 16 }) => (
-        <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
-            <path d="M8 2L3 4.5V8c0 2.8 2 5.2 5 6 3-0.8 5-3.2 5-6V4.5L8 2z" stroke={color} strokeWidth="1.2" fill="none"/>
-            <path d="M8 6v3M8 10.5v.5" stroke={color} strokeWidth="1.4" strokeLinecap="round"/>
-        </svg>
-    ),
-    // Full Report – document
-    ({ color, size = 16 }) => (
-        <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
-            <rect x="3" y="1.5" width="10" height="13" rx="1.5" stroke={color} strokeWidth="1.2" fill="none"/>
-            <path d="M5.5 5.5h5M5.5 8h5M5.5 10.5h3" stroke={color} strokeWidth="1.1" strokeLinecap="round"/>
-        </svg>
-    ),
+// Buckets are derived from NSE's free-text `category` first, then the filing text. The `tags` / `priority`
+// columns are only a last-resort fallback: they are noisy (e.g. trading-window notices are tagged ORDER_FLOW,
+// voting results are tagged EARNINGS).
+const ANN_BUCKETS = [
+    { key: "results",  label: "Results & board",      tone: "blue" },
+    { key: "deals",    label: "Deals & orders",       tone: "green" },
+    { key: "capital",  label: "Capital & ratings",    tone: "amber" },
+    { key: "people",   label: "Management",           tone: "purple" },
+    { key: "risk",     label: "Risk & legal",         tone: "rose" },
+    { key: "investor", label: "Investor comms",       tone: "cyan" },
+    { key: "meetings", label: "Shareholder meetings", tone: "indigo" },
+    { key: "routine",  label: "Routine",              tone: "slate" },
 ];
+const ANN_BUCKET_BY_KEY = Object.fromEntries(ANN_BUCKETS.map(b => [b.key, b]));
+const annColor = (C, key) => { const t = ANN_BUCKET_BY_KEY[key] && ANN_BUCKET_BY_KEY[key].tone; return (t && C[t]) || "#94a3b8"; };
 
-// ─── BUSINESS ANALYSIS CARD (Premium) ────────────────────────────────────────
-function BusinessAnalysisCard({ analysis, D, C, isPhone }) {
-    const [activeTab, setActiveTab] = useState(0);
-    const [animKey, setAnimKey] = useState(0);
-    const [hoverTab, setHoverTab] = useState(null);
+const ANN_CAT_RULES = [
+    [/newspaper|trading window|loss of share|duplicate share/i, "routine", "low"],
+    [/fraud|default|arrest|insolvency|litigation|dispute|action\(s\) taken|orders? passed|penalt|disciplinary|winding|liquidation|resolution plan/i, "risk", "high"],
+    [/outcome of board|financial results?|earnings|integrated filing/i, "results", "high"],
+    [/board meeting/i, "results", "med"],
+    [/resignation/i, "people", "high"],
+    [/appointment|cessation|change in management|directorate|key managerial|auditor/i, "people", "med"],
+    [/dividend|record date|bonus|split|sub-?division|buy-?back|rights|consolidation|capital reduction/i, "capital", "high"],
+    [/esop|esos|esps|allotment|employee stock/i, "capital", "low"],
+    [/rating/i, "capital", "med"],
+    [/bagging|receiving of orders|acquisition|merger|amalgamation|demerger|arrangement|restructuring|joint venture|divest|disposal|slump|fund raising|preferential|qip|ncd|debenture/i, "deals", "high"],
+    [/launch|new project|capacity|expansion|commissioning/i, "deals", "med"],
+    [/shareholders? meeting|general meeting|postal ballot|voting|scrutini/i, "meetings", "med"],
+    [/analysts|investor|con\.? call|presentation|transcript/i, "investor", "med"],
+];
+const ANN_TEXT_RULES = [
+    [/tax(?:es)? at source|\btds\b|not registered|e-?mail (?:ids?|addresses)|machine[- ]readable|legible|updation of cin|\bcin\b|dispatch of|loss of share|duplicate/i, "routine", "low"],
+    [/\b(?:fire|explosion|penalty|show[- ]cause|raid|search and seizure|fraud|default|strike|lockout|cyber|insolvency|nclt|nclat|aptel|tribunal|litigation|sebi order|gst (?:notice|order|demand)|income[- ]tax (?:notice|order|demand))\b/i, "risk", "high"],
+    [/\b(?:acqui(?:re|sition|red)|merger|amalgamation|demerger|joint venture|slump sale|divest)/i, "deals", "high"],
+    [/\b(?:orders?|contracts?|letter of award|loi|awarded|bidder|h-?1|mou|partnership|launch(?:ed|es)?|commission(?:ed|ing)|capacity|expansion)\b/i, "deals", "med"],
+    [/\b(?:dividend|bonus|buy-?back|stock split|sub-?division|record date|rights issue|fund ?raising|ncds?|debentures?|qip|preferential|warrants?)\b/i, "capital", "high"],
+    [/reclassif|promoter (?:holding|group)|pledge|encumbr|block deal|open offer/i, "capital", "med"],
+    [/\b(?:credit rating|crisil|icra|care ratings|india ratings|acuit[eé])\b/i, "capital", "med"],
+    [/\b(?:ceo|cfo|chief (?:executive|financial)|managing director|chairman|resign(?:ed|ation)?)\b/i, "people", "high"],
+    [/\b(?:appoint(?:ed|ment)?|re-?appoint(?:ed|ment)?|cessation|key managerial|auditors?)\b/i, "people", "med"],
+    [/\b(?:financial results?|quarter ended|unaudited|audited|earnings|q[1-4] ?fy ?\d{2})\b/i, "results", "med"],
+    [/\b(?:transcript|presentation)\b/i, "investor", "med"],
+    [/\b(?:institutional investors?|analysts?|investor meet|conference|con\.? call)\b/i, "investor", "low"],
+    [/\b(?:agm|annual general meeting|egm|postal ballot|e-?voting)\b/i, "meetings", "med"],
+];
+const ANN_TAG_FALLBACK = {
+    EARNINGS: ["results", "med"], BOARD_MEETING: ["results", "med"], MANAGEMENT_CHANGE: ["people", "med"],
+    DIVIDEND: ["capital", "med"], CORPORATE_ACTION: ["capital", "med"], "M&A": ["deals", "high"],
+    ORDER_FLOW: ["deals", "med"], TRANSCRIPT: ["investor", "med"], INVESTOR_ACTIVITY: ["investor", "low"],
+};
 
-    if (!analysis) return null;
+function classifyAnn(row) {
+    const cat = String(row.category || "").trim();
+    const text = String(row.announcement_text || "");
+    let bucket = null, imp = "low";
+    for (const [re, b, i] of ANN_CAT_RULES) if (re.test(cat)) { bucket = b; imp = i; break; }
+    if (bucket === "investor" && /analysts|institutional/i.test(cat)) {
+        imp = /transcript|audio|recording|earnings call|presentation/i.test(text) ? "med" : "low";
+    }
+    if (!bucket) { // generic categories: Updates / General Updates / Press Release / Other
+        for (const [re, b, i] of ANN_TEXT_RULES) if (re.test(text)) { bucket = b; imp = i; break; }
+    }
+    if (!bucket && /press release/i.test(cat)) { bucket = "investor"; imp = "med"; }
+    if (!bucket) {
+        const tags = Array.isArray(row.tags) ? row.tags : [];
+        if (!tags.includes("INSIDER_WINDOW")) {
+            for (const t of tags) if (ANN_TAG_FALLBACK[t]) { [bucket, imp] = ANN_TAG_FALLBACK[t]; break; }
+        }
+    }
+    if (!bucket) { bucket = "routine"; imp = "low"; }
+    if (bucket === "people" && /\b(?:ceo|cfo|chief (?:executive|financial)|managing director|chairman)\b/i.test(text)) imp = "high";
+    return { bucket, imp };
+}
 
-    const handleTabChange = (idx) => {
-        if (idx === activeTab) return;
-        setActiveTab(idx);
-        setAnimKey(k => k + 1);
+const ANN_PRETTY_CAT = [
+    [/analysts\/institutional/i, "Analyst / investor meet"], [/outcome of board meeting/i, "Board meeting outcome"],
+    [/copy of newspaper/i, "Newspaper publication"], [/bagging\/receiving/i, "Order / contract"],
+    [/pendency of litigation/i, "Litigation / dispute"], [/action\(s\) taken/i, "Regulatory action"],
+    [/resignation of director/i, "Director / KMP resignation"], [/corporate insolvency/i, "Insolvency process (CIRP)"],
+    [/credit rating/i, "Credit rating"], [/shareholders meeting/i, "Shareholder meeting"],
+    [/esop\/esos/i, "ESOP allotment"], [/^change in management/i, "Change in management"],
+];
+const prettyCat = c => { const s = String(c || "").trim(); for (const [re, v] of ANN_PRETTY_CAT) if (re.test(s)) return v; return s; };
+const ANN_SPECIAL = {
+    "schedule of meet": "Schedule of analyst / investor meet", "transcript": "Conference call transcript",
+    "investor presentation": "Investor presentation", "general updates": "General update", "general update": "General update", "updates": "Update",
+};
+const annNorm = s => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+const cap1 = s => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
+
+// NSE's `announcement_text` is mostly "<Company> has informed the Exchange about <Category>" — strip that
+// boilerplate, pull the quoted subject/title where one exists, and fall back to a readable category label.
+function cleanAnn(row) {
+    const cat = String(row.category || "").trim();
+    let t = String(row.announcement_text || "").replace(/\s+/g, " ").trim();
+    t = t.replace(/^.{0,140}?\bhas\s+(?:informed|submitted|intimated|updated)\s+(?:to\s+)?the\s+Exchange\b[,.]?\s*(?:about|regarding|that)?\s*/i, "");
+    let quoted = null;
+    if (/^(?:updates?|general updates?|press release)/i.test(cat)) {
+        const m = t.match(/[“"‘]([^“”"‘’]{14,}?)[”"’]|(?:^|[\s(])'([^']{14,}?)'(?=[\s.,;)]|$)/);
+        if (m) quoted = (m[1] || m[2]).trim();
+    }
+    t = t.replace(/^['"‘’“”.,:;\s-]+/, "").replace(/^General Updates?\s*[-–:]\s*/i, "").replace(/['"‘’“”]+(\.)?$/, "$1").trim();
+    const head = (quoted || t).replace(/^the\s+(?=\w)/i, "");
+    const remN = annNorm(head), catN = annNorm(cat);
+    let headline;
+    if (ANN_SPECIAL[remN]) headline = ANN_SPECIAL[remN];
+    else if (!remN || catN === remN || (remN.length >= 4 && catN.includes(remN))) headline = ANN_SPECIAL[catN] || prettyCat(cat) || "Announcement";
+    else headline = cap1(head);
+    return { headline };
+}
+
+function parseIst(s) {
+    if (!s) return null;
+    const str = String(s).trim();
+    let ms;
+    if (/(?:Z|[+-]\d{2}(?::?\d{2})?)$/.test(str.slice(10))) ms = Date.parse(str.replace(" ", "T"));
+    else {
+        const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/.exec(str);
+        if (!m) return null;
+        ms = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)) - IST_MS; // feed timestamps are NSE / IST wall-clock
+    }
+    if (isNaN(ms)) return null;
+    const d = new Date(ms + IST_MS), pad = x => String(x).padStart(2, "0");
+    return { ms, y: d.getUTCFullYear(), mo: d.getUTCMonth(), d: d.getUTCDate(), dow: d.getUTCDay(),
+        day: `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`, hm: `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}` };
+}
+function relTime(ms, now = Date.now()) {
+    const s = Math.max(0, Math.round((now - ms) / 1000));
+    if (s < 60) return "just now";
+    if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+    if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+    const d = Math.floor(s / 86400);
+    if (d < 14) return `${d}d ago`;
+    if (d < 63) return `${Math.floor(d / 7)}w ago`;
+    return `${Math.floor(d / 30)}mo ago`;
+}
+function istDayKey(offsetDays = 0) {
+    const d = new Date(Date.now() + IST_MS - offsetDays * 86400000);
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+}
+function tidySize(s) {
+    const m = /^([\d.]+)\s*(KB|MB|GB)$/i.exec(String(s || "").trim());
+    if (!m) return "";
+    const v = parseFloat(m[1]), u = m[2].toUpperCase();
+    return u === "KB" ? `${Math.round(v)} KB` : `${v.toFixed(1)} ${u}`;
+}
+
+function enrichAnn(row) {
+    const p = parseIst(row.announcement_datetime);
+    const { bucket, imp } = classifyAnn(row);
+    const { headline } = cleanAnn(row);
+    const url = /^https?:\/\//i.test(row.attachment_url || "") ? row.attachment_url : null;
+    const ext = url ? ((url.split(/[?#]/)[0].match(/\.([a-z0-9]{2,4})$/i) || [])[1] || "file").toUpperCase() : null;
+    return {
+        id: row.seq_id, dtRaw: row.announcement_datetime, p, ms: p ? p.ms : 0, bucket, imp, headline,
+        cat: prettyCat(row.category), url, ext, size: tidySize(row.attachment_size),
+        search: `${headline} ${row.category || ""} ${ANN_BUCKET_BY_KEY[bucket].label}`.toLowerCase(),
+    };
+}
+
+async function fetchAnnPage(sym, cursor, signal) {
+    let url = `${SUPABASE_URL}/rest/v1/corporate_announcements?select=${ANN_COLS}&symbol=eq.${encodeURIComponent(sym)}`
+        + `&order=announcement_datetime.desc,seq_id.desc&limit=${ANN_PAGE + 1}`;
+    if (cursor) {
+        const dt = String(cursor.dtRaw).replace(/"/g, "");
+        url += `&or=${encodeURIComponent(`(announcement_datetime.lt."${dt}",and(announcement_datetime.eq."${dt}",seq_id.lt.${Number(cursor.id)}))`)}`;
+    }
+    const res = await fetch(url, { signal, headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}` } });
+    if (!res.ok) throw new Error(`Filings request failed (HTTP ${res.status})`);
+    const data = await res.json();
+    const hasMore = data.length > ANN_PAGE;
+    return { rows: (hasMore ? data.slice(0, ANN_PAGE) : data).map(enrichAnn), hasMore };
+}
+
+
+// ─── CORPORATE ANNOUNCEMENTS · UI ─────────────────────────────────────────────
+function AnnIcon({ name, size = 14 }) {
+    const p = { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true };
+    if (name === "search") return <svg {...p}><circle cx="11" cy="11" r="7" /><path d="M21 21l-4.3-4.3" /></svg>;
+    if (name === "file") return <svg {...p}><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /><path d="M9 14h6M9 17h4" /></svg>;
+    if (name === "check") return <svg {...p}><path d="M5 12l5 5L20 7" /></svg>;
+    return null;
+}
+
+const AnnRow = React.memo(function AnnRow({ r, D, C }) {
+    const [open, setOpen] = useState(false);
+    const col = annColor(C, r.bucket);
+    const b = ANN_BUCKET_BY_KEY[r.bucket];
+    const long = r.headline.length > 130;
+    const dot = r.imp === "high" ? 11 : 9;
+    const low = r.imp === "low";
+    return (
+        <div className="ptd-ann-row">
+            <div className="ptd-ann-time" style={{ fontFamily: MONO, fontSize: 11.5, color: D.muted, paddingTop: 3, textAlign: "right" }}>{r.p ? r.p.hm : "--"}</div>
+            <div style={{ position: "relative" }}>
+                <span style={{ position: "absolute", left: "50%", top: 0, bottom: 0, width: 1, background: D.border, transform: "translateX(-50%)" }} />
+                <span style={{
+                    position: "absolute", left: "50%", top: 5, width: dot, height: dot, borderRadius: "50%", transform: "translateX(-50%)",
+                    background: low ? D.card : col, border: `2px solid ${low ? withAlpha(col, 0.55) : col}`,
+                    boxShadow: r.imp === "high" ? `0 0 0 4px ${withAlpha(col, 0.18)}` : "none",
+                }} />
+            </div>
+            <div style={{ minWidth: 0 }}>
+                <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "4px 8px", marginBottom: 4 }}>
+                    <Chip color={col} style={{ padding: "2px 8px", fontSize: 10.5 }}>{b.label}</Chip>
+                    <span style={{ fontSize: 11.5, color: D.muted, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.cat}</span>
+                    {r.imp === "high" && <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: ".1em", textTransform: "uppercase", color: C.amber }}>Material</span>}
+                    <span className="ptd-ann-inlinetime" style={{ fontFamily: MONO, fontSize: 11, color: D.muted }}>{r.p ? r.p.hm : ""}</span>
+                </div>
+                <div style={{
+                    fontSize: 14, lineHeight: 1.45, fontWeight: low ? 500 : 600, color: low ? D.subtext : D.text, wordBreak: "break-word",
+                    ...(open ? {} : { display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }),
+                }}>{r.headline}</div>
+                {long && (
+                    <button onClick={() => setOpen(o => !o)} style={{ border: "none", background: "none", padding: 0, marginTop: 4, cursor: "pointer", fontSize: 11.5, fontWeight: 600, color: D.accent }}>
+                        {open ? "Show less" : "Show more"}
+                    </button>
+                )}
+            </div>
+            {r.url && (
+                <div className="ptd-ann-attachcell">
+                    <a className="ptd-ann-attach" href={r.url} target="_blank" rel="noopener noreferrer" title="Open the original filing on NSE" aria-label={`Open original filing (${r.ext})`}>
+                        <AnnIcon name="file" size={13} />
+                        <span>{r.ext}{r.size ? ` · ${r.size}` : ""}</span>
+                    </a>
+                </div>
+            )}
+        </div>
+    );
+});
+
+function AnnouncementsSection({ symbol, company, D, C }) {
+    const sym = String(symbol || "").trim().toUpperCase();
+    const rootRef = useRef(null);
+    const abortRef = useRef(null);
+    const [st, setSt] = useState(() => {
+        const c = ANN_CACHE.get(sym);
+        return c && Date.now() - c.ts < ANN_TTL
+            ? { status: "ready", rows: c.rows, hasMore: c.hasMore, error: "" }
+            : { status: "idle", rows: [], hasMore: false, error: "" };
+    });
+    const [paging, setPaging] = useState(false);
+    const [bucket, setBucket] = useState("all");
+    const [q, setQ] = useState("");
+    const [material, setMaterial] = useState(false);
+    const [showRoutine, setShowRoutine] = useState(false);
+
+    const start = useCallback(() => {
+        if (abortRef.current) abortRef.current.abort();
+        const ac = new AbortController();
+        abortRef.current = ac;
+        setSt(s => ({ ...s, status: "loading", error: "" }));
+        fetchAnnPage(sym, null, ac.signal)
+            .then(({ rows, hasMore }) => {
+                if (ac.signal.aborted) return;
+                ANN_CACHE.set(sym, { rows, hasMore, ts: Date.now() });
+                setSt({ status: "ready", rows, hasMore, error: "" });
+            })
+            .catch(e => {
+                if (ac.signal.aborted || (e && e.name === "AbortError")) return;
+                setSt(s => ({ ...s, status: "error", error: String((e && e.message) || e) }));
+            });
+    }, [sym]);
+
+    // Lazy: nothing is requested until the section is within ~700px of the viewport (or the nav jumps to it).
+    useEffect(() => {
+        if (st.status !== "idle") return undefined;
+        const el = rootRef.current;
+        if (!el || typeof IntersectionObserver === "undefined") { start(); return undefined; }
+        const io = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { io.disconnect(); start(); } }, { rootMargin: "700px 0px" });
+        io.observe(el);
+        return () => io.disconnect();
+    }, [st.status, start]);
+    useEffect(() => () => { if (abortRef.current) abortRef.current.abort(); }, []);
+
+    const loadMore = () => {
+        const last = st.rows[st.rows.length - 1];
+        if (!last || paging) return;
+        if (abortRef.current) abortRef.current.abort();
+        const ac = new AbortController();
+        abortRef.current = ac;
+        setPaging(true);
+        setSt(s => ({ ...s, error: "" }));
+        fetchAnnPage(sym, last, ac.signal)
+            .then(({ rows, hasMore }) => {
+                if (ac.signal.aborted) return;
+                const seen = new Set(st.rows.map(r => r.id));
+                const merged = st.rows.concat(rows.filter(r => !seen.has(r.id)));
+                ANN_CACHE.set(sym, { rows: merged, hasMore, ts: Date.now() });
+                setSt({ status: "ready", rows: merged, hasMore, error: "" });
+                setPaging(false);
+            })
+            .catch(e => {
+                if (ac.signal.aborted || (e && e.name === "AbortError")) return;
+                setPaging(false);
+                setSt(s => ({ ...s, error: String((e && e.message) || e) }));
+            });
     };
 
-    const tab = ANALYSIS_TABS[activeTab];
-    const content = analysis[tab.key] || "";
-    const tabColor = TAB_COLORS[activeTab];
+    // ── summary numbers, bucket counts and the 6-month activity strip ──
+    const view = useMemo(() => {
+        const rows = st.rows;
+        const now = Date.now(), cutoff = now - 90 * 86400000;
+        const counts = {}; let high = 0, n90 = 0, h90 = 0;
+        rows.forEach(r => {
+            counts[r.bucket] = (counts[r.bucket] || 0) + 1;
+            if (r.imp === "high") high++;
+            if (r.ms >= cutoff) { n90++; if (r.imp === "high") h90++; }
+        });
+        const oldest = rows.length ? rows[rows.length - 1] : null;
+        const lastResults = rows.find(r => r.bucket === "results" && r.imp === "high") || rows.find(r => r.bucket === "results") || null;
+        const nonRoutine = rows.find(r => r.bucket !== "routine") || rows[0] || null;
 
-    const analyzedDate = analysis.analyzed_at
-        ? new Date(analysis.analyzed_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
-        : null;
+        const nowIst = new Date(now + IST_MS);
+        const list = [];
+        for (let i = 5; i >= 0; i--) {
+            const dt = new Date(Date.UTC(nowIst.getUTCFullYear(), nowIst.getUTCMonth() - i, 1));
+            list.push({ key: `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}`, label: MONTHS[dt.getUTCMonth()], total: 0, high: 0, partial: false });
+        }
+        const idx = new Map(list.map((m, i) => [m.key, i]));
+        rows.forEach(r => { if (!r.p) return; const i = idx.get(r.p.day.slice(0, 7)); if (i != null) { list[i].total++; if (r.imp === "high") list[i].high++; } });
+        let from = 0;
+        if (st.hasMore && oldest && oldest.p) { const oi = idx.get(oldest.p.day.slice(0, 7)); if (oi != null) { from = oi; list[oi].partial = true; } }
+        return { counts, high, n90, h90, cutoff, oldest, lastResults, nonRoutine, months: list.slice(from), now };
+    }, [st.rows, st.hasMore]);
 
-    const isDark = D.isDark;
+    // ── filter + group by IST day ──
+    const list = useMemo(() => {
+        const needle = q.trim().toLowerCase();
+        const rows = st.rows.filter(r => {
+            if (bucket !== "all" && r.bucket !== bucket) return false;
+            if (bucket === "all" && r.bucket === "routine" && !showRoutine) return false;
+            if (material && r.imp !== "high") return false;
+            if (needle && !r.search.includes(needle)) return false;
+            return true;
+        });
+        const today = istDayKey(0), yest = istDayKey(1);
+        const groups = [];
+        rows.forEach(r => {
+            const key = r.p ? r.p.day : "unknown";
+            let g = groups[groups.length - 1];
+            if (!g || g.key !== key) {
+                const label = !r.p ? "Undated"
+                    : key === today ? `Today · ${DOW[r.p.dow]}, ${r.p.d} ${MONTHS[r.p.mo]}`
+                    : key === yest ? `Yesterday · ${DOW[r.p.dow]}, ${r.p.d} ${MONTHS[r.p.mo]}`
+                    : `${DOW[r.p.dow]}, ${r.p.d} ${MONTHS[r.p.mo]} ${r.p.y}`;
+                g = { key, label, items: [] };
+                groups.push(g);
+            }
+            g.items.push(r);
+        });
+        return { rows, groups };
+    }, [st.rows, bucket, q, material, showRoutine]);
 
-    // Glassy card base
-    const cardBg = isDark
-        ? "linear-gradient(160deg, rgba(13,20,40,0.97) 0%, rgba(8,14,30,0.99) 100%)"
-        : "linear-gradient(160deg, rgba(255,255,255,0.99) 0%, rgba(248,250,255,0.99) 100%)";
+    const routineN = view.counts.routine || 0;
+    const hiddenRoutine = bucket === "all" && !showRoutine ? routineN : 0;
+    const filtersOn = bucket !== "all" || q.trim() !== "" || material;
+    const clearFilters = () => { setBucket("all"); setQ(""); setMaterial(false); };
 
-    const glassEdge = isDark
-        ? "0 0 0 1px rgba(255,255,255,0.07) inset, 0 0 0 1px rgba(100,130,255,0.05) inset"
-        : "0 0 0 1px rgba(255,255,255,0.95) inset, 0 0 0 1px rgba(99,102,241,0.06) inset";
+    const pill = (on, color) => ({
+        display: "inline-flex", alignItems: "center", gap: 7, flexShrink: 0, cursor: "pointer", padding: "6px 12px", borderRadius: 999,
+        fontSize: 12.5, fontWeight: on ? 600 : 500, whiteSpace: "nowrap", transition: "all .12s",
+        border: `1px solid ${on ? withAlpha(color, 0.5) : D.border}`, background: on ? withAlpha(color, 0.12) : "transparent", color: on ? color : D.subtext,
+    });
+    const kpi = (label, value, hint) => (
+        <div style={{ padding: "12px 14px", borderRadius: 12, border: `1px solid ${D.border}`, background: D.soft, minWidth: 0 }}>
+            <div style={{ fontSize: 10.5, fontWeight: 600, letterSpacing: ".1em", textTransform: "uppercase", color: D.muted, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{label}</div>
+            <div style={{ fontFamily: MONO, fontSize: 20, fontWeight: 600, margin: "5px 0 3px", color: D.text, letterSpacing: "-0.02em" }}>{value}</div>
+            <div style={{ fontSize: 11.5, color: D.subtext, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{hint}</div>
+        </div>
+    );
 
-    const premiumShadow = isDark
-        ? `0 40px 100px rgba(0,0,0,0.65), 0 16px 40px rgba(0,0,0,0.40), ${glassEdge}`
-        : `0 32px 80px rgba(15,23,42,0.12), 0 8px 24px rgba(15,23,42,0.06), ${glassEdge}`;
+    const ready = st.status === "ready";
+    const maxBar = Math.max(1, ...view.months.map(m => m.total));
 
     return (
-        <div style={{
-            borderRadius: 28,
-            background: cardBg,
-            boxShadow: premiumShadow,
-            overflow: "hidden",
-            position: "relative",
-            marginBottom: 18,
-        }}>
-            {/* ── MULTI-LAYER AMBIENT GLOW ────────────────────── */}
-            <div style={{
-                position: "absolute", inset: 0, pointerEvents: "none", zIndex: 0,
-                background: isDark
-                    ? `radial-gradient(ellipse 80% 300px at 15% -60px, ${withAlpha(tabColor, 0.13)} 0%, transparent 65%), radial-gradient(ellipse 50% 200px at 85% 0%, ${withAlpha(tabColor, 0.07)} 0%, transparent 60%)`
-                    : `radial-gradient(ellipse 80% 250px at 15% -60px, ${withAlpha(tabColor, 0.08)} 0%, transparent 65%), radial-gradient(ellipse 40% 160px at 85% 0%, ${withAlpha(tabColor, 0.05)} 0%, transparent 60%)`,
-                transition: "background 0.6s cubic-bezier(0.4,0,0.2,1)",
-            }} />
+        <div ref={rootRef} id="ptd-announcements" style={{ scrollMarginTop: 64 }}>
+            <Card D={D}>
+                <CardTitle D={D} kicker="Exchange filings" title="Corporate announcements"
+                    sub={`Every NSE disclosure by ${company || sym}, newest first, grouped by what it means for the stock. Open any row's file for the original filing.`}
+                    right={<Chip color={D.accent}>NSE feed</Chip>} />
 
-            {/* ── HEADER ZONE ─────────────────────────────────── */}
-            <div style={{ position: "relative", zIndex: 2, padding: isPhone ? "24px 20px 0" : "32px 36px 0" }}>
+                {(st.status === "idle" || st.status === "loading") && (
+                    <div style={{ display: "grid", gap: 10 }}>
+                        {[0, 1, 2, 3, 4].map(i => <div key={i} style={{ height: 58, borderRadius: 12, background: D.soft, animation: "ptdPulse 1.4s ease-in-out infinite", animationDelay: `${i * 0.1}s` }} />)}
+                    </div>
+                )}
 
-                {/* Top meta row: eyebrow + score ring */}
-                <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 20, marginBottom: 20, flexWrap: "wrap" }}>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                        {/* Eyebrow bar */}
-                        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
-                            <div style={{
-                                display: "flex", alignItems: "center", gap: 6,
-                                padding: "4px 10px 4px 8px",
-                                borderRadius: 999,
-                                background: withAlpha(tabColor, isDark ? 0.12 : 0.08),
-                                border: `1px solid ${withAlpha(tabColor, isDark ? 0.22 : 0.15)}`,
-                                transition: "all 0.3s ease",
-                            }}>
-                                <div style={{ width: 5, height: 5, borderRadius: "50%", background: tabColor, boxShadow: `0 0 6px ${withAlpha(tabColor, 0.8)}` }} />
-                                <span style={{
-                                    fontSize: 9.5, color: tabColor, textTransform: "uppercase",
-                                    letterSpacing: ".2em", fontWeight: 800,
-                                    fontFamily: "'DM Sans', sans-serif",
-                                    transition: "color 0.3s",
-                                }}>Research & Analysis</span>
+                {st.status === "error" && (
+                    <div style={{ padding: "22px 16px", textAlign: "center", borderRadius: 12, border: `1px solid ${withAlpha(C.rose, 0.25)}`, background: withAlpha(C.rose, 0.07) }}>
+                        <div style={{ fontSize: 13.5, color: D.text, fontWeight: 600 }}>Could not load announcements</div>
+                        <div style={{ fontSize: 12, color: D.subtext, margin: "4px 0 12px" }}>{st.error}</div>
+                        <button onClick={start} style={{ ...pill(true, D.accent), margin: "0 auto" }}>Try again</button>
+                    </div>
+                )}
+
+                {ready && st.rows.length === 0 && (
+                    <div style={{ padding: "34px 12px", textAlign: "center", color: D.muted, fontSize: 13 }}>
+                        No exchange filings on record for {sym} yet.
+                    </div>
+                )}
+
+                {ready && st.rows.length > 0 && (
+                    <>
+                        <div className="ptd-ann-kpis">
+                            {kpi("Filings · 90 days", `${view.n90}${st.hasMore && view.oldest && view.oldest.ms >= view.cutoff ? "+" : ""}`, `${view.h90} material`)}
+                            {kpi("Latest filing", st.rows[0].ms ? relTime(st.rows[0].ms, view.now) : "--", st.rows[0].cat)}
+                            {kpi("Latest results", view.lastResults && view.lastResults.p ? `${view.lastResults.p.d} ${MONTHS[view.lastResults.p.mo]}` : "--", view.lastResults ? relTime(view.lastResults.ms, view.now) : "none in loaded filings")}
+                            {kpi("Material, all loaded", String(view.high), `of ${st.rows.length}${st.hasMore ? "+" : ""} filings`)}
+                        </div>
+
+                        <div style={{ margin: "12px 0 16px", padding: "12px 14px 10px", borderRadius: 12, border: `1px solid ${D.border}`, background: D.soft }}>
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 8 }}>
+                                <span style={{ fontSize: 10.5, fontWeight: 600, letterSpacing: ".1em", textTransform: "uppercase", color: D.muted }}>Filing activity by month</span>
+                                <span style={{ display: "inline-flex", gap: 12, fontSize: 11, color: D.subtext }}>
+                                    <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><span style={{ width: 8, height: 8, borderRadius: 2, background: C.amber }} />Material</span>
+                                    <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><span style={{ width: 8, height: 8, borderRadius: 2, background: withAlpha(D.muted, 0.45) }} />Other</span>
+                                </span>
+                            </div>
+                            <div style={{ display: "flex", alignItems: "flex-end", gap: 8, height: 64 }}>
+                                {view.months.map(m => {
+                                    const h = m.total ? Math.max(4, (m.total / maxBar) * 40) : 2;
+                                    const hh = m.total ? (m.high / m.total) * h : 0;
+                                    return (
+                                        <div key={m.key} title={`${m.label}: ${m.total} filings, ${m.high} material${m.partial ? " (partial month)" : ""}`} style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "flex-end", height: "100%" }}>
+                                            <span style={{ fontFamily: MONO, fontSize: 10.5, color: D.muted, marginBottom: 3 }}>{m.total || ""}</span>
+                                            <div style={{ width: "100%", maxWidth: 46, height: h, borderRadius: 4, overflow: "hidden", display: "flex", flexDirection: "column-reverse", background: withAlpha(D.muted, m.total ? 0.45 : 0.18) }}>
+                                                <div style={{ height: hh, background: C.amber }} />
+                                            </div>
+                                            <span style={{ fontSize: 10.5, color: D.muted, marginTop: 4 }}>{m.label}{m.partial ? "*" : ""}</span>
+                                        </div>
+                                    );
+                                })}
                             </div>
                         </div>
 
-                        {/* Title */}
-                        <div style={{
-                            fontSize: isPhone ? 24 : 30, fontWeight: 900, color: D.text,
-                            letterSpacing: "-0.05em", fontFamily: "'DM Sans', sans-serif",
-                            lineHeight: 1.08, marginBottom: 10,
-                        }}>
-                            Business Analysis
-                        </div>
-
-                        {/* Meta chips row */}
-                        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                            {analysis.company_name && (
-                                <span style={{
-                                    display: "inline-flex", alignItems: "center", gap: 5,
-                                    padding: "3px 9px", borderRadius: 8,
-                                    background: isDark ? withAlpha(D.text, 0.07) : withAlpha(D.text, 0.05),
-                                    border: `1px solid ${D.panelBorder}`,
-                                    fontSize: 11.5, color: D.text, fontWeight: 600,
-                                    fontFamily: "'DM Sans', sans-serif",
-                                }}>
-                                    {analysis.company_name}
-                                </span>
-                            )}
-                            {analysis.sector && (
-                                <span style={{
-                                    display: "inline-flex", alignItems: "center",
-                                    padding: "3px 9px", borderRadius: 8,
-                                    background: isDark ? withAlpha(tabColor, 0.09) : withAlpha(tabColor, 0.06),
-                                    border: `1px solid ${withAlpha(tabColor, 0.18)}`,
-                                    fontSize: 11.5, color: tabColor, fontWeight: 600,
-                                    fontFamily: "'DM Sans', sans-serif",
-                                    transition: "all 0.3s ease",
-                                }}>
-                                    {analysis.sector}
-                                </span>
-                            )}
-                            {analyzedDate && (
-                                <span style={{
-                                    fontSize: 11, color: D.subtext, opacity: 0.6,
-                                    fontFamily: "'DM Mono', monospace",
-                                    padding: "3px 6px",
-                                }}>· {analyzedDate}</span>
-                            )}
-                        </div>
-                    </div>
-
-                    {/* Score ring — elevated */}
-                    {analysis.score != null && (
-                        <div style={{
-                            padding: 2,
-                            borderRadius: "50%",
-                            background: isDark
-                                ? `radial-gradient(circle, ${withAlpha(tabColor, 0.15)} 0%, transparent 70%)`
-                                : `radial-gradient(circle, ${withAlpha(tabColor, 0.10)} 0%, transparent 70%)`,
-                            transition: "background 0.5s",
-                        }}>
-                            <ScoreRing score={Number(analysis.score)} D={D} C={C} />
-                        </div>
-                    )}
-                </div>
-
-                {/* ── PREMIUM TAB BAR ─────────────────────────── */}
-                <div style={{
-                    display: "flex",
-                    gap: isPhone ? 6 : 8,
-                    overflowX: "auto",
-                    marginLeft: isPhone ? -20 : -36,
-                    marginRight: isPhone ? -20 : -36,
-                    paddingLeft: isPhone ? 20 : 36,
-                    paddingRight: isPhone ? 20 : 36,
-                    paddingBottom: 0,
-                    scrollbarWidth: "none",
-                    msOverflowStyle: "none",
-                }}>
-                    {ANALYSIS_TABS.map((t, idx) => {
-                        const active = activeTab === idx;
-                        const hovering = hoverTab === idx && !active;
-                        const tColor = TAB_COLORS[idx];
-                        const IconComp = TAB_ICONS[idx];
-                        return (
-                            <button
-                                key={t.key}
-                                onClick={() => handleTabChange(idx)}
-                                onMouseEnter={() => setHoverTab(idx)}
-                                onMouseLeave={() => setHoverTab(null)}
-                                style={{
-                                    position: "relative",
-                                    flexShrink: 0,
-                                    border: "none",
-                                    cursor: "pointer",
-                                    outline: "none",
-                                    borderRadius: "12px 12px 0 0",
-                                    padding: isPhone ? "10px 14px 14px" : "11px 20px 16px",
-                                    background: active
-                                        ? isDark
-                                            ? `linear-gradient(180deg, ${withAlpha(tColor, 0.13)} 0%, ${withAlpha(tColor, 0.07)} 100%)`
-                                            : `linear-gradient(180deg, ${withAlpha(tColor, 0.09)} 0%, ${withAlpha(tColor, 0.05)} 100%)`
-                                        : hovering
-                                            ? isDark ? withAlpha(D.text, 0.04) : withAlpha(D.text, 0.03)
-                                            : "transparent",
-                                    transition: "background 0.2s ease",
-                                    // Active tab gets a top border glow
-                                    boxShadow: active
-                                        ? `inset 0 2px 0 0 ${tColor}, inset 1px 0 0 ${withAlpha(tColor, 0.15)}, inset -1px 0 0 ${withAlpha(tColor, 0.15)}`
-                                        : "none",
-                                }}
-                            >
-                                <div style={{
-                                    display: "flex",
-                                    alignItems: "center",
-                                    gap: isPhone ? 0 : 7,
-                                    flexDirection: isPhone ? "column" : "row",
-                                }}>
-                                    <div style={{
-                                        opacity: active ? 1 : hovering ? 0.7 : 0.45,
-                                        transition: "opacity 0.2s",
-                                        display: "flex", alignItems: "center", justifyContent: "center",
-                                        marginBottom: isPhone ? 4 : 0,
-                                    }}>
-                                        <IconComp color={active ? tColor : D.subtext} size={isPhone ? 14 : 15} />
-                                    </div>
-                                    <div style={{ display: "flex", flexDirection: "column", alignItems: isPhone ? "center" : "flex-start", gap: 1 }}>
-                                        <span style={{
-                                            fontSize: isPhone ? 10.5 : 12,
-                                            fontWeight: active ? 700 : 500,
-                                            color: active ? tColor : hovering ? D.text : D.subtext,
-                                            letterSpacing: active ? ".02em" : ".03em",
-                                            fontFamily: "'DM Sans', sans-serif",
-                                            whiteSpace: "nowrap",
-                                            transition: "color 0.2s",
-                                        }}>
-                                            {isPhone ? t.shortLabel : t.label}
-                                        </span>
-                                        {!isPhone && (
-                                            <span style={{
-                                                fontSize: 9.5, color: active ? withAlpha(tColor, 0.7) : D.subtext,
-                                                opacity: active ? 0.85 : 0.45,
-                                                fontFamily: "'DM Sans', sans-serif",
-                                                letterSpacing: ".01em",
-                                                transition: "all 0.2s",
-                                                whiteSpace: "nowrap",
-                                            }}>
-                                                {t.desc}
-                                            </span>
-                                        )}
-                                    </div>
-                                </div>
-                                {/* Active bottom fill bleed (connects tab to content) */}
-                                {active && (
-                                    <div style={{
-                                        position: "absolute", bottom: 0, left: 0, right: 0, height: 2,
-                                        background: isDark
-                                            ? `linear-gradient(180deg, ${withAlpha("#0d1428", 0.97)} 0%, ${withAlpha("#0d1428", 0.97)} 100%)`
-                                            : `linear-gradient(180deg, ${withAlpha("#ffffff", 0.97)} 0%, ${withAlpha("#f8fafd", 0.97)} 100%)`,
-                                        zIndex: 10,
-                                    }} />
-                                )}
+                        <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", marginBottom: 12 }}>
+                            <div style={{ position: "relative", flex: "1 1 220px", minWidth: 0 }}>
+                                <span style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", color: D.muted, display: "flex" }}><AnnIcon name="search" size={15} /></span>
+                                <input className="ptd-ann-input" value={q} onChange={e => setQ(e.target.value)} placeholder="Search filings, e.g. dividend, order, AGM"
+                                    aria-label="Search announcements"
+                                    style={{ width: "100%", padding: "9px 12px 9px 34px", borderRadius: 10, border: `1px solid ${D.border}`, background: "transparent", color: D.text, fontSize: 13, fontFamily: SANS }} />
+                            </div>
+                            <button onClick={() => setMaterial(m => !m)} style={pill(material, C.amber)} aria-pressed={material}>
+                                {material && <AnnIcon name="check" size={12} />}Material only
                             </button>
-                        );
-                    })}
-                    {/* Spacer fill line */}
-                    <div style={{ flex: 1, borderBottom: `1px solid ${D.panelBorder}`, marginBottom: 0 }} />
-                </div>
-            </div>
-
-            {/* ── CONTENT ZONE ────────────────────────────────── */}
-            <div style={{
-                position: "relative", zIndex: 1,
-                background: isDark
-                    ? `linear-gradient(180deg, ${withAlpha("#0d1428", 0.97)} 0%, ${withAlpha("#080e1e", 0.99)} 100%)`
-                    : `linear-gradient(180deg, ${withAlpha("#ffffff", 0.97)} 0%, ${withAlpha("#f8fafd", 0.99)} 100%)`,
-                borderTop: `1px solid ${D.panelBorder}`,
-            }}>
-                {/* Premium section header strip */}
-                <div style={{
-                    padding: isPhone ? "14px 20px" : "14px 36px",
-                    display: "flex", alignItems: "center", justifyContent: "space-between",
-                    borderBottom: `1px solid ${D.panelBorder}`,
-                    background: isDark
-                        ? withAlpha(tabColor, 0.04)
-                        : withAlpha(tabColor, 0.025),
-                    transition: "background 0.4s",
-                }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                        {/* Animated pulse dot */}
-                        <div style={{ position: "relative", width: 8, height: 8, flexShrink: 0 }}>
-                            <div style={{
-                                position: "absolute", inset: 0, borderRadius: "50%",
-                                background: tabColor, opacity: 0.25,
-                                animation: "baPulseRing 2s ease-in-out infinite",
-                                transform: "scale(1)",
-                            }} />
-                            <div style={{
-                                position: "absolute", inset: "2px",
-                                borderRadius: "50%", background: tabColor,
-                                boxShadow: `0 0 8px ${withAlpha(tabColor, 0.8)}`,
-                            }} />
+                            {routineN > 0 && bucket === "all" && (
+                                <button onClick={() => setShowRoutine(s => !s)} style={pill(showRoutine, D.accent)} aria-pressed={showRoutine}>
+                                    {showRoutine && <AnnIcon name="check" size={12} />}Routine ({routineN})
+                                </button>
+                            )}
                         </div>
-                        <span style={{
-                            fontSize: 11, color: tabColor, fontWeight: 700,
-                            letterSpacing: ".12em", textTransform: "uppercase",
-                            fontFamily: "'DM Sans', sans-serif",
-                        }}>
-                            {tab.label}
-                        </span>
-                        <span style={{
-                            fontSize: 11.5, color: D.subtext, opacity: 0.55,
-                            fontFamily: "'DM Sans', sans-serif", fontStyle: "italic",
-                        }}>
-                            — {tab.desc}
-                        </span>
-                    </div>
 
-                    {/* Right: content length indicator dots */}
-                    <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
-                        {ANALYSIS_TABS.map((_, idx) => (
-                            <div key={idx} style={{
-                                width: activeTab === idx ? 16 : 5,
-                                height: 5, borderRadius: 999,
-                                background: activeTab === idx ? tabColor : withAlpha(D.subtext, 0.2),
-                                transition: "all 0.3s cubic-bezier(0.4,0,0.2,1)",
-                                boxShadow: activeTab === idx ? `0 0 8px ${withAlpha(tabColor, 0.5)}` : "none",
-                            }} />
-                        ))}
-                    </div>
-                </div>
+                        <div style={{ display: "flex", gap: 6, overflowX: "auto", scrollbarWidth: "none", paddingBottom: 10 }}>
+                            <button onClick={() => setBucket("all")} style={pill(bucket === "all", D.accent)}>
+                                All <span style={{ fontFamily: MONO, fontSize: 11.5, opacity: 0.8 }}>{st.rows.length}</span>
+                            </button>
+                            {ANN_BUCKETS.filter(b => view.counts[b.key]).map(b => {
+                                const col = annColor(C, b.key);
+                                return (
+                                    <button key={b.key} onClick={() => setBucket(bucket === b.key ? "all" : b.key)} style={pill(bucket === b.key, col)}>
+                                        <span style={{ width: 7, height: 7, borderRadius: "50%", background: col }} />
+                                        {b.label} <span style={{ fontFamily: MONO, fontSize: 11.5, opacity: 0.8 }}>{view.counts[b.key]}</span>
+                                    </button>
+                                );
+                            })}
+                        </div>
 
-                {/* Scrollable markdown content */}
-                <div
-                    key={animKey}
-                    style={{
-                        padding: isPhone ? "22px 20px 32px" : "30px 36px 42px",
-                        maxHeight: 600,
-                        overflowY: "auto",
-                        animation: "baFadeSlide 0.35s cubic-bezier(0.4,0,0.2,1) both",
-                        scrollbarWidth: "thin",
-                        scrollbarColor: `${withAlpha(tabColor, 0.25)} transparent`,
-                    }}
-                >
-                    <MarkdownLite text={content} D={D} accentColor={tabColor} />
-                </div>
+                        {list.groups.length === 0 ? (
+                            <div style={{ padding: "30px 12px", textAlign: "center", color: D.muted, fontSize: 13, borderTop: `1px solid ${D.border}` }}>
+                                Nothing matches these filters.{" "}
+                                {filtersOn && <button onClick={clearFilters} style={{ border: "none", background: "none", cursor: "pointer", color: D.accent, fontWeight: 600, fontSize: 13, padding: 0 }}>Clear filters</button>}
+                            </div>
+                        ) : (
+                            <div style={{ borderTop: `1px solid ${D.border}` }}>
+                                {list.groups.map(g => (
+                                    <div key={g.key}>
+                                        <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "14px 8px 4px" }}>
+                                            <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: ".12em", textTransform: "uppercase", color: D.muted, whiteSpace: "nowrap" }}>{g.label}</span>
+                                            <span style={{ flex: 1, height: 1, background: D.border }} />
+                                            <span style={{ fontFamily: MONO, fontSize: 11, color: D.muted }}>{g.items.length}</span>
+                                        </div>
+                                        {g.items.map(r => <AnnRow key={r.id} r={r} D={D} C={C} />)}
+                                    </div>
+                                ))}
+                            </div>
+                        )}
 
-                {/* Bottom fade-out gradient for scrollable content */}
-                <div style={{
-                    position: "sticky", bottom: 0, left: 0, right: 0,
-                    height: 48, pointerEvents: "none",
-                    background: isDark
-                        ? `linear-gradient(0deg, ${withAlpha("#080e1e", 0.92)} 0%, transparent 100%)`
-                        : `linear-gradient(0deg, ${withAlpha("#f8fafd", 0.92)} 0%, transparent 100%)`,
-                    marginTop: -48,
-                }} />
-            </div>
+                        {hiddenRoutine > 0 && list.groups.length > 0 && (
+                            <div style={{ marginTop: 10, padding: "10px 12px", borderRadius: 10, background: D.soft, fontSize: 12, color: D.subtext, display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
+                                <span>{hiddenRoutine} routine filings hidden (trading-window notices, newspaper copies, letters to shareholders).</span>
+                                <button onClick={() => setShowRoutine(true)} style={{ border: "none", background: "none", cursor: "pointer", color: D.accent, fontWeight: 600, fontSize: 12, padding: 0 }}>Show them</button>
+                            </div>
+                        )}
 
-            {/* ── INLINE KEYFRAMES ───────────────────────────── */}
-            <style>{`
-                @keyframes baFadeSlide {
-                    from { opacity: 0; transform: translateY(10px); }
-                    to   { opacity: 1; transform: translateY(0); }
-                }
-                @keyframes baPulseRing {
-                    0%, 100% { transform: scale(1); opacity: 0.25; }
-                    50%      { transform: scale(2.2); opacity: 0; }
-                }
-            `}</style>
+                        <div style={{ marginTop: 14, display: "flex", flexDirection: "column", alignItems: "center", gap: 8 }}>
+                            {st.error && <div style={{ fontSize: 12, color: C.rose }}>{st.error}</div>}
+                            {st.hasMore ? (
+                                <button onClick={loadMore} disabled={paging} style={{ ...pill(false, D.accent), padding: "9px 18px", opacity: paging ? 0.6 : 1 }}>
+                                    {paging ? "Loading…" : "Load older filings"}
+                                </button>
+                            ) : (
+                                <div style={{ fontSize: 11.5, color: D.muted }}>
+                                    All {st.rows.length} filings on record{view.oldest && view.oldest.p ? ` · oldest ${view.oldest.p.d} ${MONTHS[view.oldest.p.mo]} ${view.oldest.p.y}` : ""}
+                                </div>
+                            )}
+                            <div style={{ fontSize: 11, color: D.muted, textAlign: "center", lineHeight: 1.6, maxWidth: 640 }}>
+                                Categories and the Material flag are assigned automatically from NSE's category and the filing text to help you scan. Always read the original filing. {st.hasMore ? "* Month counts reflect loaded filings only." : ""}
+                            </div>
+                        </div>
+                    </>
+                )}
+            </Card>
         </div>
     );
 }
 
+// ─── TECHNICAL INSIGHT ENGINE (shared by the Technicals tab and the P2P technical view) ─────
+// ti = techFromSnapshot(...), ta = { sa: { rs_rating }, ws: weinstein row }, foot = { ids: screen ids }
+function buildTechInsight(ti, ta, foot) {
+    if (!ti) return null;
+    const sa = ta?.sa, ws = ta?.ws;
+    const rs = n(sa?.rs_rating) ?? n(ws?.rs_rating);
+    const mans = n(ws?.mansfield_rs), mansSlope = n(ws?.mansfield_rs_slope);
+    const stageLabel = ws?.stage_label ? String(ws.stage_label) : null;
+    const stageM = stageLabel ? stageLabel.match(/([1-4])/) : null;
+    const stage = stageM ? Number(stageM[1]) : null;
+    const sma = ti.sma, px = ti.price, L = ti.L;
+    const hi = ti.hi52, lo = ti.lo52;
+    const fromHigh = growth(px, hi, 2), aboveLow = growth(px, lo, 1);
+    const vs200 = sma[200] ? growth(px, sma[200]) : null;
+    const ext50 = sma[50] ? growth(px, sma[50]) : null;
+    const dayChg = ti.dayChg, ret3m = ti.ret3m, ret6m = ti.ret6m;
+    const rising = ti.hist != null && ti.histPrev != null ? ti.hist > ti.histPrev : null;
+    const f0 = v => Math.round(v).toLocaleString("en-IN");
+
+    // ── Minervini-style trend template (8 criteria) ──
+    const have = (...v) => v.every(x => x != null);
+    const tmpl = [
+        { key: "p", label: "Price above 150- and 200-DMA", ok: have(sma[150], sma[200]) ? px > sma[150] && px > sma[200] : null, detail: have(sma[150], sma[200]) ? `${f0(px)} vs ${f0(sma[150])} / ${f0(sma[200])}` : null },
+        { key: "x", label: "150-DMA above 200-DMA", ok: have(sma[150], sma[200]) ? sma[150] > sma[200] : null, detail: have(sma[150], sma[200]) ? `${f0(sma[150])} vs ${f0(sma[200])}` : null },
+        { key: "r", label: "200-DMA rising for a month", ok: ti.slope200 != null ? ti.slope200 > 0 : null, detail: ti.slope200 != null ? `${sgn(ti.slope200, 1)} in 1M` : null },
+        { key: "f", label: "50-DMA above 150- and 200-DMA", ok: have(sma[50], sma[150], sma[200]) ? sma[50] > sma[150] && sma[50] > sma[200] : null, detail: have(sma[50], sma[150], sma[200]) ? `${f0(sma[50])} vs ${f0(sma[150])} / ${f0(sma[200])}` : null },
+        { key: "p50", label: "Price above 50-DMA", ok: sma[50] != null ? px > sma[50] : null, detail: sma[50] != null ? `${f0(px)} vs ${f0(sma[50])}` : null },
+        { key: "low", label: "At least 30% above 52-week low", ok: aboveLow != null ? aboveLow >= 30 : null, detail: aboveLow != null ? `${aboveLow.toFixed(0)}% above low` : null },
+        { key: "high", label: "Within 25% of 52-week high", ok: fromHigh != null ? fromHigh >= -25 : null, detail: fromHigh != null ? (fromHigh >= -0.05 ? "At 52W high" : `${Math.abs(fromHigh).toFixed(1)}% below high`) : null },
+        { key: "rs", label: "RS Rating of 70 or more", ok: rs != null ? rs >= 70 : null, detail: rs != null ? `RS ${Math.round(rs)}` : "Not rated" },
+    ];
+    const met = tmpl.filter(t => t.ok === true).length, evaluated = tmpl.filter(t => t.ok != null).length;
+
+    // ── scorecard ──
+    const rsiScore = r => (r == null ? null : r <= 70 ? scoreBand(r, 35, 55, 70) : Math.max(35, 100 - (r - 70) * 2.5));
+    const extScore = e => (e == null ? null : e < -3 ? Math.max(0, 100 - (-3 - e) * (100 / 17)) : e <= 10 ? 100 : e <= 30 ? 100 - (e - 10) * 4 : 20);
+    const macdScore = ti.hist == null ? null : ti.hist > 0 ? (rising ? 90 : 70) : (rising ? 40 : 15);
+    const stageScore = stage == null ? null : stage === 2 ? 100 : stage === 1 ? 45 : stage === 3 ? 30 : 0;
+    const mansScore = mans == null ? null : mans > 0 ? (mansSlope != null && mansSlope > 0 ? 95 : 70) : (mansSlope != null && mansSlope > 0 ? 45 : 15);
+    const relVolScore = ti.relVol != null && dayChg != null ? (dayChg >= 0 ? scoreBand(ti.relVol, 0.6, 1, 2) : scoreBand(ti.relVol, 2, 1, 0.6)) : null;
+    const pillars = [
+        { key: "trend", label: "Trend", w: 0.30, score: avg([evaluated >= 5 ? scoreBand((met / evaluated) * 8, 3, 6, 8) : null, scoreBand(vs200, -10, 5, 25), stageScore]),
+          drivers: [evaluated >= 5 && `Template ${met}/${evaluated}`, vs200 != null && `${sgn(vs200, 1)} vs 200-DMA`, stageLabel].filter(Boolean) },
+        { key: "mom", label: "Momentum", w: 0.20, score: avg([rsiScore(ti.rsi), scoreBand(ret3m, -5, 8, 25), macdScore]),
+          drivers: [ti.rsi != null && `RSI ${ti.rsi.toFixed(0)}`, ret3m != null && `3M ${sgn(ret3m, 1)}`, ti.hist != null && `MACD ${ti.hist > 0 ? "positive" : "negative"}`].filter(Boolean) },
+        { key: "rs", label: "Relative strength", w: 0.25, score: avg([rs != null ? scoreBand(rs, 40, 70, 90) : null, mansScore]),
+          drivers: [rs != null && `RS Rating ${Math.round(rs)}`, mans != null && `Mansfield RS ${mans.toFixed(2)}`].filter(Boolean) },
+        { key: "struct", label: "Price structure", w: 0.15, score: avg([scoreBand(fromHigh, -40, -15, -2), extScore(ext50)]),
+          drivers: [fromHigh != null && (fromHigh >= -0.05 ? "At 52W high" : `${Math.abs(fromHigh).toFixed(1)}% below high`), ext50 != null && `${sgn(ext50, 1)} vs 50-DMA`].filter(Boolean) },
+        { key: "vol", label: "Volume", w: 0.10, score: avg([ti.acc != null ? scoreBand(ti.acc, 0.7, 1.1, 1.8) : null, relVolScore]),
+          drivers: [ti.acc != null && `Up/down volume ${ti.acc.toFixed(2)}x`, ti.relVol != null && `Today ${ti.relVol.toFixed(2)}x average`].filter(Boolean) },
+    ];
+    const avail = pillars.filter(p => p.score != null);
+    const wSum = avail.reduce((a, p) => a + p.w, 0);
+    const overall = wSum ? avail.reduce((a, p) => a + p.score * p.w, 0) / wSum : null;
+    const oStatus = statusOf(overall);
+    const verdict = overall == null ? "Not enough data"
+        : overall >= 70 ? "Strong technical setup" : overall >= 55 ? "Constructive" : overall >= 40 ? "Neutral, mixed signals" : "Weak technicals";
+
+    // ── signals ──
+    const sig = [];
+    const add = (tone, w, tag, title, detail) => sig.push({ tone, w, tag, title, detail });
+    const f1 = (v, d = 1) => Number(v).toFixed(d);
+    if (evaluated >= 7) {
+        if (met === evaluated) add("pos", 3.4, "Full trend template", `All ${evaluated} trend-template criteria are met`, "Price, moving averages and relative strength are aligned in a Stage 2 uptrend.");
+        else if (met >= evaluated - 1) add("pos", 2.2, "Near-complete uptrend", `${met} of ${evaluated} trend-template criteria are met`, "The structure of an uptrend is in place, with one condition still missing.");
+        else if (met <= 3) add("neg", 3.2, "Trend not established", `Only ${met} of ${evaluated} trend-template criteria are met`, "Price and moving averages are not lined up for a healthy uptrend.");
+    }
+    if (stage === 2) add("pos", 2, "Stage 2 advance", `Weinstein stage: ${stageLabel}`, "In the advancing phase, where most large trend gains tend to happen.");
+    else if (stage === 4) add("neg", 3.4, "Stage 4 decline", `Weinstein stage: ${stageLabel}`, "In the declining phase. Rallies in this phase tend to fail.");
+    else if (stage === 3) add("neg", 1.8, "Stage 3 topping", `Weinstein stage: ${stageLabel}`, "The advance has stalled. Watch for a break below the 150-DMA.");
+    if (sma[200] != null && px < sma[200]) add("neg", 2.4, "Below 200-DMA", `Trading ${f1(Math.abs(vs200))}% below its 200-day average`, "Price is in a long-term downtrend.");
+    if (ti.lastCross && ti.lastCross.ago <= 30) {
+        if (ti.lastCross.type === "golden") add("pos", 1.8, "Recent golden cross", `50-DMA crossed above 200-DMA ${ti.lastCross.ago} sessions ago`, "A medium-term trend turning up through the long-term trend.");
+        else add("neg", 2.4, "Recent death cross", `50-DMA crossed below 200-DMA ${ti.lastCross.ago} sessions ago`, "A medium-term trend turning down through the long-term trend.");
+    }
+    if (ti.rsi != null) {
+        if (ti.rsi >= 75) add("neg", 1.8, "Overbought", `RSI(14) is ${f1(ti.rsi, 0)}`, "Strong stocks can stay overbought, but a short-term pause becomes more likely.");
+        else if (ti.rsi <= 30) add("neg", 1.6, "Oversold", `RSI(14) is ${f1(ti.rsi, 0)}`, "Selling pressure is heavy. Wait for price to stabilise before treating it as value.");
+        else if (ti.rsi >= 55 && ti.hist != null && ti.hist > 0) add("pos", 1.2, "Positive momentum", `RSI(14) of ${f1(ti.rsi, 0)} with MACD above its signal line`, "Momentum is supporting the trend without being stretched.");
+    }
+    if (ext50 != null && ext50 > 25) add("neg", 2.2, "Extended from 50-DMA", `${f1(ext50)}% above its 50-day average`, "Moves this stretched often pause or pull back before the next leg.");
+    if (fromHigh != null) {
+        if (fromHigh >= -3) add("pos", 1.8, "Near 52-week high", fromHigh >= -0.05 ? "Trading at its 52-week high" : `Within ${f1(Math.abs(fromHigh))}% of its 52-week high`, "Stocks near highs have no overhead supply from trapped buyers.");
+        else if (fromHigh <= -40) add("neg", 2, "Deep drawdown", `${f1(Math.abs(fromHigh))}% below its 52-week high`, "A long way back to the prior peak, with overhead resistance on the way.");
+    }
+    if (rs != null) {
+        if (rs >= 85) add("pos", 2.6, "Relative-strength leader", `RS Rating of ${Math.round(rs)}`, "Outperforming the large majority of stocks in the TradeEdge universe.");
+        else if (rs <= 30) add("neg", 2.2, "Relative-strength laggard", `RS Rating of only ${Math.round(rs)}`, "Underperforming most of the market.");
+    }
+    if (ti.acc != null) {
+        if (ti.acc >= 1.4) add("pos", 1.6, "Accumulation", `Up-day volume is ${f1(ti.acc, 2)}x down-day volume over 20 sessions`, "Buyers have been more active than sellers.");
+        else if (ti.acc <= 0.7) add("neg", 1.8, "Distribution", `Down-day volume is ${f1(1 / ti.acc, 2)}x up-day volume over 20 sessions`, "Sellers have been more active than buyers.");
+    }
+    if (ti.relVol != null && dayChg != null) {
+        if (ti.relVol >= 1.5 && dayChg >= 1) add("pos", 1.4, "Volume-backed move", `Up ${f1(dayChg, 1)}% on ${f1(ti.relVol, 1)}x average volume`, "A rise on heavy volume is more likely to hold.");
+        else if (ti.relVol >= 1.5 && dayChg <= -1) add("neg", 1.6, "Heavy-volume selling", `Down ${f1(Math.abs(dayChg), 1)}% on ${f1(ti.relVol, 1)}x average volume`, "A fall on heavy volume points to real selling pressure.");
+    }
+    // live TechLens screen matches
+    const ids = new Set(foot?.ids || []);
+    const inGroup = g => SCREEN_DEFS.filter(s => s.group === g && ids.has(s.id));
+    const names = arr => arr.slice(0, 2).map(s => s.label).join(" and ") + (arr.length > 2 ? ` +${arr.length - 2} more` : "");
+    const plural = arr => (arr.length > 1 ? "s" : "");
+    const brk = inGroup("breakouts"), pbk = inGroup("pullbacks"), bas = inGroup("bases"), bear = inGroup("bearish");
+    if (brk.length) add("pos", 2.6 + Math.min(brk.length, 3) * 0.2, "Breakout signal", `On ${brk.length} breakout screen${plural(brk)}: ${names(brk)}`, "These scans look for price clearing a recent or long-term resistance level.");
+    if (pbk.length) add("pos", 1.8, "Pullback setup", `On ${pbk.length} pullback screen${plural(pbk)}: ${names(pbk)}`, "These scans look for orderly pullbacks within established uptrends.");
+    if (bas.length) add("pos", 1.9, "Tight base forming", `On ${bas.length} tight-base screen${plural(bas)}: ${names(bas)}`, "These scans look for tight, low-volatility ranges with falling volume near highs.");
+    if (bear.length) add("neg", 3.4, "Bearish screen flagged", `On ${bear.length} bearish screen${plural(bear)}: ${names(bear)}`, "These scans look for downtrends, breakdowns below support, and tight bases sitting just above support.");
+
+    const strengths = sig.filter(s => s.tone === "pos").sort((a, b) => b.w - a.w);
+    const watch = sig.filter(s => s.tone === "neg").sort((a, b) => b.w - a.w);
+    return {
+        ti, rs, mans, mansSlope, stage, stageLabel, ext50, vs200, fromHigh, aboveLow, dayChg, hi, lo, ret3m, ret6m, rising,
+        tmpl, met, evaluated, pillars, overall, oStatus, verdict, strengths, watch,
+    };
+}
+
+// ─── PEER-TO-PEER (P2P) ANALYSIS ──────────────────────────────────────────────
+// Backend RPCs: get_stock_peers (target + closest-by-size peers in the same industry, with industry
+// percentiles, pillar scores and benchmark medians) and get_peer_trends (annual series for charts).
+// All ranking / percentile maths runs in Postgres (mv_peer_base); the browser only lays it out.
+const PEER_LIMIT = 8;
+const PEER_TTL = 10 * 60 * 1000;
+const PEER_CACHE = new Map(); // symbol -> { data, trends, ts }
+
+// Metric registry. dir: 1 = higher is better, -1 = lower is better, 0 = neutral (never shaded/ranked).
+const PM = {
+    market_cap_cr: { label: "Market cap", unit: "cr", dir: 0 },
+    pe: { label: "P/E", unit: "x", dir: -1, med: "median_pe" },
+    pb: { label: "P/B", unit: "x", dir: -1, med: "median_pb" },
+    ps: { label: "P/S", unit: "x", dir: -1 },
+    ev_ebitda: { label: "EV/EBITDA", unit: "x", dir: -1, med: "median_ev_ebitda" },
+    div_yield_pct: { label: "Div. yield", unit: "pct", dir: 1, med: "median_div_yield_pct" },
+    fcf_yield_pct: { label: "FCF yield", unit: "pct", dir: 1 },
+    roe: { label: "ROE", unit: "pct", dir: 1, med: "median_roe" },
+    roce: { label: "ROCE", unit: "pct", dir: 1, med: "median_roce" },
+    roa: { label: "ROA", unit: "pct", dir: 1 },
+    ebitda_margin: { label: "EBITDA margin", unit: "pct", dir: 1, med: "median_ebitda_margin" },
+    pat_margin: { label: "Net margin", unit: "pct", dir: 1, med: "median_pat_margin" },
+    rev_cagr_3y: { label: "Sales CAGR 3Y", unit: "pct", dir: 1, med: "median_rev_cagr_3y" },
+    pat_cagr_3y: { label: "Profit CAGR 3Y", unit: "pct", dir: 1, med: "median_pat_cagr_3y" },
+    eps_cagr_3y: { label: "EPS CAGR 3Y", unit: "pct", dir: 1 },
+    rev_growth_fy: { label: "Sales growth FY", unit: "pct", dir: 1 },
+    q_rev_yoy: { label: "Qtr sales YoY", unit: "pct", dir: 1, med: "median_q_rev_yoy" },
+    q_pat_yoy: { label: "Qtr profit YoY", unit: "pct", dir: 1 },
+    debt_eq: { label: "Debt / Equity", unit: "x2", dir: -1, med: "median_debt_eq" },
+    interest_cover: { label: "Interest cover", unit: "x", dir: 1 },
+    current_ratio: { label: "Current ratio", unit: "x2", dir: 1 },
+    cfo_pat: { label: "CFO / PAT", unit: "x2", dir: 1 },
+    promoter_pct: { label: "Promoter %", unit: "pct", dir: 0 },
+    peer_score: { label: "Peer score", unit: "score", dir: 1 },
+};
+const PEER_VIEWS = [
+    { id: "overview", label: "Overview", cols: ["market_cap_cr", "pe", "ev_ebitda", "roe", "roce", "rev_cagr_3y", "debt_eq", "peer_score"] },
+    { id: "valuation", label: "Valuation", cols: ["market_cap_cr", "pe", "pb", "ps", "ev_ebitda", "div_yield_pct", "fcf_yield_pct"] },
+    { id: "profitability", label: "Profitability", cols: ["roe", "roce", "roa", "ebitda_margin", "pat_margin", "cfo_pat"] },
+    { id: "growth", label: "Growth", cols: ["rev_cagr_3y", "pat_cagr_3y", "eps_cagr_3y", "rev_growth_fy", "q_rev_yoy", "q_pat_yoy"] },
+    { id: "balance", label: "Balance sheet", cols: ["debt_eq", "interest_cover", "current_ratio", "cfo_pat", "promoter_pct"] },
+];
+const PEER_STRIP = [
+    { label: "Valuation", keys: ["pe", "pb", "ev_ebitda"] },
+    { label: "Profitability", keys: ["roe", "roce", "ebitda_margin", "pat_margin"] },
+    { label: "Growth", keys: ["rev_cagr_3y", "pat_cagr_3y", "q_rev_yoy"] },
+    { label: "Balance sheet", keys: ["debt_eq", "interest_cover"] },
+];
+const PEER_PILLARS = [
+    { k: "valuation_score", label: "Valuation" },
+    { k: "growth_score", label: "Growth" },
+    { k: "profitability_score", label: "Profitability" },
+    { k: "balance_sheet_score", label: "Balance sheet" },
+];
+// Quadrant labels are written for: x right = better, y top = higher value.
+const PEER_SCATTERS = [
+    { id: "qv", label: "Quality vs valuation", x: "roe", y: "pe", q: { tr: "Quality, priced in", br: "Quality at a discount", tl: "Pricey, weaker returns", bl: "Cheap, weaker returns" } },
+    { id: "gv", label: "Growth vs valuation", x: "rev_cagr_3y", y: "pe", q: { tr: "Growth, priced in", br: "Growth at a discount", tl: "Pricey, slower growth", bl: "Cheap, slower growth" } },
+    { id: "mr", label: "Margins vs returns", x: "ebitda_margin", y: "roce", q: { tr: "Fat margins, high returns", br: "Fat margins, low returns", tl: "Lean margins, high returns", bl: "Lean margins, low returns" } },
+];
+const PEER_TREND_METRICS = [
+    { id: "rev", label: "Revenue", sub: "Indexed: first year in view = 100" },
+    { id: "ebitda_margin", label: "EBITDA margin", sub: "% of revenue" },
+    { id: "pat_margin", label: "Net margin", sub: "% of revenue" },
+];
+const peerPalette = C => [C.purple, C.amber, C.cyan, C.rose, C.green, C.indigo, "#94a3b8", "#f472b6", "#a3e635"];
+
+function fmtReg(reg, k, v) {
+    const u = reg[k] ? reg[k].unit : null, x = n(v);
+    if (x == null) return "--";
+    if (u === "spct") return sgn(x, 1);
+    if (u === "num0") return String(Math.round(x));
+    if (u === "num2") return x.toFixed(2);
+    if (u === "tmpl") return `${Math.round(x)}/8`;
+    if (u === "stage") return `Stage ${Math.round(x)}`;
+    if (u === "cr") return x >= 1e5 ? `₹${(x / 1e5).toFixed(2)}L Cr` : `₹${Math.round(x).toLocaleString("en-IN")} Cr`;
+    if (u === "x") return `${x.toFixed(Math.abs(x) >= 100 ? 0 : 1)}x`;
+    if (u === "x2") return `${x.toFixed(2)}x`;
+    if (u === "pct") return `${x.toFixed(1)}%`;
+    if (u === "score") return String(Math.round(x));
+    return x.toFixed(2);
+}
+const fmtPM = (k, v) => fmtReg(PM, k, v);
+function fmtAxis(reg, k, v) {
+    const u = reg[k] && reg[k].unit, num = +v.toFixed(Math.abs(v) < 10 ? 1 : 0);
+    if (u === "pct" || u === "spct") return `${num}%`;
+    if (u === "score" || u === "num0") return String(Math.round(v));
+    return `${num}x`;
+}
+// Rank of each company on each directional metric inside a set. t: 1 = best, 0 = worst (needs 3+ values).
+function rankStat(list, reg, val) {
+    const stat = {};
+    Object.keys(reg).forEach(k => {
+        const dir = reg[k].dir;
+        if (!dir) return;
+        const vals = list.map(r => ({ t: r.ticker, v: n(val(r, k)) })).filter(x => x.v != null).sort((a, b) => (dir > 0 ? b.v - a.v : a.v - b.v));
+        if (vals.length < 3) return;
+        stat[k] = { map: new Map(vals.map((x, i) => [x.t, 1 - i / (vals.length - 1)])), best: vals[0].t, worst: vals[vals.length - 1].t, n: vals.length };
+    });
+    return stat;
+}
+const pctlWord = p => (p == null ? "Not ranked" : p >= 80 ? "Top 20%" : p >= 60 ? "Above median" : p > 40 ? "Around median" : p > 20 ? "Below median" : "Bottom 20%");
+const peerVerdict = s => (s == null ? "Not ranked" : s >= 70 ? "Industry leader" : s >= 55 ? "Ahead of the pack" : s >= 40 ? "Middle of the pack" : "Lagging peers");
+const fyLabel = p => { const s = String(p || ""), y = Number(s.slice(0, 4)), m = Number(s.slice(5, 7)); return y ? `FY${String(m >= 4 ? y + 1 : y).slice(2)}` : s; };
+const titleCase = s => s.split(" ").map(w => (w.replace(/[^A-Za-z]/g, "").length <= 3 && w === w.toUpperCase() && !/^(THE|AND|OF)$/.test(w) ? w : w.charAt(0) + w.slice(1).toLowerCase())).join(" ");
+function shortName(s) {
+    let t = String(s || "").replace(/\s+/g, " ").trim();
+    t = t.replace(/\b(LIMITED|LTD\.?)$/i, "").replace(/[\s.,]+$/, "").trim();
+    if (t && t === t.toUpperCase()) t = titleCase(t);
+    return t.replace(/\bIND$/i, "India");
+}
+// "Nice" axis ticks (1/2/5 steps) for linear scales, and round multiples for log scales.
+function niceTicks(lo, hi, count = 4) {
+    const span = hi - lo;
+    if (!(span > 0)) return [lo];
+    const raw = span / count, mag = 10 ** Math.floor(Math.log10(raw)), norm = raw / mag;
+    const step = (norm < 1.5 ? 1 : norm < 3 ? 2 : norm < 7 ? 5 : 10) * mag;
+    const out = [];
+    for (let v = Math.ceil(lo / step) * step; v <= hi + step * 1e-9; v += step) out.push(Number(v.toFixed(10)));
+    return out;
+}
+const LOG_NICE = [1, 2, 3, 5, 7.5, 10, 15, 20, 30, 50, 75, 100, 150, 200, 300, 500, 750, 1000, 1500, 2000, 3000];
+function logTicks(lo, hi) {
+    let t = LOG_NICE.filter(v => v >= lo && v <= hi);
+    while (t.length > 5) t = t.filter((_, i) => i % 2 === 0);
+    return t.length >= 2 ? t : [lo, hi];
+}
+
+async function peerRpc(name, body, signal) {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${name}`, {
+        method: "POST", signal,
+        headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}`, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error(`Peer data request failed (HTTP ${res.status})`);
+    return res.json();
+}
+
+// Retries transient failures (statement timeout -> HTTP 500/503/504, 408, 429, network blips) with backoff.
+// A 4xx other than 408/429 is final and comes back as null.
+async function rpcWithRetry(name, body, signal, tries = 3) {
+    let lastErr = null;
+    for (let i = 0; i < tries; i++) {
+        if (signal && signal.aborted) throw new DOMException("Aborted", "AbortError");
+        try {
+            const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${name}`, {
+                method: "POST", signal,
+                headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}`, "Content-Type": "application/json" },
+                body: JSON.stringify(body),
+            });
+            if (res.ok) return res.json();
+            if (res.status < 500 && res.status !== 408 && res.status !== 429) return null;
+            lastErr = new Error(`HTTP ${res.status}`);
+        } catch (e) {
+            if (e && e.name === "AbortError") throw e;
+            lastErr = e;
+        }
+        await new Promise(r => setTimeout(r, 350 * Math.pow(3, i)));
+    }
+    throw lastErr || new Error("request failed");
+}
+
+// Per-ticker technicals cache, shared across peer sections (5 min).
+const PEER_TECH_CACHE = new Map();
+const PEER_TECH_TTL = 5 * 60 * 1000;
+
+// Technicals for one peer: tries ticker, then NSE symbol, then BSE code (same order as get_peer_technicals).
+async function techForPeer(peer, signal) {
+    const hit = PEER_TECH_CACHE.get(peer.ticker);
+    if (hit && Date.now() - hit.ts < PEER_TECH_TTL) return hit.v;
+    const cands = [...new Set([peer.ticker, peer.nse_code, peer.bse_code].filter(x => x != null && x !== "").map(String))];
+    let v = { ticker: peer.ticker, found: false };
+    for (const c of cands) {
+        const r = await rpcWithRetry("get_ticker_technicals", { p_ticker: c }, signal);
+        if (r && r.found) { v = { ...r, ticker: peer.ticker }; break; }
+    }
+    PEER_TECH_CACHE.set(peer.ticker, { v, ts: Date.now() });
+    return v;
+}
+
+// Everything the section renders, derived once from the RPC payload.
+function buildPeerModel(d, C) {
+    if (!d || !d.target) return null;
+    const pal = peerPalette(C);
+    let pi = 0;
+    const rows = (Array.isArray(d.peers) ? d.peers : []).map(r => ({ ...r }));
+    if (!rows.some(r => r.is_target)) rows.unshift({ ...d.target, is_target: true });
+    rows.sort((a, b) => (b.is_target ? 1 : 0) - (a.is_target ? 1 : 0));
+    rows.forEach(r => { r._color = r.is_target ? C.blue : pal[pi++ % pal.length]; r._name = shortName(r.name) || r.ticker; });
+    const T = rows[0];
+    const bench = d.benchmark || {};
+    const clean = rows.filter(r => r.dq_ok);
+    const ranked = bench.companies != null ? Number(bench.companies) - Number(bench.flagged_companies || 0) : clean.length;
+
+    // Rank of each company on each metric inside this peer set (clean rows only). t: 1 = best, 0 = worst.
+    const stat = rankStat(clean, PM, (r, k) => r[k]);
+
+    // ── rule-based takeaways ──
+    const sig = [];
+    const add = (tone, w, tag, title, detail) => sig.push({ tone, w, tag, title, detail });
+    const f1 = (v, d = 1) => Number(v).toFixed(d);
+    const val = k => n(T[k]), med = k => (PM[k].med ? n(bench[PM[k].med]) : null);
+    if (T.dq_ok) {
+        const pe = val("pe"), mpe = med("pe");
+        if (pe != null && mpe != null && mpe > 0) {
+            const prem = (pe / mpe - 1) * 100;
+            if (prem <= -20) add("pos", 2.6, "Valuation discount", `P/E of ${f1(pe)}x is ${f1(Math.abs(prem), 0)}% below the industry median of ${f1(mpe)}x`,
+                n(T.profitability_score) >= 55 ? "Cheaper than peers even though profitability is above the industry median." : "Cheaper than peers. Check whether weaker growth or returns explain the gap.");
+            else if (prem >= 30) add("neg", 2.4, "Valuation premium", `P/E of ${f1(pe)}x is ${f1(prem, 0)}% above the industry median of ${f1(mpe)}x`,
+                n(T.growth_score) != null && n(T.growth_score) < 50 ? "The premium is not backed by above-median growth." : "The market is paying up for better growth or quality than peers.");
+        }
+        const gap = (k, thr, pos, neg) => {
+            const a = val(k), b = med(k);
+            if (a == null || b == null) return;
+            const dlt = a - b;
+            if (dlt >= thr) add("pos", pos[0], pos[1], `${PM[k].label} of ${fmtPM(k, a)} vs industry median ${fmtPM(k, b)}`, pos[2]);
+            else if (dlt <= -thr) add("neg", neg[0], neg[1], `${PM[k].label} of ${fmtPM(k, a)} vs industry median ${fmtPM(k, b)}`, neg[2]);
+        };
+        gap("roe", 5, [2.4, "Superior returns", "Generates more profit per rupee of equity than a typical peer."], [2.4, "Below-par returns", "Earns less on shareholder funds than a typical peer."]);
+        gap("rev_cagr_3y", 5, [2.2, "Outgrowing peers", "Taking share or riding a faster-growing niche over three years."], [2.2, "Growing slower than peers", "Sales are compounding more slowly than the industry."]);
+        gap("ebitda_margin", 4, [1.8, "Margin leader", "Wider operating margins usually point to pricing power or scale."], [1.8, "Thinner margins", "Less operating profit per rupee of sales than peers."]);
+        gap("q_rev_yoy", 10, [1.4, "Latest quarter ahead of peers", "Recent sales momentum is stronger than the industry's."], [1.6, "Latest quarter behind peers", "Recent sales momentum is weaker than the industry's."]);
+        const de = val("debt_eq"), mde = med("debt_eq");
+        if (de != null && mde != null) {
+            if (de <= 0.1 && mde >= 0.3) add("pos", 1.8, "Cleaner balance sheet", `Debt/Equity of ${f1(de, 2)}x vs industry median ${f1(mde, 2)}x`, "Carries far less debt than a typical peer.");
+            else if (de >= Math.max(1, mde * 2)) add("neg", 2.2, "More leveraged than peers", `Debt/Equity of ${f1(de, 2)}x vs industry median ${f1(mde, 2)}x`, "Earnings are more exposed to interest costs than peers.");
+        }
+        const peerN = clean.length;
+        const bestOn = Object.keys(stat).filter(k => k !== "peer_score" && stat[k].best === T.ticker).map(k => PM[k].label);
+        const worstOn = Object.keys(stat).filter(k => k !== "peer_score" && stat[k].worst === T.ticker).map(k => PM[k].label);
+        if (bestOn.length) add("pos", 1.5 + bestOn.length * 0.3, "Best in peer set", `Best of ${peerN} on ${bestOn.slice(0, 3).join(", ")}${bestOn.length > 3 ? ` +${bestOn.length - 3}` : ""}`, "Ranked first among the companies compared here.");
+        if (worstOn.length) add("neg", 1.4 + worstOn.length * 0.3, "Weakest in peer set", `Last of ${peerN} on ${worstOn.slice(0, 3).join(", ")}${worstOn.length > 3 ? ` +${worstOn.length - 3}` : ""}`, "Ranked last among the companies compared here.");
+        if (Number(T.mcap_rank) === 1 && Number(T.industry_count) > 1) add("pos", 1.1, "Industry heavyweight", `Largest of ${T.industry_count} companies in ${bench.industry || "its industry"} by market cap`, "Scale tends to bring purchasing power and better access to capital.");
+    }
+    return {
+        rows, T, bench, clean, ranked, stat, basis: d.basis, group: d.group_name,
+        strengths: sig.filter(s => s.tone === "pos").sort((a, b) => b.w - a.w),
+        watch: sig.filter(s => s.tone === "neg").sort((a, b) => b.w - a.w),
+        priceDate: T.price_date || null,
+    };
+}
+
+const kickerCss = D => ({ fontSize: 10.5, fontWeight: 600, letterSpacing: ".14em", textTransform: "uppercase", color: D.muted });
+
+// ── Header banner: who is being compared with whom + Fundamentals / Technicals switch ──
+function PeerHeader({ model, rows, mode, setMode, breadth, D, C }) {
+    const { T, bench, basis, group } = model;
+    const peers = rows.filter(r => !r.is_target);
+    const tech = mode === "tech";
+    return (
+        <Card D={D} pad={0} style={{ overflow: "hidden", background: `linear-gradient(135deg, ${withAlpha(tech ? C.purple : C.blue, D.isDark ? 0.14 : 0.07)} 0%, ${D.card} 55%)` }}>
+            <div style={{ padding: "22px 24px 18px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", gap: 16, flexWrap: "wrap", alignItems: "flex-start" }}>
+                    <div style={{ minWidth: 0, flex: "1 1 420px" }}>
+                        <div style={{ ...kickerCss(D), marginBottom: 6 }}>P2P analysis · {tech ? "Technical view" : "Fundamental view"}</div>
+                        <div style={{ fontSize: 22, fontWeight: 600, letterSpacing: "-0.02em", color: D.text, lineHeight: 1.25 }}>
+                            {T._name} <span style={{ color: D.muted, fontWeight: 500 }}>vs</span> {peers.length} closest peer{peers.length === 1 ? "" : "s"}
+                        </div>
+                        <div style={{ fontSize: 12.5, color: D.subtext, marginTop: 6, lineHeight: 1.55, maxWidth: 720 }}>
+                            {tech
+                                ? `The same peer set, compared on trend, momentum, relative strength and volume from end-of-day prices. Ranks are within the ${rows.length} companies shown, except RS Rating, which is market-wide.`
+                                : `Companies in the same ${basis === "sector" ? "sector" : "industry"}, nearest in market cap. Trailing-twelve-month figures, ranked against all ${bench.companies ?? "--"} companies in ${bench.industry || group}.`}
+                        </div>
+                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
+                            <Chip color={tech ? C.purple : C.blue}>{group}</Chip>
+                            {basis === "sector" && <Chip color={C.amber}>Sector view · few industry peers</Chip>}
+                            {!tech && n(bench.industry_pe) != null && <Chip color={D.muted}>Industry P/E {n(bench.industry_pe).toFixed(1)}x</Chip>}
+                            {tech && breadth && breadth.n > 0 && (
+                                <Chip color={breadth.above200 / breadth.n >= 0.5 ? C.green : C.rose}>{breadth.above200} of {breadth.n} above 200-DMA</Chip>
+                            )}
+                            {tech && breadth && breadth.n > 0 && <Chip color={D.muted}>{breadth.stage2} of {breadth.n} in Stage 2</Chip>}
+                        </div>
+                    </div>
+                    <div className="ptd-peer-seg" role="tablist" aria-label="Comparison type">
+                        {[["fund", "Fundamentals"], ["tech", "Technicals"]].map(([k, l]) => (
+                            <button key={k} role="tab" aria-selected={mode === k} data-on={mode === k ? "1" : "0"} onClick={() => setMode(k)}>{l}</button>
+                        ))}
+                    </div>
+                </div>
+            </div>
+            <div style={{ display: "flex", gap: 8, overflowX: "auto", scrollbarWidth: "none", padding: "12px 24px 16px", borderTop: `1px solid ${D.border}` }}>
+                {rows.map(r => {
+                    const accent = tech ? C.purple : C.blue;
+                    const r1y = r._t ? n(r._t.m.ret1y) : null;
+                    return (
+                        <div key={r.ticker} style={{
+                            flexShrink: 0, display: "flex", alignItems: "center", gap: 9, padding: "7px 12px 7px 10px", borderRadius: 11,
+                            border: `1px solid ${r.is_target ? withAlpha(accent, 0.5) : D.border}`, background: r.is_target ? withAlpha(accent, 0.10) : D.card,
+                            opacity: (tech ? !!r._t : r.dq_ok) ? 1 : 0.6,
+                        }}>
+                            <span style={{ width: 8, height: 8, borderRadius: "50%", background: r._color }} />
+                            <div style={{ lineHeight: 1.25 }}>
+                                <div style={{ fontFamily: MONO, fontSize: 12, fontWeight: 600, color: D.text }}>{r.nse_code || r.ticker}</div>
+                                {tech
+                                    ? <div style={{ fontFamily: MONO, fontSize: 10.5, color: r1y == null ? D.muted : r1y >= 0 ? C.green : C.rose }}>{r1y == null ? "no price data" : `${sgn(r1y)} 1Y`}</div>
+                                    : <div style={{ fontFamily: MONO, fontSize: 10.5, color: D.muted }}>{fmtPM("market_cap_cr", r.market_cap_cr)}</div>}
+                            </div>
+                        </div>
+                    );
+                })}
+            </div>
+        </Card>
+    );
+}
+
+// ── Positioning: industry rank, peer score, four pillars with peer dots ──
+function PeerPillarRow({ label, value, peers, C, D }) {
+    const col = statusColor(C, statusOf(value));
+    return (
+        <div style={{ display: "grid", gridTemplateColumns: "104px minmax(0, 1fr) 40px", gap: 12, alignItems: "center", padding: "12px 0", borderBottom: `1px solid ${D.border}` }}>
+            <span style={{ fontSize: 13, fontWeight: 600, color: D.text }}>{label}</span>
+            <div style={{ position: "relative", height: 18 }}>
+                <div style={{ position: "absolute", left: 0, right: 0, top: 5, height: 8, borderRadius: 4, background: D.soft }} />
+                <div style={{ position: "absolute", left: 0, top: 5, height: 8, borderRadius: 4, width: `${value == null ? 0 : Math.max(value, 2)}%`, background: col, transition: "width .8s cubic-bezier(.4,0,.2,1)" }} />
+                <div style={{ position: "absolute", left: "50%", top: 0, bottom: 0, width: 1, background: withAlpha(D.muted, 0.5) }} />
+                {peers.map(p => p.v == null ? null : (
+                    <span key={p.t} title={`${p.t}: ${Math.round(p.v)}`} style={{
+                        position: "absolute", left: `${p.v}%`, top: 9, width: 8, height: 8, borderRadius: "50%",
+                        background: p.c, border: `1.5px solid ${D.card}`, transform: "translate(-50%,-50%)",
+                    }} />
+                ))}
+            </div>
+            <span style={{ fontFamily: MONO, fontSize: 14, fontWeight: 600, color: D.text, textAlign: "right" }}>{value == null ? "--" : Math.round(value)}</span>
+        </div>
+    );
+}
+
+function DqNotice({ D, C }) {
+    return (
+        <div style={{ padding: "14px 16px", borderRadius: 12, border: `1px solid ${withAlpha(C.amber, 0.35)}`, background: withAlpha(C.amber, 0.08), fontSize: 12.5, color: D.subtext, lineHeight: 1.55 }}>
+            <span style={{ fontWeight: 600, color: D.text }}>Data under review.</span> This stock's market cap doesn't match its price × shares, so it isn't ranked against peers until the source data is corrected. Peer figures below are still shown for reference.
+        </div>
+    );
+}
+
+function PeerPositioning({ model, D, C }) {
+    const { T, rows, ranked, bench } = model;
+    const sc = n(T.peer_score), col = statusColor(C, statusOf(sc));
+    const others = rows.filter(r => !r.is_target && r.dq_ok);
+    return (
+        <Card D={D}>
+            <CardTitle D={D} kicker="Peer positioning" title={`Standing in ${bench.industry || model.group}`}
+                sub="Each pillar is the stock's average percentile in its industry: 0 is the weakest company, 100 the strongest. The line marks the median." />
+            {!T.dq_ok ? <DqNotice D={D} C={C} /> : (
+                <>
+                    <div style={{ display: "flex", gap: 22, alignItems: "stretch", flexWrap: "wrap", padding: "2px 0 16px" }}>
+                        <div>
+                            <div style={kickerCss(D)}>Industry rank</div>
+                            <div style={{ display: "flex", alignItems: "baseline", gap: 7, marginTop: 6 }}>
+                                <span style={{ fontFamily: MONO, fontSize: 40, fontWeight: 600, letterSpacing: "-0.04em", color: D.text, lineHeight: 1 }}>#{T.peer_rank ?? "--"}</span>
+                                <span style={{ fontSize: 13, color: D.subtext }}>of {ranked}</span>
+                            </div>
+                        </div>
+                        <div style={{ width: 1, background: D.border }} />
+                        <div style={{ flex: "1 1 180px", minWidth: 0 }}>
+                            <div style={kickerCss(D)}>Peer score</div>
+                            <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 6, flexWrap: "wrap" }}>
+                                <span style={{ fontFamily: MONO, fontSize: 28, fontWeight: 600, color: col, letterSpacing: "-0.03em", lineHeight: 1 }}>{sc == null ? "--" : Math.round(sc)}</span>
+                                <Chip color={col}>{peerVerdict(sc)}</Chip>
+                            </div>
+                            <div style={{ position: "relative", height: 6, borderRadius: 3, background: D.soft, marginTop: 12 }}>
+                                <div style={{ width: `${sc ?? 0}%`, height: "100%", borderRadius: 3, background: `linear-gradient(90deg, ${withAlpha(col, 0.45)}, ${col})`, transition: "width .8s cubic-bezier(.4,0,.2,1)" }} />
+                            </div>
+                        </div>
+                    </div>
+                    <div style={{ borderTop: `1px solid ${D.border}` }}>
+                        {PEER_PILLARS.map(p => (
+                            <PeerPillarRow key={p.k} label={p.label} value={n(T[p.k])} C={C} D={D}
+                                peers={others.map(r => ({ t: r.ticker, v: n(r[p.k]), c: r._color }))} />
+                        ))}
+                    </div>
+                    <div style={{ display: "flex", gap: 14, flexWrap: "wrap", marginTop: 12, fontSize: 11.5, color: D.subtext }}>
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><span style={{ width: 18, height: 6, borderRadius: 3, background: `linear-gradient(90deg, ${C.rose}, ${C.amber}, ${C.green})` }} />{T.nse_code || T.ticker} (coloured by strength)</span>
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><span style={{ width: 8, height: 8, borderRadius: "50%", background: D.muted }} />Peers shown above</span>
+                    </div>
+                </>
+            )}
+        </Card>
+    );
+}
+
+function PeerTakeaways({ strengths, watch, paused, D, C, kicker = "Peer signals", title = "What the comparison says",
+    sub = "Rule-based reads against the industry median and the companies compared here.",
+    posHead = "Edge over peers", negHead = "Behind peers",
+    emptyPos = "No clear edge over the industry median.", emptyNeg = "Not trailing the industry on the metrics checked." }) {
+    return (
+        <Card D={D}>
+            <CardTitle D={D} kicker={kicker} title={title} sub={sub} />
+            {paused ? <div style={{ fontSize: 12.5, color: D.muted }}>{paused}</div> : (
+                <div className="ptd-signals">
+                    <div>
+                        <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: ".12em", textTransform: "uppercase", color: C.green, paddingBottom: 6, borderBottom: `1px solid ${D.border}` }}>{posHead}</div>
+                        {strengths.length ? strengths.slice(0, 4).map(s => <SignalItem key={s.tag} s={s} C={C} D={D} />)
+                            : <div style={{ padding: "14px 0", fontSize: 12.5, color: D.muted }}>{emptyPos}</div>}
+                    </div>
+                    <div>
+                        <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: ".12em", textTransform: "uppercase", color: C.rose, paddingBottom: 6, borderBottom: `1px solid ${D.border}` }}>{negHead}</div>
+                        {watch.length ? watch.slice(0, 4).map(s => <SignalItem key={s.tag} s={s} C={C} D={D} />)
+                            : <div style={{ padding: "14px 0", fontSize: 12.5, color: D.muted }}>{emptyNeg}</div>}
+                    </div>
+                </div>
+            )}
+        </Card>
+    );
+}
+
+// ── Percentile map: one track per metric, right is always "better" ──
+function PeerStripRow({ k, rows, bench, D, C }) {
+    const [hov, setHov] = useState(null);
+    const pk = `${k}_pctl`;
+    const T = rows[0];
+    const tp = n(T[pk]);
+    const med = PM[k].med ? n(bench[PM[k].med]) : null;
+    const pts = rows.filter(r => !r.is_target && n(r[pk]) != null).map((r, i) => ({ r, p: n(r[pk]), lane: (i % 3) - 1 }));
+    const tcol = tp == null ? D.muted : statusColor(C, statusOf(tp));
+    const hr = hov ? rows.find(r => r.ticker === hov) : null;
+    const hp = hr ? n(hr[pk]) : null;
+    return (
+        <div className="ptd-strip-row">
+            <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: 13, fontWeight: 600, color: D.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{PM[k].label}</div>
+                <div style={{ fontSize: 11, fontWeight: 600, color: tcol, marginTop: 2 }}>{pctlWord(tp)}</div>
+            </div>
+            <div style={{ position: "relative", height: 36 }} onMouseLeave={() => setHov(null)}>
+                <div style={{ position: "absolute", left: 0, right: 0, top: "50%", height: 8, transform: "translateY(-50%)", borderRadius: 4,
+                    background: `linear-gradient(90deg, ${withAlpha(C.rose, 0.18)}, ${withAlpha(D.muted, 0.08)} 50%, ${withAlpha(C.green, 0.2)})` }} />
+                {[25, 50, 75].map(t => <div key={t} style={{ position: "absolute", left: `${t}%`, top: 9, bottom: 9, width: 1, background: t === 50 ? withAlpha(D.muted, 0.55) : D.border }} />)}
+                {pts.map(({ r, p, lane }) => (
+                    <span key={r.ticker} onMouseEnter={() => setHov(r.ticker)} onTouchStart={() => setHov(r.ticker)} style={{
+                        position: "absolute", left: `${p}%`, top: `calc(50% + ${lane * 7}px)`, width: hov === r.ticker ? 12 : 9, height: hov === r.ticker ? 12 : 9,
+                        borderRadius: "50%", background: r._color, border: `1.5px solid ${D.card}`, transform: "translate(-50%,-50%)",
+                        transition: "width .12s, height .12s", zIndex: hov === r.ticker ? 3 : 1, cursor: "default",
+                    }} />
+                ))}
+                {tp != null && (
+                    <span onMouseEnter={() => setHov(T.ticker)} onTouchStart={() => setHov(T.ticker)} style={{
+                        position: "absolute", left: `${tp}%`, top: "50%", width: 17, height: 17, borderRadius: "50%", background: C.blue,
+                        border: `3px solid ${D.card}`, boxShadow: `0 0 0 2px ${withAlpha(C.blue, 0.45)}, 0 4px 12px ${withAlpha(C.blue, 0.35)}`,
+                        transform: "translate(-50%,-50%)", zIndex: 4, transition: "left .8s cubic-bezier(.4,0,.2,1)",
+                    }} />
+                )}
+                {hr && hp != null && (
+                    <div style={{
+                        position: "absolute", bottom: "calc(100% - 4px)", left: `${Math.min(Math.max(hp, 14), 86)}%`, transform: "translateX(-50%)",
+                        background: "#0b1220", color: "#fff", padding: "5px 9px", borderRadius: 7, fontSize: 11, fontFamily: MONO, whiteSpace: "nowrap",
+                        zIndex: 6, pointerEvents: "none", boxShadow: "0 6px 18px rgba(0,0,0,0.35)",
+                    }}>
+                        <span style={{ color: hr._color }}>●</span> {hr.nse_code || hr.ticker} {fmtPM(k, hr[k])} <span style={{ opacity: 0.6 }}>· P{Math.round(hp)}</span>
+                    </div>
+                )}
+            </div>
+            <div style={{ textAlign: "right", fontFamily: MONO, fontSize: 13.5, fontWeight: 600, color: D.text }}>{fmtPM(k, T[k])}</div>
+            <div className="ptd-strip-med" style={{ textAlign: "right", fontFamily: MONO, fontSize: 12.5, color: D.subtext }}>{med == null ? "--" : fmtPM(k, med)}</div>
+        </div>
+    );
+}
+
+function PeerStrip({ model, D, C }) {
+    const { rows, bench, T } = model;
+    return (
+        <Card D={D}>
+            <CardTitle D={D} kicker="Percentile map" title="Where it ranks on each metric"
+                sub={`Position among all ${bench.companies ?? ""} companies in ${bench.industry || model.group}. Right is always better, so low valuations and low debt sit on the right. Hover a dot for the peer.`}
+                right={<span style={{ display: "inline-flex", alignItems: "center", gap: 7, fontSize: 11.5, color: D.subtext }}>
+                    <span style={{ width: 12, height: 12, borderRadius: "50%", background: C.blue, boxShadow: `0 0 0 2px ${withAlpha(C.blue, 0.35)}` }} />{T.nse_code || T.ticker}
+                </span>} />
+            {!T.dq_ok && <div style={{ marginBottom: 12 }}><DqNotice D={D} C={C} /></div>}
+            <div className="ptd-strip-row ptd-strip-head" style={{ paddingTop: 0, paddingBottom: 8, borderBottom: `1px solid ${D.border}` }}>
+                <span />
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10.5, fontWeight: 600, letterSpacing: ".1em", textTransform: "uppercase", color: D.muted }}>
+                    <span style={{ color: C.rose, whiteSpace: "nowrap" }}>← Weaker</span><span className="ptd-strip-med">Median</span><span style={{ color: C.green, whiteSpace: "nowrap" }}>Stronger →</span>
+                </div>
+                <span style={{ ...kickerCss(D), textAlign: "right", letterSpacing: ".1em" }}>Value</span>
+                <span className="ptd-strip-med" style={{ ...kickerCss(D), textAlign: "right", letterSpacing: ".1em" }}>Median</span>
+            </div>
+            {PEER_STRIP.filter(g => g.keys.some(k => rows.filter(r => n(r[`${k}_pctl`]) != null).length >= 3)).map(g => (
+                <div key={g.label}>
+                    <div style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: ".14em", textTransform: "uppercase", color: D.muted, padding: "14px 0 2px" }}>{g.label}</div>
+                    {g.keys.filter(k => rows.filter(r => n(r[`${k}_pctl`]) != null).length >= 3).map(k => <PeerStripRow key={k} k={k} rows={rows} bench={bench} D={D} C={C} />)}
+                </div>
+            ))}
+        </Card>
+    );
+}
+
+// ── Scatter: two metrics against each other, bubble = market cap, cross-hair = industry medians ──
+function PeerScatter({ model, D, C, presets = PEER_SCATTERS, reg = PM, val = (r, k) => r[k],
+    kicker = "Relative value", title = "How it stacks up", sub = "Bubble size is market cap. Dashed lines are the industry medians." }) {
+    const [pid, setPid] = useState(presets[0].id);
+    const [ref, w] = useMeasure();
+    const [hov, setHov] = useState(null);
+    const P = presets.find(s => s.id === pid) || presets[0];
+    const { rows, bench } = model;
+    const yMult = !P.fixed && reg[P.y].dir < 0 && reg[P.y].unit !== "spct"; // valuation multiples: only positive values are meaningful
+    const pts = rows.map(r => ({ r, x: n(val(r, P.x)), y: n(val(r, P.y)), m: n(r.market_cap_cr) }))
+        .filter(p => p.x != null && p.y != null && (!yMult || p.y > 0));
+    const mx = P.fixed ? 50 : reg[P.x].med ? n(bench[reg[P.x].med]) : null;
+    const myRaw = P.fixed ? 50 : reg[P.y].med ? n(bench[reg[P.y].med]) : null;
+    const my = myRaw != null && (!yMult || myRaw > 0) ? myRaw : null;
+    const height = 320, padL = 46, padR = 18, padT = 18, padB = 40;
+    const plotW = Math.max(0, w - padL - padR), plotH = height - padT - padB;
+    const missing = rows.length - pts.length;
+    let chart = null;
+    if (pts.length >= 2 && w > 0) {
+        const xs = pts.map(p => p.x).concat(mx != null ? [mx] : []), ys = pts.map(p => p.y).concat(my != null ? [my] : []);
+        let x0 = Math.min(...xs), x1 = Math.max(...xs);
+        const xp = (x1 - x0 || Math.abs(x1) || 1) * 0.14; x0 -= xp; x1 += xp;
+        const yMin = Math.min(...ys), yMax = Math.max(...ys);
+        const logY = !P.fixed && yMin > 0 && yMax / yMin > 6;
+        const ty = v => (logY ? Math.log(v) : v);
+        let Y0 = ty(yMin), Y1 = ty(yMax);
+        const yp = (Y1 - Y0 || 1) * 0.14; Y0 -= yp; Y1 += yp;
+        if (P.fixed) { x0 = -4; x1 = 104; Y0 = -4; Y1 = 104; }
+        const X = v => padL + ((v - x0) / (x1 - x0)) * plotW;
+        const Y = v => padT + (1 - (ty(v) - Y0) / (Y1 - Y0)) * plotH;
+        const mMax = Math.max(1, ...pts.map(p => p.m || 0));
+        const rad = m => (m > 0 ? 6 + 15 * Math.sqrt(m / mMax) : 6);
+        const xt = niceTicks(x0, x1, 4);
+        const yt = logY ? logTicks(Math.exp(Y0), Math.exp(Y1)) : niceTicks(Y0, Y1, 4);
+        const cx = mx != null ? X(mx) : padL + plotW / 2, cy = my != null ? Y(my) : padT + plotH / 2;
+        const ordered = [...pts].sort((a, b) => (a.r.is_target ? 1 : 0) - (b.r.is_target ? 1 : 0) || (b.m || 0) - (a.m || 0));
+        // Place ticker labels: right of the bubble (left near the edge), nudged vertically to avoid overlaps.
+        // Labels avoid other labels AND other bubbles: try the preferred side, then the other, at a few vertical offsets.
+        const bubbles = pts.map(p => ({ t: p.r.ticker, cx: X(p.x), cy: Y(p.y), r: rad(p.m) + (p.r.is_target ? 6 : 0) }));
+        const placed = [], lab = {};
+        const hitsBubble = (t, a, b, yy) => bubbles.some(o => o.t !== t && a < o.cx + o.r && b > o.cx - o.r && yy - 9 < o.cy + o.r && yy + 3 > o.cy - o.r);
+        const hitsLabel = (a, b, yy) => placed.some(o => a < o.x1 && b > o.x0 && Math.abs(yy - o.y) < 12);
+        [...pts].sort((a, b) => (b.r.is_target ? 1 : 0) - (a.r.is_target ? 1 : 0)).forEach(p => {
+            const r0 = rad(p.m), px = X(p.x), py = Y(p.y), txt = p.r.nse_code || p.r.ticker, tw = txt.length * 6.6 + 4;
+            const prefLeft = px > padL + plotW - tw - 20;
+            const xAt = side => (side === "l" ? px - r0 - 5 - tw : px + r0 + 5);
+            let best = null;
+            for (const side of prefLeft ? ["l", "r"] : ["r", "l"]) {
+                const a = xAt(side);
+                if (a < padL - 30 || a + tw > padL + plotW + 16) continue;
+                for (const dy of [0, -13, 13, -24, 24]) {
+                    const yy = py + 3.5 + dy;
+                    if (!hitsLabel(a, a + tw, yy) && !hitsBubble(p.r.ticker, a, a + tw, yy)) { best = { side, a, yy }; break; }
+                }
+                if (best) break;
+            }
+            if (!best) { const side = prefLeft ? "l" : "r"; best = { side, a: xAt(side), yy: py + 3.5 }; }
+            placed.push({ x0: best.a, x1: best.a + tw, y: best.yy });
+            lab[p.r.ticker] = { x: best.side === "l" ? px - r0 - 5 : px + r0 + 5, y: best.yy, anchor: best.side === "l" ? "end" : "start" };
+        });
+        const qStyle = { fontSize: 10.5, fontFamily: SANS, fontWeight: 600, fill: D.muted, letterSpacing: ".02em" };
+        const hp = hov ? pts.find(p => p.r.ticker === hov) : null;
+        chart = (
+            <>
+                <svg width={w} height={height} style={{ display: "block", overflow: "visible" }}>
+                    <rect x={cx} y={padT} width={Math.max(0, padL + plotW - cx)} height={Math.max(0, cy - padT)} fill={withAlpha(D.muted, 0.04)} />
+                    {xt.map((v, i) => (
+                        <g key={`x${i}`}>
+                            <line x1={X(v)} x2={X(v)} y1={padT} y2={padT + plotH} stroke={D.border} strokeDasharray="2 5" />
+                            <text x={X(v)} y={height - 22} textAnchor="middle" fontSize="10" fontFamily={MONO} fill={D.muted}>{fmtAxis(reg, P.x, v)}</text>
+                        </g>
+                    ))}
+                    {yt.map((v, i) => (
+                        <g key={`y${i}`}>
+                            <line x1={padL} x2={padL + plotW} y1={Y(v)} y2={Y(v)} stroke={D.border} strokeDasharray="2 5" />
+                            <text x={padL - 8} y={Y(v) + 3.5} textAnchor="end" fontSize="10" fontFamily={MONO} fill={D.muted}>{fmtAxis(reg, P.y, v)}</text>
+                        </g>
+                    ))}
+                    {mx != null && <line x1={cx} x2={cx} y1={padT} y2={padT + plotH} stroke={withAlpha(D.muted, 0.7)} strokeDasharray="5 4" />}
+                    {my != null && <line x1={padL} x2={padL + plotW} y1={cy} y2={cy} stroke={withAlpha(D.muted, 0.7)} strokeDasharray="5 4" />}
+                    <text x={padL + plotW - 6} y={padT + 13} textAnchor="end" style={qStyle}>{P.q.tr}</text>
+                    <text x={padL + 6} y={padT + 13} textAnchor="start" style={qStyle}>{P.q.tl}</text>
+                    <text x={padL + plotW - 6} y={padT + plotH - 7} textAnchor="end" style={qStyle}>{P.q.br}</text>
+                    <text x={padL + 6} y={padT + plotH - 7} textAnchor="start" style={qStyle}>{P.q.bl}</text>
+                    {ordered.map(p => {
+                        const isT = p.r.is_target, r0 = rad(p.m), px = X(p.x), py = Y(p.y), on = hov === p.r.ticker;
+                        const L = lab[p.r.ticker];
+                        return (
+                            <g key={p.r.ticker} onMouseEnter={() => setHov(p.r.ticker)} onTouchStart={() => setHov(p.r.ticker)} style={{ cursor: "default" }}>
+                                {isT && <circle cx={px} cy={py} r={r0 + 6} fill={withAlpha(C.blue, 0.14)} />}
+                                <circle cx={px} cy={py} r={r0} fill={withAlpha(p.r._color, isT ? 0.9 : on ? 0.75 : 0.5)} stroke={isT ? D.card : p.r._color} strokeWidth={isT ? 2.5 : 1.5} />
+                                <text x={L.x} y={L.y} textAnchor={L.anchor} fontSize={isT ? 11.5 : 10.5}
+                                    fontFamily={MONO} fontWeight={isT ? 700 : 500} fill={isT ? D.text : D.subtext}>{p.r.nse_code || p.r.ticker}</text>
+                            </g>
+                        );
+                    })}
+                    <text x={padL + plotW / 2} y={height - 4} textAnchor="middle" fontSize="11" fontFamily={SANS} fontWeight="600" fill={D.subtext}>{reg[P.x].label} →</text>
+                    <text x={padL - 38} y={padT - 6} textAnchor="start" fontSize="11" fontFamily={SANS} fontWeight="600" fill={D.subtext}>{reg[P.y].label}{logY ? " (log)" : ""}</text>
+                </svg>
+                {hp && (
+                    <Tip x={X(hp.x)} w={w}>
+                        <div style={{ opacity: 0.65 }}>{hp.r._name}</div>
+                        <div>{reg[P.x].label} {fmtReg(reg, P.x, hp.x)}</div>
+                        <div>{reg[P.y].label} {fmtReg(reg, P.y, hp.y)}</div>
+                        <div style={{ opacity: 0.65 }}>Mkt cap {fmtPM("market_cap_cr", hp.m)}</div>
+                    </Tip>
+                )}
+            </>
+        );
+    }
+    return (
+        <Card D={D}>
+            <CardTitle D={D} kicker={kicker} title={title} sub={sub} />
+            <div style={{ display: presets.length > 1 ? "flex" : "none", gap: 6, flexWrap: "wrap", marginBottom: 12 }}>
+                {presets.map(s => (
+                    <button key={s.id} onClick={() => { setPid(s.id); setHov(null); }} className="ptd-peer-pill" data-on={pid === s.id ? "1" : "0"}>{s.label}</button>
+                ))}
+            </div>
+            <div ref={ref} style={{ position: "relative", width: "100%", minHeight: height }} onMouseLeave={() => setHov(null)}>
+                {pts.length < 2 ? <div style={{ height, display: "flex", alignItems: "center", justifyContent: "center", color: D.muted, fontSize: 12.5 }}>Not enough comparable data for this view</div> : chart}
+            </div>
+            {missing > 0 && pts.length >= 2 && (
+                <div style={{ fontSize: 11.5, color: D.muted, marginTop: 6 }}>
+                    {missing} compan{missing === 1 ? "y" : "ies"} not plotted (missing data{yMult ? " or loss-making" : ""}).
+                </div>
+            )}
+        </Card>
+    );
+}
+
+// ── Multi-company line chart (shared by the trend card) ──
+function PeerLineChart({ labels, series, D, height = 236, yFmt = v => v.toFixed(0), refLine = null, dots = true, tickEvery = 1, fmtLabel = l => l, fmtTip = l => l }) {
+    const [ref, w] = useMeasure();
+    const [hi, setHi] = useState(null);
+    const all = series.flatMap(s => s.values).filter(v => v != null);
+    const ok = labels.length >= 2 && all.length > 0;
+    const padL = 46, padR = 14, padT = 12, padB = 26;
+    let body = null;
+    if (ok && w > 0) {
+        const mn = Math.min(...all, refLine ?? Infinity), mx = Math.max(...all, refLine ?? -Infinity), span = mx - mn || 1;
+        const lo = mn - span * 0.12, top = mx + span * 0.12;
+        const plotW = w - padL - padR, plotH = height - padT - padB;
+        const x = i => padL + (i / (labels.length - 1)) * plotW;
+        const y = v => padT + ((top - v) / (top - lo)) * plotH;
+        const grid = niceTicks(lo, top, 4);
+        const every = Math.max(tickEvery, Math.ceil(labels.length / Math.max(2, Math.floor(plotW / 66)))); // width-aware x labels
+        const drawOrder = [...series].sort((a, b) => (a.bold ? 1 : 0) - (b.bold ? 1 : 0));
+        body = (
+            <>
+                <svg width={w} height={height} style={{ display: "block", overflow: "visible" }}>
+                    {grid.map((g, i) => (
+                        <g key={i}>
+                            <line x1={padL} x2={w - padR} y1={y(g)} y2={y(g)} stroke={D.border} strokeDasharray={i === 0 ? "0" : "3 4"} />
+                            <text x={padL - 8} y={y(g) + 3.5} textAnchor="end" fontSize="9.5" fontFamily={MONO} fill={D.muted}>{yFmt(g)}</text>
+                        </g>
+                    ))}
+                    {refLine != null && <line x1={padL} x2={w - padR} y1={y(refLine)} y2={y(refLine)} stroke={withAlpha(D.muted, 0.8)} strokeDasharray="5 4" />}
+                    {hi != null && <line x1={x(hi)} x2={x(hi)} y1={padT} y2={padT + plotH} stroke={D.muted} strokeDasharray="3 3" opacity=".6" />}
+                    {drawOrder.map(s => {
+                        let d = "";
+                        s.values.forEach((v, i) => { if (v == null) return; d += (d && s.values[i - 1] != null ? "L" : "M") + x(i).toFixed(1) + "," + y(v).toFixed(1) + " "; });
+                        return (
+                            <g key={s.name} opacity={s.bold || hi == null ? 1 : 0.85}>
+                                <path d={d} fill="none" stroke={s.color} strokeWidth={s.bold ? 2.75 : 1.75} strokeLinejoin="round" strokeLinecap="round" />
+                                {s.values.map((v, i) => v == null || (!dots && i !== hi && !(s.bold && i === s.values.length - 1)) ? null : (
+                                    <circle key={i} cx={x(i)} cy={y(v)} r={s.bold ? (hi === i ? 5 : 3.5) : hi === i ? 4 : 2.25} fill={s.bold ? s.color : D.card} stroke={s.color} strokeWidth="2" />
+                                ))}
+                            </g>
+                        );
+                    })}
+                    {labels.map((lb, i) => (
+                        <g key={lb}>
+                            {i % every === 0 && <text x={x(i)} y={height - 6} textAnchor={i === 0 && every > 1 ? "start" : "middle"} fontSize="10.5" fontFamily={SANS} fill={hi === i ? D.text : D.muted}>{fmtLabel(lb)}</text>}
+                            <rect x={x(i) - plotW / (labels.length - 1) / 2} y={0} width={plotW / (labels.length - 1)} height={height} fill="transparent" onMouseEnter={() => setHi(i)} onTouchStart={() => setHi(i)} />
+                        </g>
+                    ))}
+                </svg>
+                {hi != null && (
+                    <Tip x={x(hi)} w={w}>
+                        <div style={{ opacity: 0.6 }}>{fmtTip(labels[hi])}</div>
+                        {[...series].sort((a, b) => (b.values[hi] ?? -Infinity) - (a.values[hi] ?? -Infinity)).map(s => (
+                            <div key={s.name} style={{ fontWeight: s.bold ? 700 : 400 }}><span style={{ color: s.color }}>●</span> {s.name} {s.values[hi] == null ? "--" : yFmt(s.values[hi])}</div>
+                        ))}
+                    </Tip>
+                )}
+            </>
+        );
+    }
+    return (
+        <div ref={ref} style={{ position: "relative", width: "100%", minHeight: height }} onMouseLeave={() => setHi(null)}>
+            {ok ? body : <div style={{ height, display: "flex", alignItems: "center", justifyContent: "center", color: D.muted, fontSize: 12.5 }}>Not enough history</div>}
+        </div>
+    );
+}
+
+function PeerTrends({ model, trends, D, C }) {
+    const { rows, T } = model;
+    const [mid, setMid] = useState("rev");
+    const [sel, setSel] = useState(() => new Set(rows.slice(0, 4).map(r => r.ticker)));
+    const byT = useMemo(() => {
+        const m = new Map();
+        (trends || []).forEach(t => {
+            if (!m.has(t.ticker)) m.set(t.ticker, new Map());
+            m.get(t.ticker).set(fyLabel(t.period), t);
+        });
+        return m;
+    }, [trends]);
+    const avail = rows.filter(r => byT.has(r.ticker));
+    const active = avail.filter(r => sel.has(r.ticker));
+    const labelSet = new Set();
+    active.forEach(r => byT.get(r.ticker).forEach((_, k) => labelSet.add(k)));
+    const labels = [...labelSet].sort().slice(-5);
+    const field = mid === "rev" ? "revenue" : mid;
+    const series = active.map(r => {
+        const mp = byT.get(r.ticker);
+        let vals = labels.map(l => n(mp.get(l)?.[field]));
+        if (mid === "rev") {
+            const base = vals.find(v => v != null && v > 0);
+            vals = vals.map(v => (v != null && base ? (v / base) * 100 : null));
+        }
+        return { name: r.nse_code || r.ticker, color: r._color, values: vals, bold: r.is_target };
+    });
+    const M = PEER_TREND_METRICS.find(m => m.id === mid);
+    const toggle = t => setSel(s => {
+        const nx = new Set(s);
+        if (nx.has(t)) { if (nx.size > 1) nx.delete(t); } else if (nx.size < 6) nx.add(t);
+        return nx;
+    });
+    // Rank of the target on the last point of the window
+    const lastVals = series.map(s => ({ s, v: [...s.values].reverse().find(v => v != null) })).filter(x => x.v != null).sort((a, b) => b.v - a.v);
+    const tPos = lastVals.findIndex(x => x.s.bold);
+    return (
+        <Card D={D}>
+            <CardTitle D={D} kicker="Trajectory" title="Growth and margin paths" sub={`${M.sub}. Financial years. Tap a company to add or remove it (up to 6).`} />
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
+                {PEER_TREND_METRICS.map(m => (
+                    <button key={m.id} onClick={() => setMid(m.id)} className="ptd-peer-pill" data-on={mid === m.id ? "1" : "0"}>{m.label}</button>
+                ))}
+            </div>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12 }}>
+                {avail.map(r => {
+                    const on = sel.has(r.ticker);
+                    return (
+                        <button key={r.ticker} onClick={() => toggle(r.ticker)} aria-pressed={on} style={{
+                            display: "inline-flex", alignItems: "center", gap: 6, padding: "4px 10px", borderRadius: 999, cursor: "pointer",
+                            fontFamily: MONO, fontSize: 11.5, fontWeight: 600, transition: "all .12s",
+                            border: `1px solid ${on ? withAlpha(r._color, 0.55) : D.border}`, background: on ? withAlpha(r._color, 0.12) : "transparent", color: on ? D.text : D.muted,
+                        }}>
+                            <span style={{ width: 8, height: 8, borderRadius: "50%", background: on ? r._color : withAlpha(D.muted, 0.4) }} />{r.nse_code || r.ticker}
+                        </button>
+                    );
+                })}
+            </div>
+            <PeerLineChart labels={labels} series={series} D={D}
+                yFmt={mid === "rev" ? v => String(+v.toFixed(0)) : v => `${+v.toFixed(1)}%`} refLine={mid === "rev" ? 100 : null} />
+            {tPos >= 0 && lastVals.length > 1 && (
+                <div style={{ fontSize: 12.5, color: D.subtext, marginTop: 10 }}>
+                    {T.nse_code || T.ticker} ranks <span style={{ fontFamily: MONO, fontWeight: 600, color: tPos === 0 ? C.green : tPos === lastVals.length - 1 ? C.rose : D.text }}>#{tPos + 1} of {lastVals.length}</span>{" "}
+                    on {mid === "rev" ? "revenue growth across this window" : `${M.label.toLowerCase()} in the latest year`}.
+                </div>
+            )}
+        </Card>
+    );
+}
+
+// ── Comparison table: target pinned, sortable, each column shaded by rank inside the peer set.
+//    Shared by the fundamental view (PM registry) and the technical view (TM registry).
+function PeerTable({ rows, reg = PM, views = PEER_VIEWS, stat, val = (r, k) => r[k], median, medianLabel = "Industry median",
+    isOk = r => r.dq_ok, rowNote = r => (!r.dq_ok ? "data under review" : null), defaultSort = { k: "market_cap_cr", dir: -1 },
+    kicker = "Side by side", title = "Peer comparison table",
+    sub = "Shading ranks each column within this peer set: greener is better, redder is weaker. Click a column to sort.",
+    D, C, onSelectTicker }) {
+    const [view, setView] = useState(views[0].id);
+    const [sort, setSort] = useState(defaultSort);
+    const V = views.find(v => v.id === view) || views[0];
+    const T = rows[0];
+    const sortK = V.cols.includes(sort.k) ? sort.k : V.cols[0];
+    const others = rows.slice(1).sort((a, b) => {
+        const av = n(val(a, sortK)), bv = n(val(b, sortK));
+        if (av == null && bv == null) return 0;
+        if (av == null) return 1;
+        if (bv == null) return -1;
+        return (av - bv) * sort.dir;
+    });
+    const ordered = [T, ...others];
+    const clickSort = k => setSort(s => (s.k === k ? { k, dir: -s.dir } : { k, dir: reg[k].dir < 0 ? 1 : -1 }));
+    const heat = (k, r) => {
+        const s = stat[k];
+        if (!s || !isOk(r)) return "transparent";
+        const t = s.map.get(r.ticker);
+        if (t == null) return "transparent";
+        return t >= 0.5 ? withAlpha(C.green, 0.04 + 0.16 * (t - 0.5) * 2) : withAlpha(C.rose, 0.04 + 0.12 * (0.5 - t) * 2);
+    };
+    const th = { padding: "11px 14px", fontSize: 10.5, fontWeight: 600, letterSpacing: ".1em", textTransform: "uppercase", color: D.muted, borderBottom: `1px solid ${D.border}`, whiteSpace: "nowrap", background: D.card };
+    const td = { padding: "11px 14px", borderBottom: `1px solid ${D.border}`, whiteSpace: "nowrap" };
+    return (
+        <Card D={D}>
+            <CardTitle D={D} kicker={kicker} title={title} sub={sub}
+                right={<span style={{ fontFamily: MONO, fontSize: 11.5, color: D.muted }}>{ordered.length} companies</span>} />
+            <div style={{ display: "flex", gap: 6, overflowX: "auto", scrollbarWidth: "none", paddingBottom: 12 }}>
+                {views.map(v => <button key={v.id} onClick={() => setView(v.id)} className="ptd-peer-pill" data-on={view === v.id ? "1" : "0"}>{v.label}</button>)}
+            </div>
+            <div style={{ overflowX: "auto", border: `1px solid ${D.border}`, borderRadius: 12 }}>
+                <table style={{ width: "100%", borderCollapse: "separate", borderSpacing: 0, minWidth: 240 + V.cols.length * 108, fontSize: 13 }}>
+                    <thead>
+                        <tr>
+                            <th className="ptd-pt-sticky" style={{ ...th, textAlign: "left" }}>Company</th>
+                            {V.cols.map(k => (
+                                <th key={k} onClick={() => clickSort(k)} style={{ ...th, textAlign: "right", cursor: "pointer", color: sortK === k ? D.accent : D.muted, userSelect: "none" }}>
+                                    {reg[k].label}<span style={{ opacity: sortK === k ? 1 : 0.25, marginLeft: 4 }}>{sortK === k ? (sort.dir < 0 ? "↓" : "↑") : "↕"}</span>
+                                </th>
+                            ))}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {ordered.map(r => {
+                            const note = rowNote(r);
+                            return (
+                                <tr key={r.ticker} className="ptd-pt-row">
+                                    <td className="ptd-pt-sticky" style={{ ...td, background: D.card, boxShadow: r.is_target ? `inset 3px 0 0 ${C.blue}` : "none" }}>
+                                        <div className="ptd-pt-namebox" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                                            <span style={{ width: 8, height: 8, borderRadius: "50%", background: r._color, flexShrink: 0 }} />
+                                            <div style={{ minWidth: 0 }}>
+                                                <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0 }}>
+                                                    {onSelectTicker && !r.is_target
+                                                        ? <button onClick={() => onSelectTicker(r.nse_code || r.ticker)} className="ptd-pt-link" title={`Open ${r._name}`}>{r._name}</button>
+                                                        : <span style={{ fontWeight: r.is_target ? 700 : 600, color: D.text, overflow: "hidden", textOverflow: "ellipsis" }}>{r._name}</span>}
+                                                    {r.is_target && <Chip color={C.blue} style={{ padding: "1px 7px", fontSize: 10 }}>Viewing</Chip>}
+                                                </div>
+                                                <div style={{ fontFamily: MONO, fontSize: 11, color: D.muted, marginTop: 2 }}>
+                                                    {r.nse_code || r.ticker}{note && <span style={{ color: C.amber }}> · {note}</span>}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </td>
+                                    {V.cols.map(k => {
+                                        const v = n(val(r, k));
+                                        const best = stat[k] && stat[k].best === r.ticker && isOk(r);
+                                        const cc = reg[k].color && v != null ? reg[k].color(v, C) : null;
+                                        return (
+                                            <td key={k} style={{ ...td, textAlign: "right", fontFamily: MONO, background: heat(k, r), color: best ? C.green : cc || (isOk(r) ? D.text : D.muted), fontWeight: best || r.is_target ? 700 : 500 }}>
+                                                {fmtReg(reg, k, v)}
+                                            </td>
+                                        );
+                                    })}
+                                </tr>
+                            );
+                        })}
+                    </tbody>
+                    {median && (
+                        <tfoot>
+                            <tr>
+                                <td className="ptd-pt-sticky" style={{ ...td, background: D.soft, borderBottom: "none", fontSize: 12, fontWeight: 600, color: D.subtext }}>{medianLabel}</td>
+                                {V.cols.map(k => (
+                                    <td key={k} style={{ ...td, background: D.soft, borderBottom: "none", textAlign: "right", fontFamily: MONO, fontSize: 12.5, color: D.subtext }}>
+                                        {fmtReg(reg, k, median(k))}
+                                    </td>
+                                ))}
+                            </tr>
+                        </tfoot>
+                    )}
+                </table>
+            </div>
+        </Card>
+    );
+}
+
+// ─── P2P · TECHNICAL VIEW ─────────────────────────────────────────────────────
+// Every peer is scored with buildTechInsight(), the same engine as the Technicals tab, from the
+// get_peer_technicals() payload (a per-peer call of get_ticker_technicals on the server).
+const TM = {
+    tech_score: { label: "Tech score", unit: "score", dir: 1 },
+    ret1m: { label: "1M return", unit: "spct", dir: 1 },
+    ret3m: { label: "3M return", unit: "spct", dir: 1 },
+    ret6m: { label: "6M return", unit: "spct", dir: 1 },
+    ret1y: { label: "1Y return", unit: "spct", dir: 1 },
+    vs50: { label: "vs 50-DMA", unit: "spct", dir: 0 },
+    vs200: { label: "vs 200-DMA", unit: "spct", dir: 1 },
+    from_high: { label: "From 52W high", unit: "spct", dir: 1 },
+    rsi: { label: "RSI (14)", unit: "num0", dir: 0, color: (v, C) => (v >= 75 ? C.amber : v <= 30 ? C.rose : null) },
+    rs_rating: { label: "RS Rating", unit: "num0", dir: 1 },
+    mansfield: { label: "Mansfield RS", unit: "num2", dir: 1 },
+    stage: { label: "Stage", unit: "stage", dir: 0, color: (v, C) => (v === 2 ? C.green : v === 4 ? C.rose : C.amber) },
+    template: { label: "Trend template", unit: "tmpl", dir: 1 },
+    acc: { label: "Up/down vol", unit: "x2", dir: 1 },
+    rel_vol: { label: "Vol vs 20D", unit: "x2", dir: 0 },
+    avg_move: { label: "Avg daily move", unit: "pct", dir: 0 },
+    bull_screens: { label: "Bullish screens", unit: "num0", dir: 1 },
+    bear_screens: { label: "Bearish screens", unit: "num0", dir: -1 },
+};
+const REG_ALL = { ...PM, ...TM };
+const TECH_VIEWS = [
+    { id: "overview", label: "Overview", cols: ["tech_score", "ret3m", "ret1y", "vs200", "from_high", "rs_rating", "stage", "template"] },
+    { id: "returns", label: "Returns", cols: ["ret1m", "ret3m", "ret6m", "ret1y", "from_high"] },
+    { id: "trend", label: "Trend", cols: ["vs50", "vs200", "stage", "template", "mansfield"] },
+    { id: "momentum", label: "Momentum & volume", cols: ["rsi", "rs_rating", "acc", "rel_vol", "avg_move"] },
+    { id: "screens", label: "Screens", cols: ["bull_screens", "bear_screens", "tech_score"] },
+];
+const PEER_SCATTERS_FT = [
+    { id: "ft", label: "Fundamentals vs technicals", x: "peer_score", y: "tech_score", fixed: true,
+        q: { tr: "Strong on both", br: "Strong business only", tl: "Strong chart only", bl: "Weak on both" } },
+];
+const TMPL_SHORT = { p: "Above 150 & 200", x: "150 > 200", r: "200 rising", f: "50 > 150 & 200", p50: "Above 50-DMA", low: "30%+ off low", high: "Near 52W high", rs: "RS ≥ 70" };
+const SCREEN_SHORT = { breakouts: "Breakouts", postgap: "Post-gap", pullbacks: "Pullbacks", bases: "Bases", trend: "Trend", momentum: "Momentum", bearish: "Bearish" };
+const REL_RANGES = [["1M", 21], ["3M", 63], ["6M", 126], ["1Y", 400]];
+const fmtDay = d => { const x = new Date(String(d).slice(0, 10) + "T00:00:00Z"); return isNaN(x) ? String(d) : `${x.getUTCDate()} ${MONTHS[x.getUTCMonth()]}`; };
+const fmtDayY = d => { const x = new Date(String(d).slice(0, 10) + "T00:00:00Z"); return isNaN(x) ? String(d) : `${x.getUTCDate()} ${MONTHS[x.getUTCMonth()]} ${x.getUTCFullYear()}`; };
+const techVal = (r, k) => (k in TM ? (r._t ? r._t.m[k] : null) : r[k]);
+
+function buildPeerTech(e) {
+    if (!e || !e.found || !e.snapshot) return null;
+    const rows = Array.isArray(e.series)
+        ? e.series.map(([date, close, sma50, sma200]) => ({ date: String(date).slice(0, 10), close: Number(close), sma50: n(sma50), sma200: n(sma200) })).filter(r => r.close > 0)
+        : [];
+    const ti = techFromSnapshot(e.snapshot, rows);
+    if (!ti) return null;
+    const ids = Array.isArray(e.screens) ? e.screens : [];
+    const ins = buildTechInsight(ti, { sa: { rs_rating: e.snapshot.rs_rating }, ws: e.weinstein || null }, { ids });
+    if (!ins) return null;
+    const cl = ti.cl, L = cl.length - 1, px = ti.price;
+    const back = k => (L - k >= 0 ? cl[L - k] : null);
+    const byGroup = {};
+    ids.forEach(id => { const d = SCREEN_DEFS.find(s => s.id === id); if (d) (byGroup[d.group] = byGroup[d.group] || []).push(d); });
+    const bear = (byGroup.bearish || []).length;
+    const bull = Object.keys(byGroup).filter(g => g !== "bearish").reduce((a, g) => a + byGroup[g].length, 0);
+    return {
+        ins, ti, byGroup,
+        m: {
+            tech_score: ins.overall,
+            ret1m: growth(px, back(21)), ret3m: ti.ret3m ?? growth(px, back(63)), ret6m: ti.ret6m ?? growth(px, back(126)),
+            ret1y: L >= 200 ? growth(px, cl[0]) : null,
+            vs50: ins.ext50, vs200: ins.vs200, from_high: ins.fromHigh, rsi: ti.rsi, rs_rating: ins.rs, mansfield: ins.mans,
+            stage: ins.stage, template: ins.evaluated >= 5 ? ins.met : null,
+            acc: ti.acc, rel_vol: ti.relVol, avg_move: ti.avgMove, bull_screens: bull, bear_screens: bear,
+        },
+    };
+}
+
+function buildTechModel(model, techData) {
+    if (!model || !Array.isArray(techData)) return null;
+    const byT = new Map();
+    techData.forEach(e => { if (e && e.ticker) byT.set(e.ticker, buildPeerTech(e)); });
+    const rows = model.rows.map(r => ({ ...r, _t: byT.get(r.ticker) || null }));
+    const have = rows.filter(r => r._t);
+    const val = (r, k) => (r._t ? r._t.m[k] : null);
+    const stat = rankStat(have, TM, val);
+    const T = rows[0], Tm = T._t ? T._t.m : null;
+    const scored = have.filter(r => r._t.m.tech_score != null).sort((a, b) => b._t.m.tech_score - a._t.m.tech_score);
+    const rank = Tm ? scored.findIndex(r => r.ticker === T.ticker) + 1 : null;
+    const med = k => {
+        const v = have.map(r => n(val(r, k))).filter(x => x != null).sort((a, b) => a - b);
+        if (!v.length) return null;
+        const h = Math.floor(v.length / 2);
+        return v.length % 2 ? v[h] : (v[h - 1] + v[h]) / 2;
+    };
+    const cnt = f => have.filter(r => f(r._t.m)).length;
+    const breadth = {
+        n: have.length,
+        above200: cnt(m => m.vs200 != null && m.vs200 > 0), stage2: cnt(m => m.stage === 2), stage4: cnt(m => m.stage === 4),
+        withBull: cnt(m => m.bull_screens > 0), withBear: cnt(m => m.bear_screens > 0),
+    };
+
+    // ── rule-based, peer-relative technical signals ──
+    const sig = [];
+    const add = (tone, w, tag, title, detail) => sig.push({ tone, w, tag, title, detail });
+    const nP = have.length;
+    if (Tm && nP >= 3) {
+        if (Tm.rs_rating != null && stat.rs_rating) {
+            if (stat.rs_rating.best === T.ticker) add("pos", 2.6, "Strongest in group", `RS Rating ${Math.round(Tm.rs_rating)}, the highest of ${stat.rs_rating.n}`, "The market is rewarding this stock more than any peer compared here.");
+            else if (stat.rs_rating.worst === T.ticker) add("neg", 2.4, "Weakest in group", `RS Rating ${Math.round(Tm.rs_rating)}, the lowest of ${stat.rs_rating.n}`, "Peers are attracting more buying interest.");
+        }
+        const m3 = med("ret3m");
+        if (Tm.ret3m != null && m3 != null) {
+            const d = Tm.ret3m - m3;
+            if (d >= 10) add("pos", 2.2, "Outperforming peers", `3M return ${sgn(Tm.ret3m)} vs peer median ${sgn(m3)}`, "Price momentum is running ahead of the group.");
+            else if (d <= -10) add("neg", 2.2, "Underperforming peers", `3M return ${sgn(Tm.ret3m)} vs peer median ${sgn(m3)}`, "The stock is lagging its own group, not just the market.");
+        }
+        const { stage2: s2, stage4: s4, above200: a2 } = breadth;
+        if (Tm.stage === 2 && s2 <= nP / 2) add("pos", 2, "Leading the group", `In Stage 2 while only ${s2} of ${nP} peers are`, "An early leader can show where the group heads next.");
+        else if (Tm.stage === 2) add("pos", 1.6, "Group tailwind", `${s2} of ${nP} companies are in a Stage 2 uptrend`, "Stocks in a rising group tend to find it easier to keep rising.");
+        else if (Tm.stage === 4 && s2 >= nP / 2) add("neg", 2.6, "Lagging a rising group", `In Stage 4 while ${s2} of ${nP} peers are in Stage 2`, "Weakness here looks specific to the company rather than the industry.");
+        if (s4 > nP / 2) add("neg", 2, "Group headwind", `${s4} of ${nP} companies are in a Stage 4 downtrend`, "The whole group is under pressure.");
+        if (Tm.vs200 != null) {
+            if (Tm.vs200 > 0 && a2 <= nP / 2) add("pos", 1.6, "Holding up better", `Above its 200-DMA while ${nP - a2} of ${nP} are below theirs`, "Relative resilience while the group is weak.");
+            else if (Tm.vs200 < 0 && a2 >= nP * 0.6) add("neg", 2, "Below 200-DMA, peers above", `Below its 200-DMA while ${a2} of ${nP} are above`, "The long-term trend is weaker than the group's.");
+        }
+        if (stat.template && stat.template.best === T.ticker && Tm.template >= 6) add("pos", 1.8, "Best trend structure", `Meets ${Tm.template} of 8 trend-template criteria, the most in the group`, "Price and moving averages are lined up better than any peer's.");
+        if (stat.from_high && Tm.from_high != null) {
+            if (stat.from_high.best === T.ticker) add("pos", 1.4, "Closest to 52-week high", Tm.from_high >= -0.05 ? "At its 52-week high, the nearest in the group" : `${Math.abs(Tm.from_high).toFixed(1)}% below its high, the nearest in the group`, "Less overhead supply than peers sitting further from their highs.");
+            else if (stat.from_high.worst === T.ticker) add("neg", 1.6, "Deepest drawdown in group", `${Math.abs(Tm.from_high).toFixed(1)}% below its 52-week high`, "Further from its high than any peer compared here.");
+        }
+        const m50 = med("vs50");
+        if (Tm.vs50 != null && m50 != null && Tm.vs50 > 20 && Tm.vs50 - m50 > 10) add("neg", 1.6, "Most stretched", `${sgn(Tm.vs50)} vs its 50-DMA; peer median ${sgn(m50)}`, "Extended moves often pause before the next leg.");
+        if (Tm.bull_screens > 0 && stat.bull_screens && stat.bull_screens.best === T.ticker) add("pos", 1.8, "Most active on screens", `On ${Tm.bull_screens} bullish TechLens screen${Tm.bull_screens > 1 ? "s" : ""}, the most in the group`, "Setups are appearing here before they appear in peers.");
+        if (Tm.bear_screens > 0) add("neg", 2, "On bearish screens", `Flagged by ${Tm.bear_screens} bearish screen${Tm.bear_screens > 1 ? "s" : ""}${breadth.withBear <= 1 ? ", the only one in the group" : ""}`, "Downtrend, breakdown or distribution patterns are present.");
+    }
+    return {
+        rows, have, val, stat, T, rank, scoredN: scored.length, med, breadth,
+        strengths: sig.filter(s => s.tone === "pos").sort((a, b) => b.w - a.w),
+        watch: sig.filter(s => s.tone === "neg").sort((a, b) => b.w - a.w),
+    };
+}
+
+function TechPositioning({ tm, D, C }) {
+    const T = tm.rows[0], t = T._t;
+    const others = tm.have.filter(r => !r.is_target);
+    const b = tm.breadth;
+    return (
+        <Card D={D}>
+            <CardTitle D={D} kicker="Technical positioning" title="Standing in this peer group"
+                sub="The same five-pillar model as the Technicals tab, applied to every peer. Rank is within the companies compared here." />
+            {!t ? <div style={{ fontSize: 12.5, color: D.muted, padding: "6px 0 10px" }}>Price history isn't available for this stock, so it can't be ranked technically. Peer readings are shown for reference.</div> : (() => {
+                const sc = t.ins.overall, col = statusColor(C, t.ins.oStatus);
+                return (
+                    <>
+                        <div style={{ display: "flex", gap: 22, alignItems: "stretch", flexWrap: "wrap", padding: "2px 0 16px" }}>
+                            <div>
+                                <div style={kickerCss(D)}>Peer rank</div>
+                                <div style={{ display: "flex", alignItems: "baseline", gap: 7, marginTop: 6 }}>
+                                    <span style={{ fontFamily: MONO, fontSize: 40, fontWeight: 600, letterSpacing: "-0.04em", color: D.text, lineHeight: 1 }}>#{tm.rank || "--"}</span>
+                                    <span style={{ fontSize: 13, color: D.subtext }}>of {tm.scoredN}</span>
+                                </div>
+                            </div>
+                            <div style={{ width: 1, background: D.border }} />
+                            <div style={{ flex: "1 1 180px", minWidth: 0 }}>
+                                <div style={kickerCss(D)}>Technical score</div>
+                                <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 6, flexWrap: "wrap" }}>
+                                    <span style={{ fontFamily: MONO, fontSize: 28, fontWeight: 600, color: col, letterSpacing: "-0.03em", lineHeight: 1 }}>{sc == null ? "--" : Math.round(sc)}</span>
+                                    <Chip color={col}>{t.ins.verdict}</Chip>
+                                </div>
+                                <div style={{ position: "relative", height: 6, borderRadius: 3, background: D.soft, marginTop: 12 }}>
+                                    <div style={{ width: `${sc ?? 0}%`, height: "100%", borderRadius: 3, background: `linear-gradient(90deg, ${withAlpha(col, 0.45)}, ${col})`, transition: "width .8s cubic-bezier(.4,0,.2,1)" }} />
+                                </div>
+                            </div>
+                        </div>
+                        <div style={{ borderTop: `1px solid ${D.border}` }}>
+                            {t.ins.pillars.map(p => (
+                                <PeerPillarRow key={p.key} label={p.label} value={p.score} C={C} D={D}
+                                    peers={others.map(r => { const q = r._t.ins.pillars.find(x => x.key === p.key); return { t: r.ticker, v: q ? q.score : null, c: r._color }; })} />
+                            ))}
+                        </div>
+                    </>
+                );
+            })()}
+            <div className="ptd-health">
+                {[["Above 200-DMA", b.above200], ["In Stage 2", b.stage2], ["Bullish screens", b.withBull]].map(([l, v]) => {
+                    const f = b.n ? v / b.n : 0, c = f >= 0.6 ? C.green : f >= 0.4 ? C.amber : C.rose;
+                    return (
+                        <div key={l} style={{ padding: "11px 12px", borderRadius: 11, background: D.soft, border: `1px solid ${D.border}`, minWidth: 0 }}>
+                            <div style={{ fontSize: 10, fontWeight: 600, letterSpacing: ".08em", textTransform: "uppercase", color: D.muted, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{l}</div>
+                            <div style={{ display: "flex", alignItems: "baseline", gap: 4, margin: "5px 0 7px" }}>
+                                <span style={{ fontFamily: MONO, fontSize: 18, fontWeight: 600, color: D.text }}>{v}</span>
+                                <span style={{ fontSize: 11.5, color: D.muted }}>/ {b.n}</span>
+                            </div>
+                            <div style={{ height: 4, borderRadius: 2, background: withAlpha(D.muted, 0.15) }}>
+                                <div style={{ width: `${f * 100}%`, height: "100%", borderRadius: 2, background: c }} />
+                            </div>
+                        </div>
+                    );
+                })}
+            </div>
+            <div style={{ fontSize: 11.5, color: D.muted, marginTop: 8 }}>Group health across the {b.n} companies with price data.</div>
+        </Card>
+    );
+}
+
+function TechRelPerf({ tm, D, C }) {
+    const { have, rows } = tm;
+    const T = rows[0];
+    const [range, setRange] = useState("6M");
+    const [sel, setSel] = useState(() => new Set(have.slice(0, 5).map(r => r.ticker)));
+    const ref0 = (T._t || have[0]._t).ti;
+    const N = REL_RANGES.find(r => r[0] === range)[1];
+    const labels = ref0.dates.slice(Math.max(0, ref0.dates.length - 1 - N));
+    const perf = have.map(r => {
+        const mp = new Map(r._t.ti.dates.map((d, i) => [d, r._t.ti.cl[i]]));
+        let last = null;
+        const raw = labels.map(d => { const v = mp.get(d); if (v != null) last = v; return last; }); // forward-fill holidays
+        const base = raw.find(v => v != null && v > 0);
+        const vals = raw.map(v => (v != null && base ? (v / base - 1) * 100 : null));
+        return { r, vals, last: [...vals].reverse().find(v => v != null) ?? null };
+    });
+    const ranked = perf.filter(p => p.last != null).sort((a, b) => b.last - a.last);
+    const maxAbs = Math.max(1, ...ranked.map(p => Math.abs(p.last)));
+    const series = perf.filter(p => sel.has(p.r.ticker)).map(p => ({ name: p.r.nse_code || p.r.ticker, color: p.r._color, values: p.vals, bold: p.r.is_target }));
+    const toggle = t => setSel(s => {
+        const nx = new Set(s);
+        if (nx.has(t)) { if (nx.size > 1) nx.delete(t); } else if (nx.size < 6) nx.add(t);
+        return nx;
+    });
+    const tPos = ranked.findIndex(p => p.r.is_target);
+    return (
+        <Card D={D}>
+            <CardTitle D={D} kicker="Relative performance" title="Price return vs peers"
+                sub="Cumulative return from the start of the window, end-of-day closes. Tap a company in the leaderboard to add or remove it from the chart (up to 6)."
+                right={<div className="ptd-peer-seg small">{REL_RANGES.map(([k]) => <button key={k} data-on={range === k ? "1" : "0"} onClick={() => setRange(k)}>{k}</button>)}</div>} />
+            <div className="ptd-relperf">
+                <div style={{ minWidth: 0 }}>
+                    <PeerLineChart labels={labels} series={series} D={D} height={272} dots={false} refLine={0}
+                        yFmt={v => `${v > 0 ? "+" : ""}${+v.toFixed(Math.abs(v) < 10 ? 1 : 0)}%`}
+                        tickEvery={Math.max(1, Math.ceil(labels.length / 6))} fmtLabel={N <= 63 ? fmtDay : monthYear} fmtTip={fmtDayY} />
+                </div>
+                <div style={{ minWidth: 0 }}>
+                    <div style={{ ...kickerCss(D), marginBottom: 8 }}>{range} leaderboard</div>
+                    {ranked.map((p, i) => {
+                        const on = sel.has(p.r.ticker), v = p.last, col = v >= 0 ? C.green : C.rose, w = (Math.abs(v) / maxAbs) * 50;
+                        return (
+                            <button key={p.r.ticker} onClick={() => toggle(p.r.ticker)} className="ptd-lb-row" aria-pressed={on}
+                                style={{ background: p.r.is_target ? withAlpha(C.blue, 0.08) : "transparent" }}>
+                                <span style={{ fontFamily: MONO, fontSize: 11, color: D.muted, width: 14, textAlign: "right", flexShrink: 0 }}>{i + 1}</span>
+                                <span style={{ width: 8, height: 8, borderRadius: "50%", background: p.r._color, opacity: on ? 1 : 0.3, flexShrink: 0 }} />
+                                <span style={{ fontFamily: MONO, fontSize: 12, fontWeight: p.r.is_target ? 700 : 600, color: on ? D.text : D.muted, width: 88, flexShrink: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", textAlign: "left" }}>{p.r.nse_code || p.r.ticker}</span>
+                                <span style={{ flex: 1, position: "relative", height: 6, borderRadius: 3, background: D.soft, minWidth: 40 }}>
+                                    <span style={{ position: "absolute", top: 0, bottom: 0, left: v >= 0 ? "50%" : `${50 - w}%`, width: `${w}%`, borderRadius: 3, background: col, opacity: on ? 1 : 0.45 }} />
+                                    <span style={{ position: "absolute", left: "50%", top: -2, bottom: -2, width: 1, background: withAlpha(D.muted, 0.6) }} />
+                                </span>
+                                <span style={{ fontFamily: MONO, fontSize: 12, fontWeight: 600, color: col, width: 62, textAlign: "right", flexShrink: 0 }}>{sgn(v)}</span>
+                            </button>
+                        );
+                    })}
+                    {tPos >= 0 && ranked.length > 1 && (
+                        <div style={{ fontSize: 12.5, color: D.subtext, marginTop: 10, lineHeight: 1.5 }}>
+                            {T.nse_code || T.ticker} is <span style={{ fontFamily: MONO, fontWeight: 600, color: tPos === 0 ? C.green : tPos === ranked.length - 1 ? C.rose : D.text }}>#{tPos + 1} of {ranked.length}</span> over {range}.
+                        </div>
+                    )}
+                </div>
+            </div>
+        </Card>
+    );
+}
+
+function TechTemplateMatrix({ tm, D, C }) {
+    const list = [tm.rows[0], ...tm.have.filter(r => !r.is_target).sort((a, b) => (b._t.ins.met - a._t.ins.met) || ((b._t.m.tech_score ?? 0) - (a._t.m.tech_score ?? 0)))].filter(r => r._t);
+    const keys = Object.keys(TMPL_SHORT);
+    const th = { padding: "0 3px 8px", fontSize: 9.5, fontWeight: 600, letterSpacing: ".05em", textTransform: "uppercase", color: D.muted, textAlign: "center", lineHeight: 1.25, verticalAlign: "bottom" };
+    return (
+        <Card D={D}>
+            <CardTitle D={D} kicker="Trend template" title="Who is in a confirmed uptrend?" sub="The eight Stage 2 conditions from the Technicals tab, checked for every peer. Hover a cell for the numbers." />
+            <div style={{ overflowX: "auto" }}>
+                <table style={{ width: "100%", borderCollapse: "separate", borderSpacing: "0 4px", minWidth: 600 }}>
+                    <thead>
+                        <tr>
+                            <th style={{ ...th, textAlign: "left", paddingLeft: 0 }}>Company</th>
+                            {keys.map(k => <th key={k} style={{ ...th, width: 62 }}>{TMPL_SHORT[k]}</th>)}
+                            <th style={{ ...th, width: 56 }}>Met</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {list.map(r => {
+                            const ins = r._t.ins, byKey = Object.fromEntries(ins.tmpl.map(t => [t.key, t]));
+                            const col = ins.met >= 7 ? C.green : ins.met >= 5 ? C.amber : C.rose;
+                            const stc = ins.stage != null ? TM.stage.color(ins.stage, C) : null;
+                            return (
+                                <tr key={r.ticker}>
+                                    <td style={{ padding: "0 10px 0 0", whiteSpace: "nowrap" }}>
+                                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                                            <span style={{ width: 8, height: 8, borderRadius: "50%", background: r._color, flexShrink: 0 }} />
+                                            <span style={{ fontFamily: MONO, fontSize: 12, fontWeight: r.is_target ? 700 : 600, color: D.text }}>{r.nse_code || r.ticker}</span>
+                                            {stc && <span title={ins.stageLabel || ""} style={{ fontSize: 10, fontWeight: 700, color: stc, background: withAlpha(stc, 0.13), padding: "1px 6px", borderRadius: 5 }}>S{ins.stage}</span>}
+                                        </div>
+                                    </td>
+                                    {keys.map(k => {
+                                        const it = byKey[k], ok = it ? it.ok : null, c = ok == null ? D.muted : ok ? C.green : C.rose;
+                                        return (
+                                            <td key={k} style={{ padding: "0 3px" }}>
+                                                <div title={it ? `${it.label}: ${it.detail || "n/a"}` : ""} style={{
+                                                    height: 30, borderRadius: 8, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12.5, fontWeight: 700, color: c,
+                                                    background: ok == null ? D.soft : withAlpha(c, ok ? 0.16 : 0.09),
+                                                    boxShadow: r.is_target ? `inset 0 0 0 1.5px ${withAlpha(c, 0.45)}` : "none",
+                                                }}>{ok == null ? "–" : ok ? "✓" : "✕"}</div>
+                                            </td>
+                                        );
+                                    })}
+                                    <td style={{ textAlign: "center", fontFamily: MONO, fontSize: 13, fontWeight: 700, color: col }}>{ins.met}/{ins.evaluated}</td>
+                                </tr>
+                            );
+                        })}
+                    </tbody>
+                </table>
+            </div>
+        </Card>
+    );
+}
+
+function TechScreensMatrix({ tm, D, C }) {
+    const list = [tm.rows[0], ...tm.have.filter(r => !r.is_target).sort((a, b) => (b._t.m.bull_screens - b._t.m.bear_screens) - (a._t.m.bull_screens - a._t.m.bear_screens))].filter(r => r._t);
+    const th = { padding: "0 3px 8px", fontSize: 9.5, fontWeight: 600, letterSpacing: ".05em", textTransform: "uppercase", color: D.muted, textAlign: "center", verticalAlign: "bottom" };
+    return (
+        <Card D={D}>
+            <CardTitle D={D} kicker="TechLens screens" title="Screen footprint across peers" sub="Live screen matches today, by group. Hover a cell to see which screens." />
+            <div style={{ overflowX: "auto" }}>
+                <table style={{ width: "100%", borderCollapse: "separate", borderSpacing: "0 4px", minWidth: 480 }}>
+                    <thead>
+                        <tr>
+                            <th style={{ ...th, textAlign: "left", paddingLeft: 0 }}>Company</th>
+                            {SCREEN_GROUPS.map(g => <th key={g.key} style={th}>{SCREEN_SHORT[g.key] || g.label}</th>)}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {list.map(r => (
+                            <tr key={r.ticker}>
+                                <td style={{ padding: "0 10px 0 0", whiteSpace: "nowrap" }}>
+                                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                                        <span style={{ width: 8, height: 8, borderRadius: "50%", background: r._color, flexShrink: 0 }} />
+                                        <span style={{ fontFamily: MONO, fontSize: 12, fontWeight: r.is_target ? 700 : 600, color: D.text }}>{r.nse_code || r.ticker}</span>
+                                    </div>
+                                </td>
+                                {SCREEN_GROUPS.map(g => {
+                                    const hits = r._t.byGroup[g.key] || [], k = hits.length, col = C[g.colorKey];
+                                    return (
+                                        <td key={g.key} style={{ padding: "0 3px" }}>
+                                            <div title={k ? hits.map(h => h.label).join(", ") : `No ${g.label.toLowerCase()} screens`} style={{
+                                                height: 30, borderRadius: 8, display: "flex", alignItems: "center", justifyContent: "center",
+                                                fontFamily: MONO, fontSize: 12.5, fontWeight: 700, color: k ? col : withAlpha(D.muted, 0.6),
+                                                background: k ? withAlpha(col, 0.10 + 0.12 * Math.min(k, 3)) : D.soft,
+                                                boxShadow: r.is_target && k ? `inset 0 0 0 1.5px ${withAlpha(col, 0.5)}` : "none",
+                                            }}>{k || "·"}</div>
+                                        </td>
+                                    );
+                                })}
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+        </Card>
+    );
+}
+
+function TechView({ model, tm, D, C, onSelectTicker }) {
+    if (tm.have.length < 2) {
+        return (
+            <Card D={D}>
+                <CardTitle D={D} kicker="Technical view" title="Not enough price data" />
+                <div style={{ fontSize: 13, color: D.muted, padding: "4px 0 8px" }}>
+                    Price history is available for {tm.have.length} of {tm.rows.length} companies in this peer set, which isn't enough for a technical comparison.
+                </div>
+            </Card>
+        );
+    }
+    const missing = tm.rows.length - tm.have.length;
+    return (
+        <>
+            <div className="ptd-snap">
+                <TechPositioning tm={tm} D={D} C={C} />
+                <PeerTakeaways strengths={tm.strengths} watch={tm.watch} D={D} C={C}
+                    paused={!tm.T._t ? "Technical signals need this stock's price history, which isn't available yet." : null}
+                    kicker="Technical peer signals" title="What the charts say" sub="Rule-based reads on trend, momentum and relative strength against the peer group."
+                    posHead="Ahead of peers" negHead="Behind peers" emptyPos="No clear technical edge over this peer group." emptyNeg="Not trailing the group on the checks run." />
+            </div>
+            <TechRelPerf tm={tm} D={D} C={C} />
+            <div className="ptd-peer-pair">
+                <PeerScatter model={{ rows: tm.rows, bench: model.bench }} presets={PEER_SCATTERS_FT} reg={REG_ALL} val={techVal} D={D} C={C}
+                    kicker="Two lenses" title="Fundamentals vs technicals"
+                    sub="Fundamental peer score (industry percentile) against technical score. Bubble size is market cap; lines mark 50." />
+                <TechScreensMatrix tm={tm} D={D} C={C} />
+            </div>
+            <TechTemplateMatrix tm={tm} D={D} C={C} />
+            <PeerTable rows={tm.rows} reg={TM} views={TECH_VIEWS} stat={tm.stat} val={tm.val} median={k => (k === "stage" ? null : tm.med(k))} medianLabel="Peer median"
+                isOk={r => !!r._t} rowNote={r => (!r._t ? "no price data" : null)} defaultSort={{ k: "tech_score", dir: -1 }}
+                kicker="Side by side" title="Technical comparison table"
+                sub="Shading ranks each column within this peer set: greener is better. RSI, volume and distance from the 50-DMA aren't ranked, since higher isn't simply better."
+                D={D} C={C} onSelectTicker={onSelectTicker} />
+            <div style={{ fontSize: 11.5, color: D.muted, lineHeight: 1.6, padding: "0 4px" }}>
+                Technical readings use end-of-day, split-adjusted prices and the same scoring as the Technicals tab. RS Rating compares each stock with the whole market; every other rank is within this peer set.
+                {missing > 0 ? ` ${missing} compan${missing === 1 ? "y has" : "ies have"} no price history and ${missing === 1 ? "is" : "are"} left out of the technical ranks.` : ""}
+            </div>
+        </>
+    );
+}
+
+function PeerSection({ symbol, D, C, onSelectTicker }) {
+    const sym = String(symbol || "").trim().toUpperCase();
+    const rootRef = useRef(null);
+    const abortRef = useRef(null);
+    const techAbortRef = useRef(null);
+    const techStarted = useRef(false);
+    const cached = PEER_CACHE.get(sym);
+    const fresh = cached && Date.now() - cached.ts < PEER_TTL ? cached : null;
+    const [st, setSt] = useState(() => (fresh
+        ? { status: "ready", data: fresh.data, trends: fresh.trends, error: "" }
+        : { status: "idle", data: null, trends: [], error: "" }));
+    const [techSt, setTechSt] = useState(() => (fresh && fresh.tech ? { status: "ready", data: fresh.tech, error: "" } : { status: "idle", data: null, error: "" }));
+    const [mode, setModeRaw] = useState(() => {
+        try { return typeof localStorage !== "undefined" && localStorage.getItem("ptd-peer-mode") === "tech" ? "tech" : "fund"; } catch { return "fund"; }
+    });
+    const setMode = m => { setModeRaw(m); try { localStorage.setItem("ptd-peer-mode", m); } catch { /* storage unavailable */ } };
+
+    const start = useCallback(() => {
+        if (abortRef.current) abortRef.current.abort();
+        const ac = new AbortController();
+        abortRef.current = ac;
+        setSt(s => ({ ...s, status: "loading", error: "" }));
+        (async () => {
+            const data = await peerRpc("get_stock_peers", { p_ticker: sym, p_limit: PEER_LIMIT, p_min_peers: 3, p_include_target: true }, ac.signal);
+            if (ac.signal.aborted) return;
+            if (!data || data.error || !data.target) { setSt({ status: "empty", data: null, trends: [], error: "" }); return; }
+            const tickers = (data.peers || []).map(p => p.ticker).slice(0, 10);
+            const trends = tickers.length
+                ? await peerRpc("get_peer_trends", { p_tickers: tickers, p_freq: "A", p_periods: 5 }, ac.signal).catch(() => [])
+                : [];
+            if (ac.signal.aborted) return;
+            const tr = Array.isArray(trends) ? trends : [];
+            PEER_CACHE.set(sym, { data, trends: tr, ts: Date.now() });
+            setSt({ status: "ready", data, trends: tr, error: "" });
+        })().catch(e => {
+            if (ac.signal.aborted || (e && e.name === "AbortError")) return;
+            setSt(s => ({ ...s, status: "error", error: String((e && e.message) || e) }));
+        });
+    }, [sym]);
+
+    // Technicals for the whole peer set, fetched in the background once the peer list is known.
+    // Each peer is its own small get_ticker_technicals call, run in parallel with retries. One big
+    // server-side loop over every peer could exceed the anon statement timeout on a cold cache (HTTP 500).
+    // A peer that still fails is shown as "no price data"; the section only errors if every peer fails.
+    const loadTech = useCallback(() => {
+        if (!st.data) return;
+        if (techAbortRef.current) techAbortRef.current.abort();
+        const ac = new AbortController();
+        techAbortRef.current = ac;
+        setTechSt({ status: "loading", data: null, error: "" });
+        const peers = (st.data.peers || []).slice(0, 10);
+        Promise.allSettled(peers.map(p => techForPeer(p, ac.signal)))
+            .then(results => {
+                if (ac.signal.aborted) return;
+                const arr = results.map((r, i) => (r.status === "fulfilled" ? r.value : { ticker: peers[i].ticker, found: false }));
+                const failed = results.filter(r => r.status === "rejected");
+                if (peers.length && failed.length === peers.length) {
+                    const e = failed[0].reason;
+                    setTechSt({ status: "error", data: null, error: `Peer technicals request failed (${String((e && e.message) || e)})` });
+                    return;
+                }
+                const c = PEER_CACHE.get(sym);
+                if (c) c.tech = arr;
+                setTechSt({ status: "ready", data: arr, error: "" });
+            });
+    }, [st.data, sym]);
+
+    // Lazy: nothing is requested until the section is within ~800px of the viewport (or the nav jumps to it).
+    useEffect(() => {
+        if (st.status !== "idle") return undefined;
+        const el = rootRef.current;
+        if (!el || typeof IntersectionObserver === "undefined") { start(); return undefined; }
+        const io = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { io.disconnect(); start(); } }, { rootMargin: "800px 0px" });
+        io.observe(el);
+        return () => io.disconnect();
+    }, [st.status, start]);
+    useEffect(() => {
+        if (st.status === "ready" && st.data && techSt.status === "idle" && !techStarted.current) { techStarted.current = true; loadTech(); }
+    }, [st.status, st.data, techSt.status, loadTech]);
+    useEffect(() => () => {
+        if (abortRef.current) abortRef.current.abort();
+        if (techAbortRef.current) techAbortRef.current.abort();
+    }, []);
+
+    const model = useMemo(() => buildPeerModel(st.data, C), [st.data, C]);
+    const tm = useMemo(() => buildTechModel(model, techSt.data), [model, techSt.data]);
+
+    return (
+        <div ref={rootRef} id="ptd-peers" style={{ scrollMarginTop: 64, display: "flex", flexDirection: "column", gap: 16 }}>
+            {(st.status === "idle" || st.status === "loading") && (
+                <Card D={D}>
+                    <div style={{ ...kickerCss(D), marginBottom: 6 }}>P2P analysis</div>
+                    <div style={{ fontSize: 17, fontWeight: 600, color: D.text, marginBottom: 16 }}>Finding the closest peers…</div>
+                    <div style={{ display: "grid", gap: 10 }}>
+                        {[70, 160, 220].map((h, i) => <div key={i} style={{ height: h, borderRadius: 12, background: D.soft, animation: "ptdPulse 1.4s ease-in-out infinite", animationDelay: `${i * 0.12}s` }} />)}
+                    </div>
+                </Card>
+            )}
+            {st.status === "error" && (
+                <Card D={D}>
+                    <CardTitle D={D} kicker="P2P analysis" title="Peer comparison" />
+                    <div style={{ padding: "22px 16px", textAlign: "center", borderRadius: 12, border: `1px solid ${withAlpha(C.rose, 0.25)}`, background: withAlpha(C.rose, 0.07) }}>
+                        <div style={{ fontSize: 13.5, color: D.text, fontWeight: 600 }}>Could not load peer data</div>
+                        <div style={{ fontSize: 12, color: D.subtext, margin: "4px 0 12px" }}>{st.error}</div>
+                        <button onClick={start} className="ptd-peer-pill" data-on="1">Try again</button>
+                    </div>
+                </Card>
+            )}
+            {st.status === "empty" && (
+                <Card D={D}>
+                    <CardTitle D={D} kicker="P2P analysis" title="Peer comparison" />
+                    <div style={{ padding: "26px 12px", textAlign: "center", color: D.muted, fontSize: 13 }}>
+                        Peer data isn't available for {sym} yet. It appears once the company has an industry classification and reported financials.
+                    </div>
+                </Card>
+            )}
+            {st.status === "ready" && model && (
+                <>
+                    <PeerHeader model={model} rows={tm ? tm.rows : model.rows} mode={mode} setMode={setMode} breadth={tm ? tm.breadth : null} D={D} C={C} />
+                    {mode === "fund" ? (
+                        <>
+                            <div className="ptd-snap">
+                                <PeerPositioning model={model} D={D} C={C} />
+                                <PeerTakeaways strengths={model.strengths} watch={model.watch} D={D} C={C}
+                                    paused={!model.T.dq_ok ? "Signals are paused while this stock's data is under review." : null} />
+                            </div>
+                            <PeerStrip model={model} D={D} C={C} />
+                            <div className="ptd-peer-pair">
+                                <PeerScatter model={model} D={D} C={C} />
+                                <PeerTrends key={model.T.ticker} model={model} trends={st.trends} D={D} C={C} />
+                            </div>
+                            <PeerTable rows={model.rows} stat={model.stat} median={k => (PM[k].med ? model.bench[PM[k].med] : null)} D={D} C={C} onSelectTicker={onSelectTicker} />
+                            <div style={{ fontSize: 11.5, color: D.muted, lineHeight: 1.6, padding: "0 4px" }}>
+                                Peers are companies in the same industry, closest in market cap. Percentiles and medians use every company in the industry whose data passes a consistency check
+                                {n(model.bench.flagged_companies) > 0 ? ` (${model.bench.flagged_companies} excluded while under review)` : ""}.
+                                {model.priceDate ? ` Valuations use prices as of ${fmtDayY(model.priceDate)}.` : ""}
+                            </div>
+                        </>
+                    ) : (
+                        <>
+                            {(techSt.status === "idle" || techSt.status === "loading") && (
+                                <Card D={D}>
+                                    <div style={{ fontSize: 15, fontWeight: 600, color: D.text, marginBottom: 14 }}>Scoring every peer's chart…</div>
+                                    <div style={{ display: "grid", gap: 10 }}>
+                                        {[220, 280, 200].map((h, i) => <div key={i} style={{ height: h, borderRadius: 12, background: D.soft, animation: "ptdPulse 1.4s ease-in-out infinite", animationDelay: `${i * 0.12}s` }} />)}
+                                    </div>
+                                </Card>
+                            )}
+                            {techSt.status === "error" && (
+                                <Card D={D}>
+                                    <div style={{ padding: "22px 16px", textAlign: "center", borderRadius: 12, border: `1px solid ${withAlpha(C.rose, 0.25)}`, background: withAlpha(C.rose, 0.07) }}>
+                                        <div style={{ fontSize: 13.5, color: D.text, fontWeight: 600 }}>Could not load peer technicals</div>
+                                        <div style={{ fontSize: 12, color: D.subtext, margin: "4px 0 12px" }}>{techSt.error}</div>
+                                        <button onClick={loadTech} className="ptd-peer-pill" data-on="1">Try again</button>
+                                    </div>
+                                </Card>
+                            )}
+                            {techSt.status === "ready" && tm && <TechView model={model} tm={tm} D={D} C={C} onSelectTicker={onSelectTicker} />}
+                        </>
+                    )}
+                </>
+            )}
+        </div>
+    );
+}
+
+const SECTIONS = [
+    { id: "ptd-snapshot", label: "Snapshot" },
+    { id: "ptd-technicals", label: "Technicals" },
+    { id: "ptd-trends", label: "Trends" },
+    { id: "ptd-valuation", label: "Valuation & ownership" },
+    { id: "ptd-peers", label: "P2P Analysis" },
+    { id: "ptd-ratios", label: "Ratios" },
+    { id: "ptd-research", label: "Research" },
+    { id: "ptd-announcements", label: "Announcements" },
+];
+
 // ─── MAIN COMPONENT ───────────────────────────────────────────────────────────
-export default function PremiumTickerDashboard({ symbol, T }) {
+export default function PremiumTickerDashboard({ symbol, T, onSelectTicker }) {
     const [raw, setRaw] = useState(null);
     const [fin, setFin] = useState(null);
     const [analysis, setAnalysis] = useState(null);
+    const [nseCode, setNseCode] = useState(null);
+    const [tech, setTech] = useState(null);       // { closes: [{date, close}], ind }
+    const [holding, setHolding] = useState(null); // quarterly shareholding, oldest → newest
+    const [techStatus, setTechStatus] = useState("loading"); // loading | ready | none
+    const [ta, setTa] = useState(null);     // { sa: stock_analytics row, ws: weinstein_stages row }
+    const [foot, setFoot] = useState(null); // TechLens screen footprint: { ids, done, checked }
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
     const [activeGroupIdx, setActiveGroupIdx] = useState(0);
 
-    const { isPhone, isTablet, isCompact } = useViewportFlags();
-
-    // Build the unified theme from the T prop (same pattern as StockDashboard.buildDashboardTheme)
+    const { isPhone } = useViewportFlags();
     const D = useMemo(() => buildDashboardTheme(T || {}), [T]);
     const isDark = D.isDark;
     const C = useMemo(() => buildColorPalette(isDark), [isDark]);
 
-    // ── Data Fetch ──────────────────────────────────────────────
+    // ── Data fetch ──────────────────────────────────────────────
     useEffect(() => {
         if (!symbol) return;
         let cancelled = false;
+        const sym = symbol.trim().toUpperCase();
+        const enc = encodeURIComponent(sym);
         const H = { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}` };
+        // soft = secondary data: never surfaces an error, just comes back empty
+        const get = (path, soft = false) => {
+            const p = fetch(`${SUPABASE_URL}/rest/v1/${path}`, { headers: H }).then(r => (r.ok ? r.json() : []));
+            return soft ? p.catch(() => []) : p;
+        };
+        // ── all technicals in ONE round trip: snapshot + 12-month chart series + matching screens ──
+        fetch(`${SUPABASE_URL}/rest/v1/rpc/get_ticker_technicals`, { method: "POST", headers: { ...H, "Content-Type": "application/json" }, body: JSON.stringify({ p_ticker: sym }) })
+            .then(r => (r.ok ? r.json() : r.text().then(t => ({ __err: r.status, __msg: t.slice(0, 240) }))))
+            .catch(e => ({ __err: "network", __msg: String(e && e.message || e) }))
+            .then(res => {
+                if (cancelled) return;
+                if (res && res.__err) {
+                    // surfaced in the console so a missing/blocked RPC is easy to tell apart from "stock not in snapshot"
+                    console.warn("[TradeEdge] get_ticker_technicals failed:", res.__err, res.__msg);
+                    setTechStatus("error");
+                    return;
+                }
+                const snap = res && res.found ? res.snapshot : null;
+                const rows = Array.isArray(res?.series)
+                    ? res.series.map(([date, close, sma50, sma200]) => ({ date: String(date).slice(0, 10), close: Number(close), sma50: n(sma50), sma200: n(sma200) })).filter(r => r.close > 0)
+                    : [];
+                if (!snap || rows.length < 30) { setTechStatus("none"); return; }
+                setTech({ closes: rows, rows, snap, ind: { sma50: n(snap.sma50), sma150: n(snap.sma150), sma200: n(snap.sma200) } });
+                setTa({ sa: { rs_rating: snap.rs_rating }, ws: res.weinstein || null });
+                setFoot({ ids: Array.isArray(res.screens) ? res.screens : [], done: true, checked: SCREEN_DEFS.length });
+                setTechStatus("ready");
+            });
         (async () => {
-            setLoading(true); setError("");
+            setLoading(true); setError(""); setTech(null); setHolding(null); setNseCode(null); setTechStatus("loading"); setTa(null); setFoot(null);
             try {
-                const [ratioRows, finRows, analysisRows] = await Promise.all([
-                    fetch(`${SUPABASE_URL}/rest/v1/stock_ratios?ticker=eq.${encodeURIComponent(symbol.trim().toUpperCase())}&select=*&limit=1`, { headers: H }).then(r => r.ok ? r.json() : []),
-                    fetch(`${SUPABASE_URL}/rest/v1/company_financials?ticker=eq.${encodeURIComponent(symbol.trim().toUpperCase())}&select=inc_annual,bs_annual,cf_annual,inc_quarterly,bs_quarterly&limit=1`, { headers: H }).then(r => r.ok ? r.json() : []),
-                    fetch(`${SUPABASE_URL}/rest/v1/company_analyses?ticker=eq.${encodeURIComponent(symbol.trim().toUpperCase())}&select=*&limit=1`, { headers: H }).then(r => r.ok ? r.json() : []),
+                const finCols = "inc_annual,bs_annual,cf_annual,inc_quarterly,bs_quarterly";
+                const [ratioRows, finRowsA, analysisRows] = await Promise.all([
+                    get(`stock_ratios?ticker=eq.${enc}&select=*&limit=1`),
+                    get(`company_financials?ticker=eq.${enc}&select=nse_code,${finCols}&limit=1`),
+                    get(`company_analyses?ticker=eq.${enc}&select=*&limit=1`),
                 ]);
+                // nse_code is only needed for price lookups; never let it block the financials
+                const finRows = finRowsA?.[0] ? finRowsA : await get(`company_financials?ticker=eq.${enc}&select=${finCols}&limit=1`, true);
                 if (cancelled) return;
                 const parse = v => Array.isArray(v) ? v : (typeof v === "string" ? JSON.parse(v || "[]") : []);
                 setRaw(ratioRows?.[0] || null);
                 setAnalysis(analysisRows?.[0] || null);
                 setFin(finRows?.[0] ? {
                     incAnn: parse(finRows[0].inc_annual),
-                    bsAnn:  parse(finRows[0].bs_annual),
-                    cfAnn:  parse(finRows[0].cf_annual),
+                    bsAnn: parse(finRows[0].bs_annual),
+                    cfAnn: parse(finRows[0].cf_annual),
                     incQtr: parse(finRows[0].inc_quarterly),
-                    bsQtr:  parse(finRows[0].bs_quarterly),
+                    bsQtr: parse(finRows[0].bs_quarterly),
                 } : null);
                 if (!ratioRows?.[0]) setError(`No data found for ${symbol}`);
+
+                // ── secondary, non-blocking: shareholding (technicals load via the RPC above) ──
+                const nse = String(finRows?.[0]?.nse_code || "").trim() || null;
+                setNseCode(nse);
+                get(`company_shareholding?ticker=eq.${enc}&select=quarterly&limit=1`, true).then(rows => {
+                    if (!cancelled) setHolding(parseHolding(rows?.[0]?.quarterly));
+                });
             } catch (e) {
                 if (!cancelled) setError(e.message || "Unable to load dashboard.");
             } finally {
@@ -1231,7 +3205,7 @@ export default function PremiumTickerDashboard({ symbol, T }) {
         return () => { cancelled = true; };
     }, [symbol]);
 
-    // ── Derived financials ──────────────────────────────────────
+    // ── Derived financials (unchanged calculation block) ─────────
     const incAnn = useMemo(() => [...(fin?.incAnn || [])].sort((a, b) => String(a._period || "").localeCompare(String(b._period || ""))), [fin?.incAnn]);
     const bsAnn  = useMemo(() => [...(fin?.bsAnn  || [])].sort((a, b) => String(a._period || "").localeCompare(String(b._period || ""))), [fin?.bsAnn]);
     const cfAnn  = useMemo(() => [...(fin?.cfAnn  || [])].sort((a, b) => String(a._period || "").localeCompare(String(b._period || ""))), [fin?.cfAnn]);
@@ -1267,10 +3241,10 @@ export default function PremiumTickerDashboard({ symbol, T }) {
         const latestQtrWith = key => bsQtr.find(b => b[key] != null && Number(b[key]) !== 0) || bsQtr.find(b => b[key] != null) || null;
 
         const marginSeries = {
-            gpm:    [...incAnn.map(r => pct(r.GrossProfit, r.Revenue)).filter(Boolean),   raw?.gpm           ?? pct(sharedTtm?.GrossProfit, sharedTtm?.Revenue)],
-            ebitda: [...incAnn.map(r => pct(ebitdaOf(r), r.Revenue)).filter(Boolean),     raw?.ebitda_margin ?? pct(ebitdaOf(sharedTtm), sharedTtm?.Revenue)],
-            ebit:   [...incAnn.map(r => pct(r.EBIT, r.Revenue)).filter(Boolean),          raw?.ebit_margin   ?? pct(sharedTtm?.EBIT, sharedTtm?.Revenue)],
-            pat:    [...incAnn.map(r => pct(r.NetIncome, r.Revenue)).filter(Boolean),      raw?.pat_margin    ?? pct(sharedTtm?.NetIncome, sharedTtm?.Revenue)],
+            gpm:    [...incAnn.map(r => pct(r.GrossProfit, r.Revenue)).filter(v => v != null),   raw?.gpm           ?? pct(sharedTtm?.GrossProfit, sharedTtm?.Revenue)],
+            ebitda: [...incAnn.map(r => pct(ebitdaOf(r), r.Revenue)).filter(v => v != null),     raw?.ebitda_margin ?? pct(ebitdaOf(sharedTtm), sharedTtm?.Revenue)],
+            ebit:   [...incAnn.map(r => pct(r.EBIT, r.Revenue)).filter(v => v != null),          raw?.ebit_margin   ?? pct(sharedTtm?.EBIT, sharedTtm?.Revenue)],
+            pat:    [...incAnn.map(r => pct(r.NetIncome, r.Revenue)).filter(v => v != null),      raw?.pat_margin    ?? pct(sharedTtm?.NetIncome, sharedTtm?.Revenue)],
         };
 
         const ttmBs = latestQtrWith("TotalAssets");
@@ -1434,299 +3408,954 @@ export default function PremiumTickerDashboard({ symbol, T }) {
         ttmCfoPat, ttmCfoEbitda, ttmDebtorDays, ttmInventoryDays, ttmPayableDays,
     } = derived;
 
-    const cardCols = isPhone ? 1 : isTablet ? 2 : 4;
+    // ── Ratio cards. Each series keeps its period labels (FY.. + TTM/Latest) and picks a chart that suits the metric:
+    //    line = margin-type trends, bench = judged against a benchmark, diverge = growth, bars = discrete annual levels.
+    const ser = (list, get, latest, latestLabel = "TTM") => {
+        const series = [], labels = [];
+        list.forEach(r => { const v = n(get(r)); if (v != null) { series.push(v); labels.push(fyLabel(r._period)); } });
+        if (n(latest) != null) { series.push(n(latest)); labels.push(latestLabel); }
+        return { series, labels };
+    };
+    const withInc = rows => rows.map((x, i) => ({ ...x, _period: incAnn[i]?._period }));
+    const withBs = rows => rows.map((x, i) => ({ ...x, _period: bsAnn[i]?._period }));
+    const RB = withInc(returnBreakdownRows), CCR = withInc(cashConversionRows), FR = withInc(forensicRows);
+    const LV = withBs(leverageRows), TO = withBs(turnoverRows);
+    const GR = incAnn.slice(1).map((r, i) => {
+        const p = incAnn[i];
+        return { _period: r._period, sales: growth(r.Revenue, p.Revenue), ebitda: growth(ebitdaOf(r), ebitdaOf(p)), ebit: growth(r.EBIT, p.EBIT), pat: growth(r.NetIncome, p.NetIncome), eps: growth(r.EPS, p.EPS) };
+    });
+    const ttmRoa = raw?.roa ?? (ttmNpm && ttmAssetTurns ? ttmNpm * ttmAssetTurns * 100 : null);
+    const ttmRoe = raw?.roe ?? (ttmNpm && ttmAssetTurns && ttmFinLev ? ttmNpm * ttmAssetTurns * ttmFinLev * 100 : null);
+    const ttmRoce = raw?.roce ?? (ttmEbitMarginPct != null && ttmCeTurnover != null ? (ttmEbitMarginPct / 100) * ttmCeTurnover * 100 : null);
+    const quickOf = r => (r.TotalCurrentAssets && r.TotalCurrentLiab ? (Number(r.TotalCurrentAssets) - Number(r.Inventories ?? 0)) / Number(r.TotalCurrentLiab) : null);
 
-    // Margin cards (previously part of an unused "groups" array — the other
-    // sections there, Return/Liquidity/Turnover/Valuation/Other Ratios, were
-    // computed every render but never actually rendered; premiumTabs below
-    // already defines its own versions of those tabs, so that dead branch
-    // has been removed).
     const marginCards = [
-        { title: "Gross Margin",  subtitle: "Gross Profit / Revenue", value: fmt(raw?.gpm           ?? marginSeries.gpm.at(-1),    "pct"), series: marginSeries.gpm,    color: C.green  },
-        { title: "EBITDA Margin", subtitle: "EBITDA / Revenue",        value: fmt(raw?.ebitda_margin ?? marginSeries.ebitda.at(-1), "pct"), series: marginSeries.ebitda, color: C.blue   },
-        { title: "EBIT Margin",   subtitle: "EBIT / Revenue",          value: fmt(raw?.ebit_margin   ?? marginSeries.ebit.at(-1),   "pct"), series: marginSeries.ebit,   color: C.amber  },
-        { title: "PAT Margin",    subtitle: "Net Income / Revenue",    value: fmt(raw?.pat_margin    ?? marginSeries.pat.at(-1),    "pct"), series: marginSeries.pat,    color: C.rose   },
+        { title: "Gross Margin", subtitle: "Gross Profit / Revenue", value: fmt(raw?.gpm ?? marginSeries.gpm.at(-1), "pct"), color: C.green, chart: "line",
+            ...ser(incAnn, r => pct(r.GrossProfit, r.Revenue), raw?.gpm ?? pct(sharedTtm?.GrossProfit, sharedTtm?.Revenue)) },
+        { title: "EBITDA Margin", subtitle: "EBITDA / Revenue", value: fmt(raw?.ebitda_margin ?? marginSeries.ebitda.at(-1), "pct"), color: C.blue, chart: "line",
+            ...ser(incAnn, r => pct(ebitdaOf(r), r.Revenue), raw?.ebitda_margin ?? pct(ebitdaOf(sharedTtm), sharedTtm?.Revenue)) },
+        { title: "EBIT Margin", subtitle: "EBIT / Revenue", value: fmt(raw?.ebit_margin ?? marginSeries.ebit.at(-1), "pct"), color: C.amber, chart: "line",
+            ...ser(incAnn, r => pct(r.EBIT, r.Revenue), raw?.ebit_margin ?? pct(sharedTtm?.EBIT, sharedTtm?.Revenue)) },
+        { title: "PAT Margin", subtitle: "Net Income / Revenue", value: fmt(raw?.pat_margin ?? marginSeries.pat.at(-1), "pct"), color: C.rose, chart: "line",
+            ...ser(incAnn, r => pct(r.NetIncome, r.Revenue), raw?.pat_margin ?? pct(sharedTtm?.NetIncome, sharedTtm?.Revenue)) },
     ];
     const premiumTabs = [
         {
-            id: "margin",
-            title: "Margin Ratios",
-            shortTitle: "Margin Ratios",
-            subtitle: "Core earnings metrics and margin analysis",
+            id: "margin", title: "Margin Ratios", shortTitle: "Margin Ratios",
+            subtitle: "How much of each rupee of sales is kept at each level of the P&L. Lines show the trend across years.",
             cards: marginCards,
         },
         {
-            id: "return",
-            title: "Return Ratios",
-            shortTitle: "Return Ratios",
-            subtitle: "DuPont returns and capital-efficiency breakdown",
+            id: "return", title: "Return Ratios", shortTitle: "Return Ratios",
+            subtitle: "DuPont breakdown. Returns are judged against a benchmark (bars turn green above it); the drivers show why returns moved.",
             cards: [
-                { title: "Du-Pont RoA", subtitle: "NPM x Asset Turns", value: fmt(raw?.roa ?? (ttmNpm && ttmAssetTurns ? ttmNpm * ttmAssetTurns * 100 : null), "pct"), series: [...returnBreakdownRows.map(r => r.roa).filter(v => v != null), raw?.roa], color: C.green },
-                { title: "NPM", subtitle: "Net Profit Margin", value: fmt(ttmNpmPct, "pct"), series: [...returnBreakdownRows.map(r => r.npm).filter(v => v != null), ttmNpmPct], color: C.blue },
-                { title: "Asset Turns", subtitle: "Revenue / assets", value: fmt(raw?.asset_turnover ?? ttmAssetTurns, "x"), series: [...returnBreakdownRows.map(r => r.assetTurns).filter(v => v != null), raw?.asset_turnover ?? ttmAssetTurns], color: C.indigo },
-                { title: "Du-Pont RoE", subtitle: "NPM x turns x leverage", value: fmt(raw?.roe ?? (ttmNpm && ttmAssetTurns && ttmFinLev ? ttmNpm * ttmAssetTurns * ttmFinLev * 100 : null), "pct"), series: [...returnBreakdownRows.map(r => r.roe).filter(v => v != null), raw?.roe], color: C.purple },
-                { title: "Financial Leverage", subtitle: "Assets / equity", value: fmt(ttmFinLevRatio, "x"), series: [...returnBreakdownRows.map(r => r.finLev).filter(v => v != null), ttmFinLevRatio], color: C.rose },
-                { title: "Du-Pont ROCE", subtitle: "EBIT margin x CE turnover", value: fmt(raw?.roce ?? (ttmEbitMarginPct != null && ttmCeTurnover != null ? (ttmEbitMarginPct / 100) * ttmCeTurnover * 100 : null), "pct"), series: [...returnBreakdownRows.map(r => r.roce).filter(v => v != null), raw?.roce ?? (ttmEbitMarginPct != null && ttmCeTurnover != null ? (ttmEbitMarginPct / 100) * ttmCeTurnover * 100 : null)], color: C.cyan },
-                { title: "EBIT Margin", subtitle: "EBIT / revenue", value: fmt(ttmEbitMarginPct, "pct"), series: [...returnBreakdownRows.map(r => r.ebitMargin).filter(v => v != null), ttmEbitMarginPct], color: C.amber },
-                { title: "CE Turnover", subtitle: "Revenue / capital employed", value: fmt(ttmCeTurnover, "x"), series: [...returnBreakdownRows.map(r => r.ceTurnover).filter(v => v != null), ttmCeTurnover], color: C.green },
+                { title: "Du-Pont RoA", subtitle: "NPM x Asset Turns", value: fmt(ttmRoa, "pct"), color: C.green, chart: "bench", ref: 5, ...ser(RB, r => r.roa, ttmRoa) },
+                { title: "NPM", subtitle: "Net Profit Margin", value: fmt(ttmNpmPct, "pct"), color: C.blue, chart: "line", ...ser(RB, r => r.npm, ttmNpmPct) },
+                { title: "Asset Turns", subtitle: "Revenue / assets", value: fmt(raw?.asset_turnover ?? ttmAssetTurns, "x"), color: C.indigo, chart: "bars", ...ser(RB, r => r.assetTurns, raw?.asset_turnover ?? ttmAssetTurns) },
+                { title: "Du-Pont RoE", subtitle: "NPM x turns x leverage", value: fmt(ttmRoe, "pct"), color: C.purple, chart: "bench", ref: 15, refOk: 10, ...ser(RB, r => r.roe, ttmRoe) },
+                { title: "Financial Leverage", subtitle: "Assets / equity", value: fmt(ttmFinLevRatio, "x"), color: C.rose, chart: "bars", ...ser(RB, r => r.finLev, ttmFinLevRatio) },
+                { title: "Du-Pont ROCE", subtitle: "EBIT margin x CE turnover", value: fmt(ttmRoce, "pct"), color: C.cyan, chart: "bench", ref: 15, refOk: 10, ...ser(RB, r => r.roce, ttmRoce) },
+                { title: "EBIT Margin", subtitle: "EBIT / revenue", value: fmt(ttmEbitMarginPct, "pct"), color: C.amber, chart: "line", ...ser(RB, r => r.ebitMargin, ttmEbitMarginPct) },
+                { title: "CE Turnover", subtitle: "Revenue / capital employed", value: fmt(ttmCeTurnover, "x"), color: C.green, chart: "bars", ...ser(RB, r => r.ceTurnover, ttmCeTurnover) },
             ],
         },
         {
-            id: "liquidity",
-            title: "Liquidity Ratios",
-            shortTitle: "Liquidity Ratios",
-            subtitle: "Short-term balance sheet strength",
+            id: "liquidity", title: "Liquidity Ratios", shortTitle: "Liquidity Ratios",
+            subtitle: "Short-term balance-sheet strength. Bars are green above 1.0x, when current assets cover current liabilities.",
             cards: [
-                { title: "Current Ratio", subtitle: "Current assets / liabilities", value: fmt(ttmCurrentRatio, "x"), series: [...bsAnn.map(r => ratio(r.TotalCurrentAssets, r.TotalCurrentLiab)).filter(v => v != null), ttmCurrentRatio], color: C.blue },
-                { title: "Quick Ratio", subtitle: "(CA - Inventory) / CL", value: fmt(ttmQuickRatio, "x"), series: [...bsAnn.map(r => r.TotalCurrentAssets && r.TotalCurrentLiab ? ((Number(r.TotalCurrentAssets) - Number(r.Inventories ?? 0)) / Number(r.TotalCurrentLiab)) : null).filter(v => v != null), ttmQuickRatio], color: C.green },
+                { title: "Current Ratio", subtitle: "Current assets / liabilities", value: fmt(ttmCurrentRatio, "x"), color: C.blue, chart: "bench", ref: 1, refOk: 0.8,
+                    ...ser(bsAnn, r => ratio(r.TotalCurrentAssets, r.TotalCurrentLiab), ttmCurrentRatio, "Latest") },
+                { title: "Quick Ratio", subtitle: "(CA - Inventory) / CL", value: fmt(ttmQuickRatio, "x"), color: C.green, chart: "bench", ref: 1, refOk: 0.7,
+                    ...ser(bsAnn, quickOf, ttmQuickRatio, "Latest") },
             ],
         },
         {
-            id: "leverage",
-            title: "Leverage Ratios",
-            shortTitle: "Leverage Ratios",
-            subtitle: "Debt profile and solvency coverage",
+            id: "leverage", title: "Leverage Ratios", shortTitle: "Leverage Ratios",
+            subtitle: "Debt profile and solvency. Debt bars turn red above the benchmark; interest cover turns green above 3x.",
             cards: [
-                { title: "Debt / Equity", subtitle: "Total debt / equity", value: fmt(raw?.debt_eq ?? ttmDebtEq, "x"), series: [...leverageRows.map(r => r.debtEq).filter(v => v != null), raw?.debt_eq ?? ttmDebtEq], color: C.rose },
-                { title: "LT Debt / Equity", subtitle: "Long-term debt / equity", value: fmt(ttmLtDebtEq, "x"), series: [...leverageRows.map(r => r.ltDebtEq).filter(v => v != null), ttmLtDebtEq], color: C.amber },
-                { title: "ST Debt / Equity", subtitle: "Short-term debt / equity", value: fmt(ttmStDebtEq, "x"), series: [...leverageRows.map(r => r.stDebtEq).filter(v => v != null), ttmStDebtEq], color: C.indigo },
-                { title: "Interest Coverage", subtitle: "EBIT / interest", value: fmt(raw?.icr, "x"), series: [...leverageRows.map(r => r.icr).filter(v => v != null), raw?.icr], color: C.green },
+                { title: "Debt / Equity", subtitle: "Total debt / equity", value: fmt(raw?.debt_eq ?? ttmDebtEq, "x"), color: C.rose, chart: "bench", ref: 1, refOk: 1.5,
+                    ...ser(LV, r => r.debtEq, raw?.debt_eq ?? ttmDebtEq, "Latest") },
+                { title: "LT Debt / Equity", subtitle: "Long-term debt / equity", value: fmt(ttmLtDebtEq, "x"), color: C.amber, chart: "bars", ...ser(LV, r => r.ltDebtEq, ttmLtDebtEq, "Latest") },
+                { title: "ST Debt / Equity", subtitle: "Short-term debt / equity", value: fmt(ttmStDebtEq, "x"), color: C.indigo, chart: "bars", ...ser(LV, r => r.stDebtEq, ttmStDebtEq, "Latest") },
+                { title: "Interest Coverage", subtitle: "EBIT / interest", value: fmt(raw?.icr, "x"), color: C.green, chart: "bench", ref: 3, refOk: 1.5, ...ser(LV, r => r.icr, raw?.icr) },
             ],
         },
         {
-            id: "turnover",
-            title: "Turnover Ratios",
-            shortTitle: "Turnover Ratios",
-            subtitle: "Asset efficiency and operating turns",
+            id: "turnover", title: "Turnover Ratios", shortTitle: "Turnover Ratios",
+            subtitle: "How hard the asset base works. Each bar is one financial year; the outlined bar is the latest reading.",
             cards: [
-                { title: "Asset Turnover", subtitle: "Revenue / total assets", value: fmt(raw?.asset_turnover ?? ttmAssetTurns, "x"), series: [...turnoverRows.map(r => r.assetTurn).filter(v => v != null), raw?.asset_turnover ?? ttmAssetTurns], color: C.blue },
-                { title: "Inventory Turnover", subtitle: "COGS / inventory", value: fmt(raw?.inv_turnover ?? ttmInvTurn, "x"), series: [...turnoverRows.map(r => r.invTurn).filter(v => v != null), raw?.inv_turnover ?? ttmInvTurn], color: C.green },
+                { title: "Asset Turnover", subtitle: "Revenue / total assets", value: fmt(raw?.asset_turnover ?? ttmAssetTurns, "x"), color: C.blue, chart: "bars",
+                    ...ser(TO, r => r.assetTurn, raw?.asset_turnover ?? ttmAssetTurns) },
+                { title: "Inventory Turnover", subtitle: "COGS / inventory", value: fmt(raw?.inv_turnover ?? ttmInvTurn, "x"), color: C.green, chart: "bars",
+                    ...ser(TO, r => r.invTurn, raw?.inv_turnover ?? ttmInvTurn) },
             ],
         },
         {
-            id: "valuation",
-            title: "Valuation Ratios",
-            shortTitle: "Valuation Ratios",
-            subtitle: "Market pricing and enterprise value metrics",
+            id: "growth", title: "Growth Ratios", shortTitle: "Growth Ratios",
+            subtitle: "Year-on-year growth. Bars rise green when the line item grew and drop red when it shrank.",
             cards: [
-                { title: "Market Cap", subtitle: "Current market capitalization", value: fmt(raw?.market_cap_cr, "cr"), series: [raw?.market_cap_cr], color: C.blue },
-                { title: "P/E", subtitle: "Price / EPS", value: fmt(raw?.pe, "x", 1), series: [raw?.pe], color: C.amber },
-                { title: "P/S", subtitle: "Market cap / sales", value: fmt(raw?.ps, "x"), series: [raw?.ps], color: C.green },
-                { title: "P/B", subtitle: "Market cap / book value", value: fmt(raw?.pb, "x"), series: [raw?.pb], color: C.indigo },
-                { title: "EV / EBITDA", subtitle: "Enterprise value / EBITDA", value: fmt(raw?.ev_ebitda, "x", 1), series: [raw?.ev_ebitda], color: C.purple },
-                { title: "Price / OCF", subtitle: "Market cap / operating cash", value: fmt(raw?.price_ocf, "x", 1), series: [raw?.price_ocf], color: C.cyan },
-                { title: "Price / FCF", subtitle: "Market cap / free cash flow", value: fmt(raw?.price_fcf, "x", 1), series: [raw?.price_fcf], color: C.rose },
+                { title: "Sales Growth", subtitle: "Revenue growth", value: fmt(growth(sharedTtm?.Revenue, latestAnnual?.Revenue), "pct", 1), color: C.green, chart: "diverge",
+                    ...ser(GR, r => r.sales, growth(sharedTtm?.Revenue, latestAnnual?.Revenue)) },
+                { title: "EBITDA Growth", subtitle: "EBITDA growth", value: fmt(growth(ebitdaOf(sharedTtm), ebitdaOf(latestAnnual)), "pct", 1), color: C.blue, chart: "diverge",
+                    ...ser(GR, r => r.ebitda, growth(ebitdaOf(sharedTtm), ebitdaOf(latestAnnual))) },
+                { title: "EBIT Growth", subtitle: "EBIT growth", value: fmt(growth(sharedTtm?.EBIT, latestAnnual?.EBIT), "pct", 1), color: C.amber, chart: "diverge",
+                    ...ser(GR, r => r.ebit, growth(sharedTtm?.EBIT, latestAnnual?.EBIT)) },
+                { title: "PAT Growth", subtitle: "Net income growth", value: fmt(growth(sharedTtm?.NetIncome, latestAnnual?.NetIncome), "pct", 1), color: C.rose, chart: "diverge",
+                    ...ser(GR, r => r.pat, growth(sharedTtm?.NetIncome, latestAnnual?.NetIncome)) },
+                { title: "EPS Growth", subtitle: "EPS growth", value: fmt(growth(sharedTtm?.EPS, latestAnnual?.EPS), "pct", 1), color: C.indigo, chart: "diverge",
+                    ...ser(GR, r => r.eps, growth(sharedTtm?.EPS, latestAnnual?.EPS)) },
             ],
         },
         {
-            id: "growth",
-            title: "Growth Ratios",
-            shortTitle: "Growth Ratios",
-            subtitle: "Year-over-year operating growth",
+            id: "cash_conversion", title: "Cash Conversion", shortTitle: "Cash Conversion",
+            subtitle: "Working-capital cycle in days. Fewer debtor and inventory days, and a shorter cycle, free up cash.",
             cards: [
-                { title: "Sales Growth", subtitle: "Revenue growth", value: fmt(growth(sharedTtm?.Revenue, latestAnnual?.Revenue), "pct", 1), series: growthRows.sales, color: C.green },
-                { title: "EBITDA Growth", subtitle: "EBITDA growth", value: fmt(growth(ebitdaOf(sharedTtm), ebitdaOf(latestAnnual)), "pct", 1), series: growthRows.ebitda, color: C.blue },
-                { title: "EBIT Growth", subtitle: "EBIT growth", value: fmt(growth(sharedTtm?.EBIT, latestAnnual?.EBIT), "pct", 1), series: growthRows.ebit, color: C.amber },
-                { title: "PAT Growth", subtitle: "Net income growth", value: fmt(growth(sharedTtm?.NetIncome, latestAnnual?.NetIncome), "pct", 1), series: growthRows.pat, color: C.rose },
-                { title: "EPS Growth", subtitle: "EPS growth", value: fmt(growth(sharedTtm?.EPS, latestAnnual?.EPS), "pct", 1), series: growthRows.eps, color: C.indigo },
+                { title: "Debtor Days", subtitle: "365 x receivables / sales", value: fmt(ttmDebtorDays, "days"), color: C.cyan, chart: "bars", ...ser(CCR, r => r.debtorDays, ttmDebtorDays) },
+                { title: "Inventory Days", subtitle: "365 x inventory / COGS", value: fmt(ttmInventoryDays, "days"), color: C.blue, chart: "bars", ...ser(CCR, r => r.inventoryDays, ttmInventoryDays) },
+                { title: "Payable Days", subtitle: "365 x payables / COGS", value: fmt(ttmPayableDays, "days"), color: C.amber, chart: "bars", ...ser(CCR, r => r.payableDays, ttmPayableDays) },
+                { title: "Cash Conversion Cycle", subtitle: "Debtor + inventory - payable", value: fmt(ttmCcc, "days"), color: C.rose, chart: "bars", ...ser(CCR, r => r.ccc, ttmCcc) },
             ],
         },
         {
-            id: "cash_conversion",
-            title: "Cash Conversion",
-            shortTitle: "Cash Conversion",
-            subtitle: "Working-capital cycle in days",
+            id: "forensic", title: "Forensic Check", shortTitle: "Forensic Check",
+            subtitle: "Is profit turning into cash? Cash ratios are judged against a benchmark; the % lines flag creeping receivables, inventory or depreciation.",
             cards: [
-                { title: "Debtor Days", subtitle: "365 x receivables / sales", value: fmt(ttmDebtorDays, "days"), series: [...cashConversionRows.map(r => r.debtorDays).filter(v => v != null), ttmDebtorDays], color: C.cyan },
-                { title: "Inventory Days", subtitle: "365 x inventory / COGS", value: fmt(ttmInventoryDays, "days"), series: [...cashConversionRows.map(r => r.inventoryDays).filter(v => v != null), ttmInventoryDays], color: C.blue },
-                { title: "Payable Days", subtitle: "365 x payables / COGS", value: fmt(ttmPayableDays, "days"), series: [...cashConversionRows.map(r => r.payableDays).filter(v => v != null), ttmPayableDays], color: C.amber },
-                { title: "Cash Conversion Cycle", subtitle: "Debtor + inventory - payable", value: fmt(ttmCcc, "days"), series: [...cashConversionRows.map(r => r.ccc).filter(v => v != null), ttmCcc], color: C.rose },
-            ],
-        },
-        {
-            id: "forensic",
-            title: "Forensic Check",
-            shortTitle: "Forensic Check",
-            subtitle: "Cash-conversion and accounting quality signals",
-            cards: [
-                { title: "CFO / PAT", subtitle: "Cash flow from ops / PAT", value: fmt(ttmCfoPat ?? raw?.cfo_pat, "x"), series: [...forensicRows.map(r => r.cfoPat).filter(v => v != null), ttmCfoPat ?? raw?.cfo_pat], color: C.green },
-                { title: "CFO / EBITDA", subtitle: "Cash flow from ops / EBITDA", value: fmt(ttmCfoEbitda, "x"), series: [...forensicRows.map(r => r.cfoEbitda).filter(v => v != null), ttmCfoEbitda], color: C.blue },
-                { title: "Dep / Sales", subtitle: "Depreciation / sales", value: fmt(ttmDepSales, "pct"), series: [...forensicRows.map(r => r.depSales).filter(v => v != null), ttmDepSales], color: C.amber },
-                { title: "Receivables / Sales", subtitle: "Trade receivables / sales", value: fmt(ttmRecSales, "pct"), series: [...forensicRows.map(r => r.recSales).filter(v => v != null), ttmRecSales], color: C.cyan },
-                { title: "Inventory / Sales", subtitle: "Inventory / sales", value: fmt(ttmInvSales, "pct"), series: [...forensicRows.map(r => r.invSales).filter(v => v != null), ttmInvSales], color: C.indigo },
+                { title: "CFO / PAT", subtitle: "Cash flow from ops / PAT", value: fmt(ttmCfoPat ?? raw?.cfo_pat, "x"), color: C.green, chart: "bench", ref: 1, refOk: 0.7,
+                    ...ser(FR, r => r.cfoPat, ttmCfoPat ?? raw?.cfo_pat) },
+                { title: "CFO / EBITDA", subtitle: "Cash flow from ops / EBITDA", value: fmt(ttmCfoEbitda, "x"), color: C.blue, chart: "bench", ref: 0.7, refOk: 0.5,
+                    ...ser(FR, r => r.cfoEbitda, ttmCfoEbitda) },
+                { title: "Dep / Sales", subtitle: "Depreciation / sales", value: fmt(ttmDepSales, "pct"), color: C.amber, chart: "line", ...ser(FR, r => r.depSales, ttmDepSales) },
+                { title: "Receivables / Sales", subtitle: "Trade receivables / sales", value: fmt(ttmRecSales, "pct"), color: C.cyan, chart: "line", ...ser(FR, r => r.recSales, ttmRecSales, "Latest") },
+                { title: "Inventory / Sales", subtitle: "Inventory / sales", value: fmt(ttmInvSales, "pct"), color: C.indigo, chart: "line", ...ser(FR, r => r.invSales, ttmInvSales, "Latest") },
             ],
         },
     ];
+
+    // ═════════════════════════════════════════════════════════════
+    //  INSIGHT ENGINE — turns the raw numbers into a first-look read
+    // ═════════════════════════════════════════════════════════════
+
+    // Price action: day move, returns, 52-week range, trend vs moving averages
+    const price = useMemo(() => {
+        const cl = tech?.closes || [];
+        const cur = n(raw?.current_price) ?? cl.at(-1)?.close ?? null;
+        if (cur == null) return null;
+        const last = cl.at(-1), prev = cl.at(-2);
+        const iso = days => { const d = new Date(); d.setDate(d.getDate() - days); return d.toISOString().slice(0, 10); };
+        const since = days => cl.find(r => r.date >= iso(days));
+        const yr = cl.filter(r => r.date >= iso(365));
+        const hi = yr.length ? Math.max(cur, ...yr.map(r => r.close)) : null;
+        const lo = yr.length ? Math.min(cur, ...yr.map(r => r.close)) : null;
+        const ind = tech?.ind;
+        const s50 = n(ind?.sma50), s200 = n(ind?.sma200);
+        return {
+            cur, hasHistory: cl.length > 20,
+            dayChg: last && prev ? growth(last.close, prev.close, 2) : null,
+            ret3m: since(91) ? growth(cur, since(91).close) : null,
+            ret6m: since(182) ? growth(cur, since(182).close) : null,
+            ret1y: yr.length > 150 ? growth(cur, yr[0].close) : null,
+            hi, lo, pos: hi != null && hi > lo ? (cur - lo) / (hi - lo) : null,
+            fromHigh: hi ? growth(cur, hi) : null,
+            vs200: s200 ? growth(cur, s200) : null,
+            above200: s200 ? cur > s200 : null,
+            golden: s50 && s200 ? s50 > s200 : null,
+            series: yr.map(r => r.close), labels: yr.map(r => r.date),
+        };
+    }, [raw, tech]);
+
+    // ═════════════════════════════════════════════════════════════
+    //  TECHNICAL ENGINE — indicators, trend template, scorecard, signals
+    //  (`T` is the theme prop, so snapshot data lives in `ti`)
+    // ═════════════════════════════════════════════════════════════
+    const ti = useMemo(() => techFromSnapshot(tech?.snap, tech?.rows), [tech]);
+
+    // Last ~12 months of price + moving averages for the chart
+    const maChart = useMemo(() => {
+        if (!ti) return null;
+        const cnt = Math.min(ti.cl.length, 252), s = ti.cl.length - cnt;
+        if (cnt < 20) return null;
+        return {
+            labels: ti.dates.slice(s), price: ti.cl.slice(s), s50: ti.s50.slice(s), s200: ti.s200.slice(s),
+            crosses: ti.crosses.filter(c => c.i >= s).map(c => ({ ...c, i: c.i - s })),
+        };
+    }, [ti]);
+
+    const techInsight = useMemo(() => buildTechInsight(ti, ta, foot), [ti, ta, foot]);
+
+    // Shareholding: latest mix + change over up to 4 quarters
+    const own = useMemo(() => {
+        const rows = holding && holding.length ? holding : null;
+        const latest = rows ? rows[rows.length - 1] : null;
+        const promoter = latest?.promoter ?? n(raw?.promoter_pct);
+        const fii = latest?.fii ?? n(raw?.fii_pct);
+        const dii = latest?.dii ?? n(raw?.dii_pct);
+        if (promoter == null && fii == null && dii == null) return null;
+        const other = Math.max(0, 100 - ((promoter || 0) + (fii || 0) + (dii || 0)));
+        let delta = null, window = null;
+        if (rows && rows.length >= 2) {
+            const bi = Math.max(0, rows.length - 5), base = rows[bi], q = rows.length - 1 - bi;
+            const d = (a, b) => (a != null && b != null ? a - b : null);
+            const baseOther = Math.max(0, 100 - ((base.promoter || 0) + (base.fii || 0) + (base.dii || 0)));
+            delta = { promoter: d(latest.promoter, base.promoter), fii: d(latest.fii, base.fii), dii: d(latest.dii, base.dii), other: other - baseOther };
+            window = q === 4 ? "vs 4 quarters ago" : `vs ${q} quarter${q > 1 ? "s" : ""} ago`;
+        }
+        return { promoter, fii, dii, other, delta, window, asOf: latest?.date || "--" };
+    }, [holding, raw]);
+
+    // Latest reported quarter vs same quarter last year
+    const quarter = useMemo(() => {
+        const q0 = incQtr[0];
+        if (!q0?._period) return null;
+        const yy = Number(String(q0._period).slice(0, 4)), mm = String(q0._period).slice(5, 7);
+        const py = incQtr.find(r => r._period && String(r._period).slice(5, 7) === mm && Number(String(r._period).slice(0, 4)) === yy - 1);
+        return {
+            label: monthYear(q0._period), prevLabel: py ? monthYear(py._period) : null,
+            rev: toCr(q0.Revenue), pat: toCr(q0.NetIncome),
+            revYoy: py ? growth(q0.Revenue, py.Revenue) : null,
+            patYoy: py ? growth(q0.NetIncome, py.NetIncome) : null,
+            ebitdaM: pct(ebitdaOf(q0), q0.Revenue), ebitdaMPrev: py ? pct(ebitdaOf(py), py.Revenue) : null,
+            patM: pct(q0.NetIncome, q0.Revenue), patMPrev: py ? pct(py.NetIncome, py.Revenue) : null,
+        };
+    }, [incQtr]);
+
+    // Chart series (last 5 annual periods)
+    const trend = useMemo(() => {
+        const I = incAnn.slice(-5);
+        const labels = I.map(r => monthYear(r._period));
+        const k = Math.min(3, incAnn.length - 1), L = incAnn.length - 1;
+        const revAll = incAnn.map(r => toCr(r.Revenue)), patAll = incAnn.map(r => toCr(r.NetIncome));
+        const ebitdaM = incAnn.map(r => pct(ebitdaOf(r), r.Revenue));
+        const patM = incAnn.map(r => pct(r.NetIncome, r.Revenue));
+        const gpm = incAnn.map(r => pct(r.GrossProfit, r.Revenue));
+        const mk = Math.min(2, incAnn.length - 1);
+        const C5 = cfAnn.slice(-5);
+        const patFor = c => { const y = String(c._period || "").slice(0, 4); const r = incAnn.find(x => String(x._period || "").slice(0, 4) === y); return r ? toCr(r.NetIncome) : null; };
+        const cfo = C5.map(c => toCr(c.OperatingCF)), cpat = C5.map(patFor);
+        const cfoPatPairs = cfo.map((v, i) => (v != null && cpat[i] != null && cpat[i] > 0 ? v / cpat[i] : null)).filter(v => v != null);
+        return {
+            labels, k,
+            rev: I.map(r => toCr(r.Revenue)), pat: I.map(r => toCr(r.NetIncome)),
+            revCagr: k >= 1 ? cagr(revAll[L - k], revAll[L], k) : null,
+            patCagr: k >= 1 ? cagr(patAll[L - k], patAll[L], k) : null,
+            mLabels: labels,
+            ebitdaM: ebitdaM.slice(-5), patM: patM.slice(-5), gpm: gpm.slice(-5),
+            ebitdaDelta: mk >= 1 && ebitdaM[L] != null && ebitdaM[L - mk] != null ? ebitdaM[L] - ebitdaM[L - mk] : null, mk,
+            cfLabels: C5.map(c => monthYear(c._period)), cfo, fcf: C5.map(c => toCr(c.FreeCF)), cpat,
+            cfoPatAvg: cfoPatPairs.length ? avg(cfoPatPairs) : null, cfN: cfoPatPairs.length,
+        };
+    }, [incAnn, cfAnn]);
+
+    // Fundamental scorecard + rule-based signals
+    const insight = useMemo(() => {
+        if (!raw) return null;
+        const L = incAnn.length - 1;
+        const last3Cfo = forensicRows.slice(-3).map(r => r.cfoPat).filter(v => v != null);
+        const m = {
+            roce: n(raw.roce) ?? returnBreakdownRows.at(-1)?.roce ?? null,
+            roe: n(raw.roe) ?? returnBreakdownRows.at(-1)?.roe ?? null,
+            avgRoe5: n(raw.avg_roe_5y),
+            patMargin: n(raw.pat_margin) ?? pct(sharedTtm?.NetIncome, sharedTtm?.Revenue),
+            debtEq: n(raw.debt_eq) ?? ttmDebtEq,
+            icr: n(raw.icr),
+            currentRatio: ttmCurrentRatio,
+            cfoPat: last3Cfo.length ? avg(last3Cfo) : (ttmCfoPat ?? n(raw.cfo_pat)), cfoPatYears: last3Cfo.length,
+            cfoEbitda: ttmCfoEbitda,
+            pe: n(raw.pe), peg: n(raw.peg), evEbitda: n(raw.ev_ebitda),
+            revCagr: trend.revCagr, patCagr: trend.patCagr,
+        };
+        const vs = (v, a, b, c) => (v == null ? null : v <= 0 ? 0 : scoreBand(v, a, b, c)); // ≤0 multiple = no earnings → worst
+        const pillars = [
+            { key: "prof", label: "Profitability", w: 0.25, score: avg([scoreBand(m.roce, 8, 15, 25), scoreBand(m.roe, 8, 15, 22), scoreBand(m.patMargin, 3, 8, 15)]),
+              drivers: [m.roce != null && `ROCE ${fmt(m.roce, "pct", 1)}`, m.roe != null && `ROE ${fmt(m.roe, "pct", 1)}`, m.patMargin != null && `PAT margin ${fmt(m.patMargin, "pct", 1)}`].filter(Boolean) },
+            { key: "growth", label: "Growth", w: 0.25, score: avg([scoreBand(m.revCagr, 0, 10, 20), scoreBand(m.patCagr, 0, 12, 25)]),
+              drivers: [m.revCagr != null && `Sales ${trend.k}Y CAGR ${fmt(m.revCagr, "pct", 1)}`, m.patCagr != null && `PAT ${trend.k}Y CAGR ${fmt(m.patCagr, "pct", 1)}`].filter(Boolean) },
+            { key: "bal", label: "Balance sheet", w: 0.20, score: avg([scoreBand(m.debtEq, 1.5, 0.5, 0.1), scoreBand(m.icr, 1.5, 4, 10), scoreBand(m.currentRatio, 0.8, 1.2, 2)]),
+              drivers: [m.debtEq != null && `D/E ${fmt(m.debtEq, "x")}`, m.icr != null && `Interest cover ${fmt(m.icr, "x", 1)}`, m.currentRatio != null && `Current ratio ${fmt(m.currentRatio, "x")}`].filter(Boolean) },
+            { key: "cash", label: "Cash quality", w: 0.15, score: avg([scoreBand(m.cfoPat, 0.5, 0.9, 1.2), scoreBand(m.cfoEbitda, 0.4, 0.7, 1.0)]),
+              drivers: [m.cfoPat != null && `CFO/PAT ${fmt(m.cfoPat, "x")}`, m.cfoEbitda != null && `CFO/EBITDA ${fmt(m.cfoEbitda, "x")}`].filter(Boolean) },
+            { key: "val", label: "Valuation", w: 0.15, score: avg([vs(m.pe, 50, 25, 12), vs(m.peg, 2.5, 1.5, 0.8), vs(m.evEbitda, 30, 15, 8)]),
+              drivers: [m.pe != null && `P/E ${fmt(m.pe, "x", 1)}`, m.peg != null && `PEG ${fmt(m.peg, "x")}`, m.evEbitda != null && `EV/EBITDA ${fmt(m.evEbitda, "x", 1)}`].filter(Boolean) },
+        ];
+        const avail = pillars.filter(p => p.score != null);
+        const wSum = avail.reduce((a, p) => a + p.w, 0);
+        const overall = wSum ? avail.reduce((a, p) => a + p.score * p.w, 0) / wSum : null;
+        const oStatus = statusOf(overall);
+        const verdict = overall == null ? "Not enough data"
+            : overall >= 70 ? "Strong fundamentals" : overall >= 55 ? "Decent, with trade-offs" : overall >= 40 ? "Mixed picture" : "Weak fundamentals";
+
+        // ── signals ──
+        const sig = [];
+        const add = (tone, w, tag, title, detail) => sig.push({ tone, w, tag, title, detail });
+        const f1 = (v, d = 1) => Number(v).toFixed(d);
+
+        if (m.roce != null) {
+            if (m.roce >= 20) add("pos", 3 + (m.roce - 20) / 10, "High ROCE", `ROCE of ${f1(m.roce)}% — a high-return business`, "Earns well above the ~15% bar that usually marks efficient use of capital.");
+            else if (m.roce >= 15) add("pos", 1.5, "Healthy ROCE", `ROCE of ${f1(m.roce)}% clears the 15% bar`, "Capital is being put to productive use.");
+            else if (m.roce < 10) add("neg", 3 + (10 - m.roce) / 5, "Low ROCE", `ROCE of ${f1(m.roce)}% is below 10%`, "Returns on capital are thin, close to typical borrowing costs.");
+        }
+        if (m.avgRoe5 != null && m.avgRoe5 >= 15) add("pos", 1.6, "Consistent returns", `5-year average ROE is ${f1(m.avgRoe5)}%`, "Returns have held up over a full cycle, not just in the latest year.");
+        if (m.debtEq != null) {
+            if (m.debtEq <= 0.1) add("pos", 2.8, "Near debt-free", `Debt/Equity of ${f1(m.debtEq, 2)}x — almost no borrowings`, "Little financial risk from interest costs or refinancing.");
+            else if (m.debtEq <= 0.4) add("pos", 1.8, "Low debt", `Debt/Equity of ${f1(m.debtEq, 2)}x — conservatively financed`, "Debt is small relative to shareholder funds.");
+            else if (m.debtEq > 1) add("neg", 3.2, "High leverage", `Debt/Equity of ${f1(m.debtEq, 2)}x — more debt than equity`, "Profits are more sensitive to interest rates and slowdowns.");
+            else if (m.debtEq > 0.7) add("neg", 1.6, "Elevated debt", `Debt/Equity of ${f1(m.debtEq, 2)}x is on the high side`, "Worth tracking whether it is falling or rising.");
+        }
+        if (m.icr != null) {
+            if (m.icr >= 8) add("pos", 1.4, "Strong interest cover", `Interest cover of ${f1(m.icr)}x`, "Operating profit comfortably covers interest payments.");
+            else if (m.icr < 3) add("neg", 3, "Thin interest cover", `Interest cover of only ${f1(m.icr)}x`, "A fall in operating profit could quickly strain debt servicing.");
+        }
+        const debtSeries = bsAnn.map(b => n(b.TotalDebt)).filter(v => v != null);
+        if (debtSeries.length >= 3) {
+            const d0 = debtSeries.at(-3), d1 = debtSeries.at(-1), eq = n(bsAnn.at(-1)?.TotalEquity) || 0;
+            if (d1 > d0 * 2 && d1 - d0 > 0.05 * eq) add("neg", 2.2, "Debt climbing", `Total debt rose from ₹${compact(d0)} Cr to ₹${compact(d1)} Cr in 2 years`, "Borrowings are funding growth and capex. Watch whether profit and cash flow keep pace.");
+        }
+        if (m.cfoPat != null) {
+            const yrs = m.cfoPatYears > 1 ? `averaged over the last ${m.cfoPatYears} years` : "in the latest year";
+            if (m.cfoPat >= 0.9) add("pos", 2.5, "Cash-backed profits", `Operating cash flow is ${f1(m.cfoPat, 2)}x of net profit`, `Reported profit is turning into cash (${yrs}).`);
+            else if (m.cfoPat < 0.7) add("neg", 3, "Weak cash conversion", `Operating cash flow is only ${f1(m.cfoPat, 2)}x of net profit`, `Profit isn't converting to cash (${yrs}). Check receivables and inventory.`);
+        }
+        const fcfLast = n(cfAnn.at(-1)?.FreeCF);
+        if (fcfLast != null && fcfLast < 0) add("neg", 1.8, "Negative free cash flow", "Free cash flow was negative in the latest year", "Capex exceeded operating cash flow. This can be growth investment, but it has to be funded.");
+        if (m.revCagr != null) {
+            if (m.revCagr >= 15) add("pos", 2.6, "Fast growth", `Revenue compounding at ${f1(m.revCagr)}% a year (${trend.k}Y)`, "Top-line growth is well ahead of typical nominal GDP growth.");
+            else if (m.revCagr >= 10) add("pos", 1.4, "Steady growth", `Revenue growing ${f1(m.revCagr)}% a year (${trend.k}Y)`, "Consistent double-digit expansion.");
+            else if (m.revCagr < 0) add("neg", 3, "Shrinking revenue", `Revenue has declined ${f1(Math.abs(m.revCagr))}% a year (${trend.k}Y)`, "The business is getting smaller, not bigger.");
+            else if (m.revCagr < 5) add("neg", 1.8, "Slow growth", `Revenue growing only ${f1(m.revCagr)}% a year (${trend.k}Y)`, "Growth is lagging inflation-plus levels.");
+        }
+        const patLast = incAnn[L]?.NetIncome;
+        if (n(patLast) != null && Number(patLast) < 0) add("neg", 4, "Loss-making", "Net profit was negative in the latest financial year", "Earnings-based ratios (P/E, PEG, ROE) are not meaningful until profits turn positive.");
+        else if (m.patCagr != null) {
+            if (m.patCagr >= 20) add("pos", 2.2, "Profits compounding", `Net profit growing ${f1(m.patCagr)}% a year (${trend.k}Y)`, "Earnings are growing faster than sales, which usually means operating leverage.");
+            else if (m.patCagr < 0) add("neg", 3, "Profits shrinking", `Net profit down ${f1(Math.abs(m.patCagr))}% a year (${trend.k}Y)`, "Earnings are moving the wrong way.");
+        }
+        if (trend.ebitdaDelta != null) {
+            if (trend.ebitdaDelta >= 1.5) add("pos", 2, "Margins expanding", `EBITDA margin up ${f1(trend.ebitdaDelta)}pp over ${trend.mk}Y`, "The business is keeping more of each rupee of sales.");
+            else if (trend.ebitdaDelta <= -2) add("neg", 2.5, "Margins squeezed", `EBITDA margin down ${f1(Math.abs(trend.ebitdaDelta))}pp over ${trend.mk}Y`, "Costs are growing faster than sales or pricing power is weakening.");
+        }
+        const cccArr = cashConversionRows.map(r => r.ccc).filter(v => v != null);
+        if (cccArr.length >= 3) {
+            const dC = cccArr.at(-1) - cccArr.at(-3);
+            if (dC >= 15) add("neg", 2, "Working capital stretching", `Cash conversion cycle up ${f1(dC, 0)} days in 2 years`, "More cash is getting tied up in receivables and inventory.");
+            else if (dC <= -15) add("pos", 1.2, "Tighter working capital", `Cash conversion cycle down ${f1(Math.abs(dC), 0)} days in 2 years`, "Cash is being released from the operating cycle.");
+        }
+        if (m.pe != null && m.pe > 0 && m.pe <= 15 && m.roce != null && m.roce >= 15) add("pos", 2.2, "Quality at a modest price", `P/E of ${f1(m.pe)}x for a ${f1(m.roce)}% ROCE business`, "A high return on capital that isn't priced as if it were exceptional.");
+        else if ((m.pe != null && m.pe > 50) || (m.peg != null && m.peg > 2.5)) add("neg", 2.2, "Rich valuation", m.pe > 50 ? `P/E of ${f1(m.pe)}x is demanding` : `PEG of ${f1(m.peg, 2)} is high`, "The price already assumes years of strong growth. Little room for disappointment.");
+        if (m.peg != null && m.peg > 0 && m.peg < 1) add("pos", 1.6, "Growth at a fair price", `PEG of ${f1(m.peg, 2)}`, "Price is low relative to the earnings growth rate.");
+        if (quarter && quarter.revYoy != null && quarter.patYoy != null) {
+            if (quarter.patYoy >= 20 && quarter.revYoy >= 8) add("pos", 2, "Strong latest quarter", `${quarter.label}: revenue ${sgn(quarter.revYoy)}, net profit ${sgn(quarter.patYoy)} YoY`, "Momentum is building in the most recent results.");
+            else if (quarter.patYoy <= -15) add("neg", 2.4, "Weak latest quarter", `${quarter.label}: net profit ${sgn(quarter.patYoy)} YoY`, "Most recent results are weaker than the same quarter last year.");
+            else if (quarter.revYoy <= -5) add("neg", 2, "Falling quarterly sales", `${quarter.label}: revenue ${sgn(quarter.revYoy)} YoY`, "Sales are contracting year-on-year.");
+        }
+        if (own) {
+            if (own.promoter != null && own.promoter >= 50) add("pos", 1, "Promoter-backed", `Promoters hold ${f1(own.promoter)}%`, "A large owner-operator stake aligns management with shareholders.");
+            if (own.delta?.promoter != null) {
+                if (own.delta.promoter <= -2) add("neg", 2.6, "Promoters reducing stake", `Promoter holding down ${f1(Math.abs(own.delta.promoter))}pp ${own.window}`, "Insiders selling is worth understanding. Check for pledges or block deals.");
+                else if (own.delta.promoter >= 1) add("pos", 1.6, "Promoters adding", `Promoter holding up ${f1(own.delta.promoter)}pp ${own.window}`, "Insiders increasing their stake is a vote of confidence.");
+            }
+            const inst = own.delta && own.delta.fii != null && own.delta.dii != null ? own.delta.fii + own.delta.dii : null;
+            if (inst != null && inst >= 2) add("pos", 1.5, "Institutions accumulating", `FII + DII holding up ${f1(inst)}pp ${own.window}`, "Large institutions have been net buyers.");
+            else if (inst != null && inst <= -2) add("neg", 1.5, "Institutions trimming", `FII + DII holding down ${f1(Math.abs(inst))}pp ${own.window}`, "Large institutions have been net sellers.");
+        }
+        if (price?.above200 != null) {
+            if (price.above200) add("pos", 1, "Uptrend", `Trading ${f1(price.vs200)}% above its 200-day average`, "Price is in a long-term uptrend.");
+            else add("neg", 1.5, "Below 200-day average", `Trading ${f1(Math.abs(price.vs200))}% below its 200-day average`, "Price is in a long-term downtrend. Fundamentals alone may not lift it.");
+        }
+        const strengths = sig.filter(s => s.tone === "pos").sort((a, b) => b.w - a.w);
+        const watch = sig.filter(s => s.tone === "neg").sort((a, b) => b.w - a.w);
+
+        const kpi = (label, value, sc, hint) => ({ label, value, status: statusOf(sc), hint });
+        const kpis = [
+            kpi("ROCE", fmt(m.roce, "pct", 1), scoreBand(m.roce, 8, 15, 25), "benchmark 15%"),
+            kpi("ROE", fmt(m.roe, "pct", 1), scoreBand(m.roe, 8, 15, 22), "benchmark 15%"),
+            kpi("P/E", fmt(m.pe, "x", 1), vs(m.pe, 50, 25, 12), "absolute, not sector-adjusted"),
+            kpi("Debt / Equity", fmt(m.debtEq, "x"), scoreBand(m.debtEq, 1.5, 0.5, 0.1), "lower is safer"),
+            kpi(`Sales CAGR ${trend.k || ""}Y`.replace("  ", " "), fmt(m.revCagr, "pct", 1), scoreBand(m.revCagr, 0, 10, 20), "annual growth"),
+            kpi("CFO / PAT", fmt(m.cfoPat, "x"), scoreBand(m.cfoPat, 0.5, 0.9, 1.2), "cash backing of profit"),
+        ];
+        return { m, pillars, overall, oStatus, verdict, strengths, watch, kpis, vs };
+    }, [raw, incAnn, cfAnn, bsAnn, forensicRows, returnBreakdownRows, cashConversionRows, sharedTtm, ttmDebtEq, ttmCurrentRatio, ttmCfoPat, ttmCfoEbitda, trend, quarter, own, price]);
+
     const activeGroup = premiumTabs[activeGroupIdx] || premiumTabs[0];
 
-    // ─── Hero summary cards ─────────────────────────────────────
-    const heroSummary = [
-        { label: "Price", value: raw?.current_price != null ? `₹${Number(raw.current_price).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "--", color: C.blue, icon: "📈" },
-        { label: "ROE",   value: fmt(raw?.roe, "pct"), color: C.purple, icon: "💎" },
-        { label: "ROCE",  value: fmt(raw?.roce, "pct"), color: C.green, icon: "🎯" },
-        { label: "P/E",   value: fmt(raw?.pe, "x", 1), color: C.amber, icon: "📊" },
-    ];
+    // ─── Styles shared by every return path ─────────────────────
+    const css = `
+        .ptd-root *, .ptd-root *::before, .ptd-root *::after { box-sizing: border-box; }
+        .ptd-root button { outline: none; font-family: inherit; }
+        .ptd-root button:focus-visible { box-shadow: 0 0 0 3px ${D.ring}; }
+        .ptd-root ::-webkit-scrollbar { height: 8px; width: 8px; }
+        .ptd-root ::-webkit-scrollbar-thumb { background: ${withAlpha(D.muted, 0.30)}; border-radius: 999px; }
+        .ptd-root ::-webkit-scrollbar-track { background: transparent; }
+        .ptd-hero-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 28px; align-items: center; }
+        .ptd-hero-lower { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 14px; margin-top: 26px; }
+        .ptd-hero-lower.single { grid-template-columns: minmax(0, 1fr); }
+        .ptd-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+        .ptd-kpis.wide { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+        .ptd-snap { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 16px; }
+        .ptd-signals { display: grid; grid-template-columns: 1fr 1fr; gap: 0 24px; }
+        .ptd-qstrip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+        .ptd-charts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+        .ptd-valown { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 16px; }
+        .ptd-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+        .ptd-ratio-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; }
+        @media (max-width: 1100px) {
+            .ptd-charts { grid-template-columns: 1fr 1fr; }
+            .ptd-kpis.wide { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        }
+        @media (max-width: 900px) {
+            .ptd-hero-lower, .ptd-snap, .ptd-valown { grid-template-columns: minmax(0, 1fr); }
+            .ptd-charts { grid-template-columns: minmax(0, 1fr); }
+            .ptd-qstrip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        }
+        @media (max-width: 680px) {
+            .ptd-hero-top { grid-template-columns: minmax(0, 1fr); }
+            .ptd-signals { grid-template-columns: 1fr; }
+            .ptd-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .ptd-maladder { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .ptd-foot-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+            .ptd-kpis, .ptd-kpis.wide { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        }
+        .ptd-maladder { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 16px; }
+        .ptd-foot-row { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 16px; padding: 12px 0; border-bottom: 1px solid ${D.border}; align-items: start; }
+        .ptd-foot-row:last-child { border-bottom: none; }
+        .ptd-ann-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+        .ptd-ann-row { display: grid; grid-template-columns: 46px 16px minmax(0, 1fr) auto; column-gap: 10px; padding: 11px 8px; border-radius: 12px; transition: background .12s; }
+        .ptd-ann-row:hover { background: ${D.hover}; }
+        .ptd-ann-inlinetime { display: none; }
+        .ptd-ann-attachcell { display: flex; align-items: flex-start; padding-top: 1px; }
+        .ptd-ann-attach { display: inline-flex; align-items: center; gap: 7px; padding: 6px 11px; border-radius: 9px; border: 1px solid ${D.border}; color: ${D.subtext}; font-size: 11.5px; font-weight: 600; font-family: ${MONO}; text-decoration: none; white-space: nowrap; transition: all .12s; }
+        .ptd-ann-attach:hover { background: ${withAlpha(D.accent, 0.12)}; border-color: ${withAlpha(D.accent, 0.45)}; color: ${D.accent}; }
+        .ptd-ann-input { outline: none; transition: border-color .12s, box-shadow .12s; }
+        .ptd-ann-input:focus { border-color: ${withAlpha(D.accent, 0.6)}; box-shadow: 0 0 0 3px ${D.ring}; }
+        .ptd-ann-input::placeholder { color: ${D.muted}; }
+        @media (max-width: 900px) { .ptd-ann-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+        @media (max-width: 680px) {
+            .ptd-ann-row { grid-template-columns: 14px minmax(0, 1fr); column-gap: 8px; }
+            .ptd-ann-time { display: none; }
+            .ptd-ann-inlinetime { display: inline; }
+            .ptd-ann-attachcell { grid-column: 2; margin-top: 8px; }
+        }
+        .ptd-peer-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+        .ptd-strip-row { display: grid; grid-template-columns: 136px minmax(0, 1fr) 86px 86px; gap: 16px; align-items: center; padding: 5px 0; }
+        .ptd-peer-pill { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; cursor: pointer; padding: 6px 13px; border-radius: 999px; font-size: 12.5px; font-weight: 500; white-space: nowrap; transition: all .12s; border: 1px solid ${D.border}; background: transparent; color: ${D.subtext}; }
+        .ptd-peer-pill:hover { color: ${D.text}; background: ${D.hover}; }
+        .ptd-peer-pill[data-on="1"] { font-weight: 600; border-color: ${withAlpha(D.accent, 0.45)}; background: ${withAlpha(D.accent, 0.12)}; color: ${D.accent}; }
+        .ptd-pt-sticky { position: sticky; left: 0; z-index: 1; }
+        .ptd-pt-namebox { max-width: 230px; }
+        .ptd-pt-row td { transition: box-shadow .12s; }
+        .ptd-pt-row:hover td:not(.ptd-pt-sticky) { box-shadow: inset 0 0 0 999px ${D.hover}; }
+        .ptd-pt-link { border: none; background: none; padding: 0; cursor: pointer; font-size: 13px; font-weight: 600; color: ${D.text}; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 170px; }
+        .ptd-pt-link:hover { color: ${D.accent}; text-decoration: underline; text-underline-offset: 3px; }
+        .ptd-peer-seg { display: inline-flex; padding: 4px; gap: 2px; border-radius: 12px; background: ${D.soft}; border: 1px solid ${D.border}; flex-shrink: 0; }
+        .ptd-peer-seg button { border: none; background: transparent; cursor: pointer; padding: 8px 18px; border-radius: 9px; font-size: 13px; font-weight: 600; color: ${D.subtext}; transition: all .15s; white-space: nowrap; }
+        .ptd-peer-seg button:hover { color: ${D.text}; }
+        .ptd-peer-seg button[data-on="1"] { background: ${D.card}; color: ${D.text}; box-shadow: 0 1px 2px rgba(15,23,42,0.08), 0 6px 16px -8px rgba(15,23,42,0.35); }
+        .ptd-peer-seg.small button { padding: 5px 11px; font-size: 12px; font-family: ${MONO}; }
+        .ptd-relperf { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 24px; align-items: start; }
+        .ptd-lb-row { display: flex; align-items: center; gap: 8px; width: 100%; border: none; cursor: pointer; padding: 7px 8px; border-radius: 8px; transition: background .12s; font-family: inherit; }
+        .ptd-lb-row:hover { background: ${D.hover} !important; }
+        .ptd-health { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+        @media (max-width: 900px) { .ptd-peer-pair, .ptd-relperf { grid-template-columns: minmax(0, 1fr); } }
+        @media (max-width: 680px) {
+            .ptd-strip-row { grid-template-columns: 92px minmax(0, 1fr) 68px; gap: 10px; }
+            .ptd-strip-med { display: none; }
+            .ptd-pt-namebox { max-width: 140px; }
+            .ptd-pt-link { max-width: 104px; }
+        }
+        @keyframes ptdSpin { to { transform: rotate(360deg); } }
+        @keyframes ptdPulse { 0%, 100% { opacity: .5; } 50% { opacity: .2; } }
+        @keyframes ptdFadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+    `;
 
-    // ── Computed backgrounds (matching StockDashboard shellBg pattern) ──────
-    const shellBg = D.shellBg;
-    const panelBg = isDark
-        ? `radial-gradient(ellipse at top left, ${withAlpha(C.blue, 0.12)} 0%, transparent 50%), radial-gradient(ellipse at top right, ${withAlpha(C.purple, 0.10)} 0%, transparent 50%), ${D.panelBg}`
-        : `radial-gradient(ellipse at top left, ${withAlpha(C.blue, 0.07)} 0%, transparent 45%), radial-gradient(ellipse at 85% 15%, ${withAlpha(C.green, 0.05)} 0%, transparent 40%), ${D.panelBg}`;
-
-    // ─── LOADING STATE ──────────────────────────────────────────
+    // ─── LOADING ────────────────────────────────────────────────
     if (loading) {
+        const sk = (h, extra = {}) => <div style={{ height: h, borderRadius: 14, background: D.border, animation: "ptdPulse 1.4s ease-in-out infinite", ...extra }} />;
         return (
-            <div style={{ flex: 1, minHeight: "60vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 16, color: D.subtext, fontSize: 13, background: shellBg, fontFamily: "'DM Sans', sans-serif" }}>
-                <div style={{ width: 36, height: 36, border: `3px solid ${withAlpha(D.subtext, 0.18)}`, borderTopColor: C.blue, borderRadius: "50%", animation: "ptdSpin 0.75s linear infinite" }} />
-                <div>Loading premium analytics for <span style={{ fontWeight: 700, color: C.blue, fontFamily: "'DM Mono', monospace" }}>{symbol}</span></div>
+            <div className="ptd-root" style={{ flex: 1, minHeight: "60vh", background: D.bg, fontFamily: SANS }}>
+                <style>{css}</style>
+                <div style={{ background: "linear-gradient(135deg,#0b1220,#13213a)", padding: "40px 28px 36px" }}>
+                    <div style={{ maxWidth: 1280, margin: "0 auto" }}>
+                        <div style={{ width: 90, height: 11, borderRadius: 4, background: "rgba(255,255,255,0.15)", marginBottom: 14 }} />
+                        <div style={{ width: "42%", height: 34, borderRadius: 6, background: "rgba(255,255,255,0.15)", marginBottom: 18 }} />
+                        <div style={{ width: 200, height: 40, borderRadius: 6, background: "rgba(255,255,255,0.12)" }} />
+                        <div style={{ color: "rgba(255,255,255,0.6)", fontSize: 12.5, marginTop: 24, display: "flex", alignItems: "center", gap: 10 }}>
+                            <div style={{ width: 16, height: 16, border: "2px solid rgba(255,255,255,0.25)", borderTopColor: "#fff", borderRadius: "50%", animation: "ptdSpin .75s linear infinite" }} />
+                            Loading analytics for <span style={{ fontFamily: MONO, fontWeight: 600, color: "#fff" }}>{symbol}</span>
+                        </div>
+                    </div>
+                </div>
+                <div style={{ maxWidth: 1280, margin: "0 auto", padding: "20px 24px", display: "grid", gap: 16, gridTemplateColumns: "5fr 6fr" }}>
+                    {sk(300)}{sk(300)}
+                </div>
             </div>
         );
     }
 
-    // ─── ERROR STATE ────────────────────────────────────────────
+    // ─── ERROR ──────────────────────────────────────────────────
     if (error && !raw) {
         return (
-            <div style={{ margin: 24 }}>
-                <SectionCard D={D}>
-                    <div style={{ padding: "12px 16px", borderRadius: 14, border: `1px solid ${withAlpha(D.neg, 0.25)}`, background: D.negSoft, color: D.neg, fontWeight: 600, textAlign: "center", fontFamily: "'DM Sans', sans-serif" }}>
-                        <div style={{ fontSize: 16, marginBottom: 6 }}>⚠️ Error Loading Data</div>
-                        <div style={{ fontSize: 13, opacity: 0.8 }}>{error}</div>
-                    </div>
-                </SectionCard>
+            <div className="ptd-root" style={{ flex: 1, background: D.bg, padding: 24, fontFamily: SANS }}>
+                <style>{css}</style>
+                <Card D={D} style={{ maxWidth: 520, margin: "40px auto", textAlign: "center" }}>
+                    <div style={{ fontSize: 16, fontWeight: 600, color: D.neg || C.rose, marginBottom: 6 }}>Couldn't load this stock</div>
+                    <div style={{ fontSize: 13, color: D.subtext }}>{error}</div>
+                </Card>
             </div>
         );
     }
 
-    return (
-        <div style={{ flex: 1, minHeight: 0, overflowY: "auto", background: shellBg, fontFamily: "'DM Sans', sans-serif" }}>
+    // ─── RENDER ─────────────────────────────────────────────────
+    const HP = "#34d399", HN = "#fb7185", HA = "#fbbf24";
+    const heroCol = s => (s === "good" ? HP : s === "ok" ? HA : s === "weak" ? HN : "rgba(255,255,255,0.35)");
+    const chgCol = v => (v == null ? "rgba(255,255,255,0.6)" : v >= 0 ? HP : HN);
+    const go = id => { const el = typeof document !== "undefined" ? document.getElementById(id) : null; if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); };
+    const m = insight?.m || {};
+    const stand = insight ? [
+        ...insight.strengths.slice(0, 2).map(s => ({ tag: s.tag, tone: "pos" })),
+        ...insight.watch.slice(0, 2).map(s => ({ tag: s.tag, tone: "neg" })),
+    ] : [];
+    const heroCard = { background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.10)", borderRadius: 14 };
 
-            {/* ── HERO ──────────────────────────────────────────── */}
-            <div style={{
-                background: panelBg,
-                borderBottom: `1px solid ${D.panelBorder}`,
-                backdropFilter: "blur(20px)", WebkitBackdropFilter: "blur(20px)",
-            }}>
-                <div style={{ maxWidth: 1400, margin: "0 auto", padding: isPhone ? "24px 16px 28px" : "32px 28px 36px" }}>
-                {/* Kicker + name row */}
-                <div style={{ display: "flex", justifyContent: "space-between", gap: 16, alignItems: "flex-start", flexWrap: "wrap", marginBottom: 20 }}>
-                    <div style={{ flex: 1, minWidth: 200 }}>
-                        <div style={{ fontSize: 10, color: isDark ? withAlpha(C.blue, 0.85) : C.blue, textTransform: "uppercase", letterSpacing: ".16em", fontWeight: 800, marginBottom: 7, fontFamily: "'DM Sans', sans-serif" }}>
-                            Dashboard
+    // Valuation tiles
+    const bandPE = v => v == null ? [null, null] : v <= 0 ? ["Loss-making", "weak"] : v < 15 ? ["Cheap", "good"] : v < 25 ? ["Reasonable", "good"] : v < 40 ? ["Pricey", "ok"] : ["Very rich", "weak"];
+    const bandEV = v => v == null ? [null, null] : v <= 0 ? ["Negative EBITDA", "weak"] : v < 8 ? ["Cheap", "good"] : v < 15 ? ["Reasonable", "good"] : v < 25 ? ["Pricey", "ok"] : ["Very rich", "weak"];
+    const bandPEG = v => v == null ? [null, null] : v <= 0 ? ["No earnings growth", "weak"] : v < 1 ? ["Cheap for its growth", "good"] : v < 1.5 ? ["Fair", "good"] : v < 2.5 ? ["Pricey", "ok"] : ["Rich", "weak"];
+    const [peB, peS] = bandPE(n(raw?.pe)), [evB, evS] = bandEV(n(raw?.ev_ebitda)), [pgB, pgS] = bandPEG(n(raw?.peg));
+    const peN = n(raw?.pe);
+    const tiles = [
+        { label: "Market cap", value: n(raw?.market_cap_cr) != null ? `₹${Math.round(raw.market_cap_cr).toLocaleString("en-IN")} Cr` : "--", band: "Size of the company" },
+        { label: "P/E", value: fmt(raw?.pe, "x", 1), band: peB, status: peS },
+        { label: "PEG", value: fmt(raw?.peg, "x"), band: pgB || "P/E relative to growth", status: pgS },
+        { label: "EV / EBITDA", value: fmt(raw?.ev_ebitda, "x", 1), band: evB, status: evS },
+        { label: "P/B", value: fmt(raw?.pb, "x"), band: "Price to book value" },
+        { label: "P/S", value: fmt(raw?.ps, "x"), band: "Price to sales" },
+        { label: "Price / OCF", value: fmt(raw?.price_ocf, "x", 1), band: "Price to operating cash flow" },
+        { label: "Price / FCF", value: fmt(raw?.price_fcf, "x", 1), band: "Price to free cash flow" },
+        { label: "Earnings yield", value: peN != null && peN > 0 ? fmt(100 / peN, "pct", 1) : "--", band: "Profit per ₹100 of price" },
+    ];
+
+    const qItems = quarter ? [
+        { label: "Revenue", value: `₹${compact(quarter.rev)} Cr`, d: quarter.revYoy, txt: quarter.revYoy != null ? `${sgn(quarter.revYoy)} YoY` : null },
+        { label: "EBITDA margin", value: fmt(quarter.ebitdaM, "pct", 1), d: quarter.ebitdaM != null && quarter.ebitdaMPrev != null ? quarter.ebitdaM - quarter.ebitdaMPrev : null, txt: quarter.ebitdaM != null && quarter.ebitdaMPrev != null ? `${sgn(quarter.ebitdaM - quarter.ebitdaMPrev, 1, "pp")} YoY` : null },
+        { label: "Net profit", value: `₹${compact(quarter.pat)} Cr`, d: quarter.patYoy, txt: quarter.patYoy != null ? `${sgn(quarter.patYoy)} YoY` : null },
+        { label: "Net margin", value: fmt(quarter.patM, "pct", 1), d: quarter.patM != null && quarter.patMPrev != null ? quarter.patM - quarter.patMPrev : null, txt: quarter.patM != null && quarter.patMPrev != null ? `${sgn(quarter.patM - quarter.patMPrev, 1, "pp")} YoY` : null },
+    ] : [];
+
+    const navItems = SECTIONS.filter(s => s.id !== "ptd-research" || analysis);
+    const resScore = n(analysis?.score);
+    const footIds = new Set(foot?.ids || []);
+    const techTiles = techInsight ? (() => {
+        const tx = techInsight, t = tx.ti;
+        const rsi = t.rsi;
+        const [rsiB, rsiS] = rsi == null ? [null, null] : rsi >= 75 ? ["Overbought", "ok"] : rsi >= 60 ? ["Strong momentum", "good"] : rsi >= 45 ? ["Neutral", "ok"] : rsi >= 30 ? ["Weak momentum", "weak"] : ["Oversold", "weak"];
+        const up = tx.rising;
+        const [macdB, macdS] = t.hist == null ? [null, null]
+            : t.hist > 0 ? [up ? "Above signal, strengthening" : "Above signal, fading", up ? "good" : "ok"]
+            : [up ? "Below signal, recovering" : "Below signal, weakening", up ? "ok" : "weak"];
+        const rs = tx.rs;
+        const [rsB, rsS] = rs == null ? ["Not rated", null] : rs >= 90 ? ["Elite leader", "good"] : rs >= 80 ? ["Leader", "good"] : rs >= 70 ? ["Strong", "good"] : rs >= 50 ? ["Average", "ok"] : ["Laggard", "weak"];
+        const mUp = tx.mansSlope != null && tx.mansSlope > 0;
+        const [mB, mS] = tx.mans == null ? ["Not available", null]
+            : tx.mans > 0 ? [mUp ? "Outperforming, improving" : "Outperforming, fading", mUp ? "good" : "ok"]
+            : [mUp ? "Lagging, improving" : "Lagging the market", mUp ? "ok" : "weak"];
+        const rv = t.relVol, down = tx.dayChg != null && tx.dayChg < 0;
+        const [rvB, rvS] = rv == null ? [null, null] : rv >= 1.5 ? [down ? "Heavy selling volume" : "Heavy volume", down ? "weak" : "good"] : rv >= 0.8 ? ["Normal volume", "ok"] : ["Light volume", "ok"];
+        const acc = t.acc;
+        const [aB, aS] = acc == null ? [null, null] : acc >= 1.3 ? ["Buyers in control", "good"] : acc >= 0.9 ? ["Balanced", "ok"] : ["Sellers in control", "weak"];
+        const ex = tx.ext50;
+        const [eB, eS] = ex == null ? [null, null] : ex < 0 ? ["Below the 50-DMA", "weak"] : ex <= 12 ? ["Close to trend", "good"] : ex <= 25 ? ["Stretched", "ok"] : ["Extended, chase risk", "weak"];
+        const fh = tx.fromHigh;
+        const [hB, hS] = fh == null ? [null, null] : fh >= -5 ? ["Near highs", "good"] : fh >= -15 ? ["Within range", "ok"] : fh >= -30 ? ["Well below high", "ok"] : ["Deep below high", "weak"];
+        const am = t.avgMove;
+        const vB = am == null ? null : am < 1.5 ? "Low volatility" : am < 3 ? "Moderate volatility" : "High volatility";
+        return [
+            { label: "RSI (14)", value: rsi == null ? "--" : rsi.toFixed(0), band: rsiB, status: rsiS },
+            { label: "MACD", value: t.hist == null ? "--" : t.hist > 0 ? "Bullish" : "Bearish", band: macdB, status: macdS },
+            { label: "RS Rating", value: rs == null ? "--" : String(Math.round(rs)), band: rsB, status: rsS },
+            { label: "Mansfield RS", value: tx.mans == null ? "--" : tx.mans.toFixed(2), band: mB, status: mS },
+            { label: "Volume vs 20D avg", value: rv == null ? "--" : `${rv.toFixed(2)}x`, band: rvB, status: rvS },
+            { label: "Up / down volume", value: acc == null ? "--" : `${acc.toFixed(2)}x`, band: aB, status: aS },
+            { label: "Vs 50-DMA", value: ex == null ? "--" : sgn(ex, 1), band: eB, status: eS },
+            { label: "From 52W high", value: fh == null ? "--" : fh >= -0.05 ? "At high" : `${fh.toFixed(1)}%`, band: hB, status: hS },
+            { label: "Avg daily move", value: am == null ? "--" : `${am.toFixed(1)}%`, band: vB, status: null },
+        ];
+    })() : [];
+
+    return (
+        <div className="ptd-root" style={{ flex: 1, minHeight: 0, overflowY: "auto", background: D.bg, fontFamily: SANS, color: D.text }}>
+            <style>{css}</style>
+
+            {/* ══ HERO — always dark, even in light mode ═══════════════════════ */}
+            <div style={{ background: "linear-gradient(135deg, #0a1120 0%, #101c33 55%, #0d2433 100%)", color: "#fff" }}>
+                <div style={{ maxWidth: 1280, margin: "0 auto", padding: isPhone ? "26px 16px 26px" : "36px 28px 32px" }}>
+                    <div className="ptd-hero-top">
+                        <div style={{ minWidth: 0 }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
+                                <span style={{ fontFamily: MONO, fontSize: 11.5, fontWeight: 600, letterSpacing: ".06em", padding: "4px 10px", borderRadius: 6, background: "rgba(255,255,255,0.10)" }}>NSE · {nseCode || symbol}</span>
+                                {raw?.sector && <span style={{ fontSize: 12, color: "rgba(255,255,255,0.70)" }}>{raw.sector}</span>}
+                            </div>
+                            <h1 style={{ margin: 0, fontSize: isPhone ? 26 : 36, fontWeight: 600, letterSpacing: "-0.03em", lineHeight: 1.12 }}>{raw?.name || symbol}</h1>
+                            <div style={{ display: "flex", alignItems: "baseline", gap: 14, flexWrap: "wrap", marginTop: 16 }}>
+                                <span style={{ fontFamily: MONO, fontSize: isPhone ? 32 : 42, fontWeight: 600, letterSpacing: "-0.03em", lineHeight: 1 }}>{inr(price?.cur)}</span>
+                                {price?.dayChg != null && <span style={{ fontFamily: MONO, fontSize: 15, fontWeight: 600, color: chgCol(price.dayChg) }}>{price.dayChg >= 0 ? "▲" : "▼"} {Math.abs(price.dayChg).toFixed(2)}% today</span>}
+                                {price?.ret1y != null && <span style={{ fontFamily: MONO, fontSize: 13, color: chgCol(price.ret1y) }}>{sgn(price.ret1y)} <span style={{ color: "rgba(255,255,255,0.5)" }}>1Y</span></span>}
+                            </div>
+                            <div style={{ fontSize: 12.5, color: "rgba(255,255,255,0.6)", marginTop: 8 }}>
+                                {n(raw?.market_cap_cr) != null && <>Market cap <span style={{ fontFamily: MONO, color: "rgba(255,255,255,0.9)" }}>₹{Math.round(raw.market_cap_cr).toLocaleString("en-IN")} Cr</span></>}
+                            </div>
+                            {stand.length > 0 && (
+                                <div style={{ marginTop: 18 }}>
+                                    <div style={{ fontSize: 10.5, fontWeight: 600, letterSpacing: ".14em", textTransform: "uppercase", color: "rgba(255,255,255,0.5)", marginBottom: 8 }}>What stands out</div>
+                                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                                        {stand.map(s => (
+                                            <span key={s.tag} style={{
+                                                display: "inline-flex", alignItems: "center", gap: 6, padding: "5px 11px", borderRadius: 999, fontSize: 12, fontWeight: 600,
+                                                color: s.tone === "pos" ? HP : HN, background: withAlpha(s.tone === "pos" ? HP : HN, 0.13), border: `1px solid ${withAlpha(s.tone === "pos" ? HP : HN, 0.3)}`,
+                                            }}>{s.tone === "pos" ? "✓" : "!"} {s.tag}</span>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
                         </div>
-                        <div style={{ fontSize: isPhone ? 28 : 36, fontWeight: 900, color: D.text, letterSpacing: "-0.04em", lineHeight: 1.1, marginBottom: 4, fontFamily: "'DM Sans', sans-serif" }}>
-                            {raw?.name || symbol}
-                        </div>
-                        {raw?.sector && (
-                            <div style={{ fontSize: 13, color: D.subtext, marginTop: 4, fontFamily: "'DM Sans', sans-serif" }}>
-                                {raw.sector}
+
+                        {(insight?.overall != null || techInsight?.overall != null) && (
+                            <div style={{ display: "flex", gap: isPhone ? 20 : 30, flexDirection: isPhone ? "column" : "row", alignItems: isPhone ? "stretch" : "flex-start" }}>
+                                {insight?.overall != null && (
+                                    <HeroScore score={insight.overall} color={heroCol(insight.oStatus)} size={isPhone ? 96 : 116} label="Fundamental score" verdict={insight.verdict} isPhone={isPhone}>
+                                        {resScore != null && (
+                                            <button onClick={() => go("ptd-research")} style={{ marginTop: 8, cursor: "pointer", border: "1px solid rgba(255,255,255,0.18)", background: "transparent", color: "rgba(255,255,255,0.8)", fontSize: 11.5, padding: "4px 10px", borderRadius: 999 }}>
+                                                Research score <span style={{ fontFamily: MONO, fontWeight: 600, color: "#fff" }}>{resScore.toFixed(1)}/10</span>
+                                            </button>
+                                        )}
+                                    </HeroScore>
+                                )}
+                                {techInsight?.overall != null && (
+                                    <HeroScore score={techInsight.overall} color={heroCol(techInsight.oStatus)} size={isPhone ? 96 : 116} label="Technical score" verdict={techInsight.verdict} isPhone={isPhone}>
+                                        {techInsight.evaluated >= 5 && (
+                                            <button onClick={() => go("ptd-technicals")} style={{ marginTop: 8, cursor: "pointer", border: "1px solid rgba(255,255,255,0.18)", background: "transparent", color: "rgba(255,255,255,0.8)", fontSize: 11.5, padding: "4px 10px", borderRadius: 999 }}>
+                                                Trend template <span style={{ fontFamily: MONO, fontWeight: 600, color: "#fff" }}>{techInsight.met}/{techInsight.evaluated}</span>
+                                            </button>
+                                        )}
+                                    </HeroScore>
+                                )}
                             </div>
                         )}
                     </div>
-                    {/* Ticker + sector pills */}
-                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-start", paddingTop: 4 }}>
-                        <HeroPill label={symbol} D={D} />
-                        {raw?.sector && <HeroPill label={raw.sector} D={D} />}
-                    </div>
-                </div>
 
-                {/* Summary cards (4-up on desktop) */}
-                <div style={{ display: "grid", gridTemplateColumns: isPhone ? "1fr 1fr" : isTablet ? "repeat(2, 1fr)" : "repeat(4, 1fr)", gap: isPhone ? 10 : 14 }}>
-                    {heroSummary.map(item => (
-                        <div key={item.label}
-                            style={{
-                                padding: isPhone ? "14px 14px" : "18px 20px",
-                                borderRadius: 18,
-                                border: `1px solid ${D.panelBorder}`,
-                                background: isDark
-                                    ? `linear-gradient(135deg, ${withAlpha("#1e293b", 0.88)} 0%, ${withAlpha("#0f172a", 0.82)} 100%)`
-                                    : `linear-gradient(135deg, ${withAlpha("#ffffff", 0.97)} 0%, ${withAlpha("#f8fafc", 0.95)} 100%)`,
-                                boxShadow: D.shadowMd,
-                                transition: "all 0.22s cubic-bezier(0.4, 0, 0.2, 1)",
-                                cursor: "default", position: "relative", overflow: "hidden",
-                            }}
-                            onMouseEnter={e => { e.currentTarget.style.transform = "translateY(-4px)"; e.currentTarget.style.boxShadow = D.shadowLg; }}
-                            onMouseLeave={e => { e.currentTarget.style.transform = "translateY(0)"; e.currentTarget.style.boxShadow = D.shadowMd; }}
-                        >
-                            <div style={{ position: "absolute", inset: 1, borderRadius: 17, border: `1px solid ${isDark ? withAlpha("#ffffff", 0.06) : withAlpha("#ffffff", 0.75)}`, pointerEvents: "none" }} />
-                            <div style={{ position: "relative", zIndex: 1 }}>
-                                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
-                                    <div style={{ fontSize: 10, color: D.subtext, textTransform: "uppercase", letterSpacing: ".14em", fontWeight: 700, fontFamily: "'DM Sans', sans-serif", flex: 1 }}>
-                                        {item.label}
+                    {/* price context + KPI tiles */}
+                    <div className={`ptd-hero-lower${price?.hasHistory ? "" : " single"}`}>
+                        {price?.hasHistory && (
+                            <div style={{ ...heroCard, padding: "16px 18px 16px" }}>
+                                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, gap: 8, flexWrap: "wrap" }}>
+                                    <span style={{ fontSize: 10.5, fontWeight: 600, letterSpacing: ".14em", textTransform: "uppercase", color: "rgba(255,255,255,0.5)" }}>Price · last 12 months</span>
+                                    <span style={{ display: "flex", gap: 12, fontFamily: MONO, fontSize: 11.5 }}>
+                                        {[["3M", price.ret3m], ["6M", price.ret6m]].map(([l, v]) => v != null && <span key={l} style={{ color: chgCol(v) }}>{sgn(v)} <span style={{ color: "rgba(255,255,255,0.45)" }}>{l}</span></span>)}
+                                    </span>
+                                </div>
+                                <Spark values={price.series} labels={price.labels} color={chgCol(price.ret1y ?? 0)} height={74} fmtVal={v => inr(v)} />
+                                {price.pos != null && (
+                                    <div style={{ marginTop: 16 }}>
+                                        <div style={{ display: "flex", justifyContent: "space-between", fontFamily: MONO, fontSize: 11, color: "rgba(255,255,255,0.6)", marginBottom: 6 }}>
+                                            <span>{inr(price.lo, 0)}</span>
+                                            <span style={{ fontFamily: SANS, color: "rgba(255,255,255,0.45)" }}>52-week range{price.fromHigh != null && price.fromHigh < -0.05 ? ` · ${Math.abs(price.fromHigh).toFixed(1)}% below high` : price.fromHigh != null ? " · at 52-week high" : ""}</span>
+                                            <span>{inr(price.hi, 0)}</span>
+                                        </div>
+                                        <div style={{ position: "relative", height: 6, borderRadius: 3, background: "rgba(255,255,255,0.12)" }}>
+                                            <div style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: `${price.pos * 100}%`, borderRadius: 3, background: "linear-gradient(90deg, rgba(255,255,255,0.18), rgba(255,255,255,0.45))" }} />
+                                            <div style={{ position: "absolute", left: `${price.pos * 100}%`, top: "50%", width: 12, height: 12, borderRadius: "50%", background: "#fff", transform: "translate(-50%,-50%)", boxShadow: "0 0 0 3px rgba(255,255,255,0.25)" }} />
+                                        </div>
                                     </div>
-                                    <div style={{ fontSize: 18, opacity: 0.5, flexShrink: 0 }}>{item.icon}</div>
-                                </div>
-                                <div style={{ fontSize: isPhone ? 22 : 28, fontWeight: 900, color: item.color, letterSpacing: "-0.03em", fontFamily: "'DM Mono', monospace", textAlign: "left" }}>
-                                    {item.value}
-                                </div>
+                                )}
+                                {(price.above200 != null || price.golden != null) && (
+                                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 14 }}>
+                                        {price.above200 != null && <Chip color={price.above200 ? HP : HN}>{price.above200 ? "Above" : "Below"} 200-DMA ({sgn(price.vs200)})</Chip>}
+                                        {price.golden != null && <Chip color={price.golden ? HP : HA}>50-DMA {price.golden ? "above" : "below"} 200-DMA</Chip>}
+                                    </div>
+                                )}
                             </div>
-                        </div>
-                    ))}
-                </div>
+                        )}
+                        {insight && (
+                            <div className={`ptd-kpis${price?.hasHistory ? "" : " wide"}`}>
+                                {insight.kpis.map(k => (
+                                    <div key={k.label} style={{ ...heroCard, padding: "13px 14px", minWidth: 0 }}>
+                                        <div style={{ fontSize: 10.5, fontWeight: 600, letterSpacing: ".1em", textTransform: "uppercase", color: "rgba(255,255,255,0.55)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{k.label}</div>
+                                        <div style={{ fontFamily: MONO, fontSize: 21, fontWeight: 600, margin: "6px 0 6px", letterSpacing: "-0.02em" }}>{k.value}</div>
+                                        <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, color: "rgba(255,255,255,0.55)" }}>
+                                            <span style={{ width: 7, height: 7, borderRadius: "50%", background: heroCol(k.status), flexShrink: 0 }} />
+                                            <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{k.hint}</span>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
                 </div>
             </div>
 
-            {/* ── MAIN CONTENT ──────────────────────────────────── */}
-            <div style={{ padding: isPhone ? "16px 12px 32px" : "24px 24px 48px", maxWidth: 1400, margin: "0 auto" }}>
+            {/* ══ STICKY SECTION NAV ═══════════════════════════════════════════ */}
+            <div style={{ position: "sticky", top: 0, zIndex: 20, background: D.bg, borderBottom: `1px solid ${D.border}` }}>
+                <div style={{ maxWidth: 1280, margin: "0 auto", padding: isPhone ? "8px 12px" : "10px 24px", display: "flex", gap: 6, overflowX: "auto", scrollbarWidth: "none" }}>
+                    {navItems.map(s => (
+                        <button key={s.id} onClick={() => go(s.id)}
+                            style={{ border: "none", cursor: "pointer", background: "transparent", color: D.subtext, fontSize: 13, fontWeight: 500, padding: "7px 14px", borderRadius: 999, whiteSpace: "nowrap", transition: "background .12s, color .12s" }}
+                            onMouseEnter={e => { e.currentTarget.style.background = D.hover; e.currentTarget.style.color = D.text; }}
+                            onMouseLeave={e => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.color = D.subtext; }}>
+                            {s.label}
+                        </button>
+                    ))}
+                </div>
+            </div>
 
-                {/* Partial data notice */}
+            <div style={{ maxWidth: 1280, margin: "0 auto", padding: isPhone ? "16px 12px 40px" : "22px 24px 56px", display: "flex", flexDirection: "column", gap: 16 }}>
+
                 {error && raw && (
-                    <div style={{
-                        marginBottom: 16, padding: "11px 14px", borderRadius: 12,
-                        border: `1px solid ${withAlpha(D.neg, 0.20)}`,
-                        background: D.negSoft, color: D.subtext,
-                        fontSize: 12, fontFamily: "'DM Sans', sans-serif",
-                        display: "flex", alignItems: "center", gap: 8,
-                    }}>
-                        <span>⚠️</span>
-                        <span>Partial data: {error}</span>
+                    <div style={{ padding: "11px 14px", borderRadius: 12, border: `1px solid ${withAlpha(C.rose, 0.25)}`, background: withAlpha(C.rose, 0.08), color: D.subtext, fontSize: 12.5 }}>
+                        Partial data: {error}
                     </div>
                 )}
 
-                {/* Group tab navigation (all viewports) */}
-                <GroupTabBar groups={premiumTabs} activeIdx={activeGroupIdx} onSelect={setActiveGroupIdx} D={D} isPhone={isPhone} />
-
-                <SectionCard key={activeGroup.title} D={D}>
-                    <CardHeader
-                        D={D}
-                        kicker="Analytics"
-                        title={activeGroup.title}
-                        subtitle={activeGroup.subtitle}
-                    />
-                    <div style={{ display: "grid", gridTemplateColumns: `repeat(${cardCols}, minmax(0, 1fr))`, gap: isPhone ? 10 : 16 }}>
-                        {activeGroup.cards.map(card => (
-                            <MetricCard key={card.title} D={D} {...card} />
-                        ))}
+                {/* ── SNAPSHOT: scorecard + signals ── */}
+                {insight && (
+                    <div className="ptd-snap" id="ptd-snapshot" style={{ scrollMarginTop: 64 }}>
+                        <Card D={D}>
+                            <CardTitle D={D} kicker="Scorecard" title="How the business scores"
+                                sub="Five pillars, each scored 0–100 from reported numbers. Markers show the 45 and 70 cut-offs."
+                                right={insight.overall != null && <span style={{ fontFamily: MONO, fontSize: 22, fontWeight: 600, color: statusColor(C, insight.oStatus) }}>{Math.round(insight.overall)}</span>} />
+                            <div style={{ borderTop: `1px solid ${D.border}` }}>
+                                {insight.pillars.map(p => <PillarRow key={p.key} pillar={p} C={C} D={D} />)}
+                            </div>
+                        </Card>
+                        <Card D={D}>
+                            <CardTitle D={D} kicker="Signals" title="What the numbers are saying" sub="Rule-based checks on growth, returns, debt, cash flow, valuation and ownership." />
+                            <div className="ptd-signals">
+                                <div>
+                                    <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: ".12em", textTransform: "uppercase", color: C.green, paddingBottom: 6, borderBottom: `1px solid ${D.border}` }}>Working in its favour</div>
+                                    {insight.strengths.length
+                                        ? insight.strengths.slice(0, 5).map(s => <SignalItem key={s.tag + s.title} s={s} C={C} D={D} />)
+                                        : <div style={{ padding: "14px 0", fontSize: 12.5, color: D.muted }}>No standout strengths flagged.</div>}
+                                </div>
+                                <div>
+                                    <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: ".12em", textTransform: "uppercase", color: C.rose, paddingBottom: 6, borderBottom: `1px solid ${D.border}` }}>Worth watching</div>
+                                    {insight.watch.length
+                                        ? insight.watch.slice(0, 5).map(s => <SignalItem key={s.tag + s.title} s={s} C={C} D={D} />)
+                                        : <div style={{ padding: "14px 0", fontSize: 12.5, color: D.muted }}>No red flags raised by the automated checks.</div>}
+                                </div>
+                            </div>
+                        </Card>
                     </div>
-                </SectionCard>
+                )}
 
-                {/* ── BUSINESS ANALYSIS CARD ────────────────────── */}
-                <BusinessAnalysisCard analysis={analysis} D={D} C={C} isPhone={isPhone} />
+                {/* ── TECHNICALS ── */}
+                <div id="ptd-technicals" style={{ scrollMarginTop: 64, display: "flex", flexDirection: "column", gap: 16 }}>
+                    {!techInsight && techStatus === "loading" && (
+                        <div className="ptd-snap">
+                            <Card D={D}><div style={{ height: 300, borderRadius: 12, background: D.soft, animation: "ptdPulse 1.4s ease-in-out infinite" }} /></Card>
+                            <Card D={D}><div style={{ height: 300, borderRadius: 12, background: D.soft, animation: "ptdPulse 1.4s ease-in-out infinite" }} /></Card>
+                        </div>
+                    )}
+                    {!techInsight && techStatus !== "loading" && (
+                        <Card D={D}>
+                            <CardTitle D={D} kicker="Technicals" title="Technical overview" sub="Trend, momentum, relative strength and volume from daily price history." />
+                            <div style={{ padding: "14px 0 6px", color: D.muted, fontSize: 13 }}>{techStatus === "error" ? "Technical data couldn't be loaded right now. Please try again shortly." : "Technical data isn't available for this stock yet."}</div>
+                        </Card>
+                    )}
+                    {techInsight && (
+                        <>
+                            <div className="ptd-snap">
+                                <Card D={D}>
+                                    <CardTitle D={D} kicker="Technical scorecard" title="How the chart scores"
+                                        sub="Five pillars, each scored 0–100 from price, volume and relative strength. Markers show the 45 and 70 cut-offs."
+                                        right={techInsight.overall != null && <span style={{ fontFamily: MONO, fontSize: 22, fontWeight: 600, color: statusColor(C, techInsight.oStatus) }}>{Math.round(techInsight.overall)}</span>} />
+                                    <div style={{ borderTop: `1px solid ${D.border}` }}>
+                                        {techInsight.pillars.map(p => <PillarRow key={p.key} pillar={p} C={C} D={D} />)}
+                                    </div>
+                                </Card>
+                                <Card D={D}>
+                                    <CardTitle D={D} kicker="Technical signals" title="What the chart is saying" sub="Rule-based checks on trend, momentum, relative strength, volume and live TechLens screens." />
+                                    <div className="ptd-signals">
+                                        <div>
+                                            <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: ".12em", textTransform: "uppercase", color: C.green, paddingBottom: 6, borderBottom: `1px solid ${D.border}` }}>Working in its favour</div>
+                                            {techInsight.strengths.length
+                                                ? techInsight.strengths.slice(0, 5).map(s => <SignalItem key={s.tag + s.title} s={s} C={C} D={D} />)
+                                                : <div style={{ padding: "14px 0", fontSize: 12.5, color: D.muted }}>No standout technical strengths flagged.</div>}
+                                        </div>
+                                        <div>
+                                            <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: ".12em", textTransform: "uppercase", color: C.rose, paddingBottom: 6, borderBottom: `1px solid ${D.border}` }}>Worth watching</div>
+                                            {techInsight.watch.length
+                                                ? techInsight.watch.slice(0, 5).map(s => <SignalItem key={s.tag + s.title} s={s} C={C} D={D} />)
+                                                : <div style={{ padding: "14px 0", fontSize: 12.5, color: D.muted }}>No technical red flags raised by the automated checks.</div>}
+                                        </div>
+                                    </div>
+                                </Card>
+                            </div>
+
+                            <div className="ptd-valown">
+                                <Card D={D}>
+                                    <CardTitle D={D} kicker="Trend" title="Price vs moving averages" sub="Last 12 months, split-adjusted closes. Circles mark 50/200-DMA crossovers."
+                                        right={techInsight.vs200 != null && <Chip color={techInsight.vs200 >= 0 ? C.green : C.rose}>{sgn(techInsight.vs200, 1)} vs 200-DMA</Chip>} />
+                                    {maChart
+                                        ? <PriceMAChart key={symbol} labels={maChart.labels} price={maChart.price} s50={maChart.s50} s200={maChart.s200} crosses={maChart.crosses} D={D} C={C} />
+                                        : <div style={{ height: 200, display: "flex", alignItems: "center", justifyContent: "center", color: D.muted, fontSize: 12 }}>Not enough history</div>}
+                                    <div className="ptd-maladder">
+                                        {[["20-DMA", techInsight.ti.sma[20]], ["50-DMA", techInsight.ti.sma[50]], ["150-DMA", techInsight.ti.sma[150]], ["200-DMA", techInsight.ti.sma[200]]].map(([lb, v]) => {
+                                            const d = v != null ? growth(techInsight.ti.price, v, 1) : null;
+                                            const col = d == null ? D.muted : d >= 0 ? C.green : C.rose;
+                                            return (
+                                                <div key={lb} style={{ padding: "12px 14px", borderRadius: 12, background: D.soft, border: `1px solid ${D.border}`, minWidth: 0 }}>
+                                                    <div style={{ fontSize: 10.5, fontWeight: 600, letterSpacing: ".12em", textTransform: "uppercase", color: D.muted }}>{lb}</div>
+                                                    <div style={{ fontFamily: MONO, fontSize: 17, fontWeight: 600, margin: "5px 0 3px", letterSpacing: "-0.02em" }}>{v == null ? "--" : inr(v, 0)}</div>
+                                                    <div style={{ fontFamily: MONO, fontSize: 11.5, fontWeight: 600, color: col }}>{d == null ? "n/a" : `Price ${sgn(d, 1)}`}</div>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                </Card>
+                                <Card D={D}>
+                                    <CardTitle D={D} kicker="Trend template" title="Is it in a confirmed uptrend?" sub="Eight conditions that together describe a healthy Stage 2 advance."
+                                        right={techInsight.evaluated >= 5 && <Chip color={techInsight.met >= techInsight.evaluated - 1 ? C.green : techInsight.met >= 5 ? C.amber : C.rose}>{techInsight.met} of {techInsight.evaluated}</Chip>} />
+                                    <div style={{ borderTop: `1px solid ${D.border}` }}>
+                                        {techInsight.tmpl.map(t => <TemplateRow key={t.key} item={t} C={C} D={D} />)}
+                                    </div>
+                                    {(techInsight.stageLabel || techInsight.mans != null) && (
+                                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 14 }}>
+                                            {techInsight.stageLabel && <Chip color={techInsight.stage === 2 ? C.green : techInsight.stage === 4 ? C.rose : C.amber}>Weinstein: {techInsight.stageLabel}</Chip>}
+                                            {techInsight.mans != null && <Chip color={techInsight.mans > 0 ? C.green : C.rose}>Mansfield RS {techInsight.mans.toFixed(2)}</Chip>}
+                                        </div>
+                                    )}
+                                    {techInsight.evaluated < 8 && (
+                                        <div style={{ fontSize: 11.5, color: D.muted, marginTop: 10, lineHeight: 1.5 }}>
+                                            {8 - techInsight.evaluated} of 8 conditions can't be checked because the data isn't available for this stock.
+                                        </div>
+                                    )}
+                                </Card>
+                            </div>
+
+                            <Card D={D}>
+                                <CardTitle D={D} kicker="Momentum, strength and volume" title="Latest technical readings"
+                                    sub="Bands are general rules of thumb and are not adjusted for the stock's sector or volatility." />
+                                <div className="ptd-tiles">
+                                    {techTiles.map(t => <Tile key={t.label} label={t.label} value={t.value} band={t.band} status={t.status} C={C} D={D} />)}
+                                </div>
+                            </Card>
+
+                            <Card D={D}>
+                                <CardTitle D={D} kicker="TechLens screens" title="Where it shows up"
+                                    sub={`Live matches across the ${SCREEN_DEFS.length} technical screens in TechLens, Screens. Groups mirror that tab.`}
+                                    right={foot && <Chip color={foot.done && foot.ids.length ? C.blue : D.muted}>{foot.done ? `${foot.ids.length} active` : `Checking ${foot.checked}/${SCREEN_DEFS.length}`}</Chip>} />
+                                <div style={{ borderTop: `1px solid ${D.border}` }}>
+                                    {SCREEN_GROUPS.map(g => {
+                                        const defs = SCREEN_DEFS.filter(s => s.group === g.key);
+                                        return <FootprintRow key={g.key} group={g} hits={defs.filter(s => footIds.has(s.id))} total={defs.length} color={C[g.colorKey]} D={D} />;
+                                    })}
+                                </div>
+                                {foot?.done && foot.ids.length === 0 && (
+                                    <div style={{ fontSize: 12.5, color: D.muted, marginTop: 12, lineHeight: 1.5 }}>Not flagged by any screen today. That is common, since most stocks don't meet any one set of criteria on a given day.</div>
+                                )}
+                            </Card>
+                        </>
+                    )}
+                </div>
+
+                {/* ── TRENDS ── */}
+                <div id="ptd-trends" style={{ scrollMarginTop: 64, display: "flex", flexDirection: "column", gap: 16 }}>
+                    {quarter && qItems.length > 0 && (
+                        <Card D={D}>
+                            <CardTitle D={D} kicker="Latest quarter" title={`Results for ${quarter.label}`}
+                                sub={quarter.prevLabel ? `Compared with the same quarter a year ago (${quarter.prevLabel}).` : "No year-ago quarter available for comparison."} />
+                            <div className="ptd-qstrip">
+                                {qItems.map(q => (
+                                    <div key={q.label} style={{ padding: "14px 16px", borderRadius: 12, background: D.soft, border: `1px solid ${D.border}`, minWidth: 0 }}>
+                                        <div style={{ fontSize: 10.5, fontWeight: 600, letterSpacing: ".12em", textTransform: "uppercase", color: D.muted }}>{q.label}</div>
+                                        <div style={{ fontFamily: MONO, fontSize: 21, fontWeight: 600, margin: "6px 0 4px", letterSpacing: "-0.02em" }}>{q.value}</div>
+                                        <div style={{ fontFamily: MONO, fontSize: 12, fontWeight: 600, color: q.d == null ? D.muted : q.d >= 0 ? C.green : C.rose }}>{q.txt || "—"}</div>
+                                    </div>
+                                ))}
+                            </div>
+                        </Card>
+                    )}
+                    {incAnn.length >= 2 ? (
+                        <div className="ptd-charts">
+                            <Card D={D}>
+                                <CardTitle D={D} kicker="Growth" title="Revenue & net profit" sub="₹ Cr, financial years"
+                                    right={trend.revCagr != null && <Chip color={trend.revCagr >= 0 ? C.green : C.rose}>Sales {sgn(trend.revCagr)} CAGR</Chip>} />
+                                <GroupedBars labels={trend.labels} D={D} series={[{ name: "Revenue", color: C.blue, values: trend.rev }, { name: "Net profit", color: C.green, values: trend.pat }]} />
+                                {trend.patCagr != null && <div style={{ fontSize: 12.5, color: D.subtext, marginTop: 10 }}>Net profit {trend.k}Y CAGR <span style={{ fontFamily: MONO, fontWeight: 600, color: trend.patCagr >= 0 ? C.green : C.rose }}>{sgn(trend.patCagr)}</span></div>}
+                            </Card>
+                            <Card D={D}>
+                                <CardTitle D={D} kicker="Profitability" title="Margin trend" sub="% of revenue"
+                                    right={trend.ebitdaDelta != null && <Chip color={trend.ebitdaDelta >= 0 ? C.green : C.rose}>EBITDA {sgn(trend.ebitdaDelta, 1, "pp")}</Chip>} />
+                                <MultiLine labels={trend.mLabels} D={D} series={[
+                                    { name: "Gross", color: C.green, values: trend.gpm },
+                                    { name: "EBITDA", color: C.blue, values: trend.ebitdaM },
+                                    { name: "Net", color: C.rose, values: trend.patM },
+                                ].filter(s => s.values.some(v => v != null))} />
+                                {trend.ebitdaDelta != null && <div style={{ fontSize: 12.5, color: D.subtext, marginTop: 10 }}>EBITDA margin change over {trend.mk}Y</div>}
+                            </Card>
+                            <Card D={D}>
+                                <CardTitle D={D} kicker="Cash quality" title="Cash flow vs profit" sub="₹ Cr, financial years"
+                                    right={trend.cfoPatAvg != null && <Chip color={trend.cfoPatAvg >= 0.9 ? C.green : trend.cfoPatAvg >= 0.7 ? C.amber : C.rose}>CFO/PAT {trend.cfoPatAvg.toFixed(2)}x</Chip>} />
+                                {trend.cfLabels.length ? (
+                                    <GroupedBars labels={trend.cfLabels} D={D} series={[
+                                        { name: "Operating CF", color: C.green, values: trend.cfo },
+                                        { name: "Net profit", color: C.blue, values: trend.cpat },
+                                        { name: "Free CF", color: C.amber, values: trend.fcf },
+                                    ]} />
+                                ) : <div style={{ height: 190, display: "flex", alignItems: "center", justifyContent: "center", color: D.muted, fontSize: 12 }}>No cash flow data</div>}
+                                {trend.cfoPatAvg != null && <div style={{ fontSize: 12.5, color: D.subtext, marginTop: 10 }}>Operating cash flow covered net profit {trend.cfoPatAvg.toFixed(2)}x on average over {trend.cfN} year{trend.cfN > 1 ? "s" : ""}.</div>}
+                            </Card>
+                        </div>
+                    ) : (
+                        <Card D={D}><div style={{ padding: 20, textAlign: "center", color: D.muted, fontSize: 13 }}>Annual financial history isn't available for this stock yet.</div></Card>
+                    )}
+                </div>
+
+                {/* ── VALUATION + OWNERSHIP ── */}
+                <div className="ptd-valown" id="ptd-valuation" style={{ scrollMarginTop: 64 }}>
+                    <Card D={D}>
+                        <CardTitle D={D} kicker="Valuation" title="What you're paying" sub="Bands are absolute, not sector-adjusted. Always compare with peers in the same industry."
+                            right={<button onClick={() => go("ptd-peers")} className="ptd-peer-pill" data-on="1">Compare with peers →</button>} />
+                        <div className="ptd-tiles">
+                            {tiles.map(t => <Tile key={t.label} label={t.label} value={t.value} band={t.band} status={t.status} C={C} D={D} />)}
+                        </div>
+                    </Card>
+                    <Card D={D}>
+                        <CardTitle D={D} kicker="Ownership" title="Who holds the stock" sub="Latest shareholding pattern and change over the past year." />
+                        {own ? <OwnershipBlock own={own} C={C} D={D} /> : <div style={{ padding: "24px 0", color: D.muted, fontSize: 13 }}>Shareholding data isn't available yet.</div>}
+                    </Card>
+                </div>
+
+                {/* ── P2P ANALYSIS (lazy: fetched when scrolled near) ── */}
+                <PeerSection key={`peers-${symbol}`} symbol={symbol} D={D} C={C} onSelectTicker={onSelectTicker} />
+
+                {/* ── RATIO DEEP-DIVE ── */}
+                <Card D={D} id="ptd-ratios">
+                    <CardTitle D={D} kicker="Deep dive" title="All ratios" sub="Financial-year history plus the latest TTM reading, each shown in the chart that suits it. Dashed lines mark benchmarks; arrows show change vs the previous period (green = improving)." />
+                    <div style={{ display: "flex", gap: 6, overflowX: "auto", scrollbarWidth: "none", paddingBottom: 12, marginBottom: 4 }}>
+                        {premiumTabs.map((g, i) => {
+                            const on = i === activeGroupIdx;
+                            return (
+                                <button key={g.id} onClick={() => setActiveGroupIdx(i)} style={{
+                                    flexShrink: 0, cursor: "pointer", padding: "7px 14px", borderRadius: 999, fontSize: 12.5, fontWeight: on ? 600 : 500, whiteSpace: "nowrap",
+                                    border: `1px solid ${on ? withAlpha(D.accent, 0.45) : D.border}`, background: on ? withAlpha(D.accent, 0.12) : "transparent", color: on ? D.accent : D.subtext, transition: "all .12s",
+                                }}>{g.shortTitle || g.title}</button>
+                            );
+                        })}
+                    </div>
+                    <div style={{ fontSize: 12.5, color: D.subtext, margin: "4px 0 14px" }}>{activeGroup.subtitle}</div>
+                    <div key={activeGroup.id} className="ptd-ratio-grid" style={{ animation: "ptdFadeIn .25s ease both" }}>
+                        {activeGroup.cards.map(card => <RatioCard key={card.title} card={card} C={C} D={D} />)}
+                    </div>
+                </Card>
+
+                {/* ── RESEARCH ── */}
+                <ResearchCard analysis={analysis} D={D} C={C} />
+
+                {/* ── ANNOUNCEMENTS (lazy: fetched when scrolled near) ── */}
+                <AnnouncementsSection key={nseCode || symbol} symbol={nseCode || symbol} company={raw?.name} D={D} C={C} />
+
+                <div style={{ fontSize: 11.5, color: D.muted, lineHeight: 1.6, padding: "4px 4px 0" }}>
+                    Scores and signals are generated automatically from reported financials and end-of-day, split-adjusted prices using fixed thresholds that are not adjusted for sector or business model. Technical readings describe past price behaviour and do not predict future moves. They are for information only and are not investment advice. TradeEdge is not SEBI registered.
+                </div>
             </div>
-
-            {/* ── GLOBAL STYLES ─────────────────────────────────── */}
-            <style>{`
-                * { box-sizing: border-box; }
-
-                @keyframes ptdSpin {
-                    to { transform: rotate(360deg); }
-                }
-                @keyframes ptdPulse {
-                    0%, 100% { opacity: 0.45; }
-                    50%       { opacity: 0.18; }
-                }
-                @keyframes ptdFadeIn {
-                    from { opacity: 0; transform: translateY(6px); }
-                    to   { opacity: 1; transform: translateY(0); }
-                }
-
-                /* Scrollbar styling (matches WatchlistDashboard) */
-                ::-webkit-scrollbar { height: 8px; width: 8px; }
-                ::-webkit-scrollbar-thumb { background: ${withAlpha(D.muted, 0.30)}; border-radius: 999px; }
-                ::-webkit-scrollbar-track { background: transparent; }
-
-                button { outline: none; }
-                button:focus-visible { box-shadow: 0 0 0 3px ${D.ring}; }
-            `}</style>
         </div>
     );
 }

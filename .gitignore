@@ -26,3 +26,10 @@ dist-ssr
 .env
 .vercel
 .env*
+
+.env
+.env.*
+!.env.example
+*.json
+service-account*.json
+credentials/

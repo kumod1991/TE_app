@@ -1,8 +1,10 @@
 // ============================================================
 //  WatchlistDashboard.jsx  — v7  (Institutional Redesign)
 //
+//  v8 — premium pass: one type scale (FS/FM), responsive table columns,
+//  KPI strip, shared detail header, SVG icon set, scoped stylesheet.
 //  ⚡ DESIGN SYSTEM: strict T.* token-only usage
-//  📐 LAYOUT: Sidebar 220px | Table flex | Detail 320px
+//  📐 LAYOUT: Sidebar 248px | Table flex (responsive columns) | Detail 440px
 //  🏗 COMPONENTS:
 //     WatchlistSidebar · WatchlistTable · StockRow · DetailPanel
 //
@@ -20,8 +22,15 @@
 //     - Removed duplicate metrics, bright colors, thick borders
 // ============================================================
 
-import { useState, useEffect, useCallback, useMemo, useRef, memo } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef, memo } from "react";
 import { MansfieldRSChart, fetchMansfieldRSFromDB } from "./ChartPreviewPopover";
+import { OpenTickerContext } from "./StockDashboard";
+
+// ─── Type system ──────────────────────────────────────────────
+// One font stack for UI text and one for figures/tickers, used everywhere.
+const FS = "'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+const FM = "'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace";
+const NUM = { fontVariantNumeric: "tabular-nums" };
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY;
@@ -219,14 +228,14 @@ function WlMiniCandleChart({ candles, T, width = 280, height = 120 }) {
             {axisVals.map((v, i) => (
                 <text key={i} x={pad.l + W + 3} y={py(v) + 3.5}
                     fontSize="7.5" fill={T.subtext}
-                    fontFamily="'IBM Plex Mono',monospace"
+                    fontFamily={FM}
                     textAnchor="start" opacity="0.75">
                     {priceFmt(v)}
                 </text>
             ))}
             <text x={pad.l + 3} y={pad.t + H + 11}
                 fontSize="7" fill={T.subtext}
-                fontFamily="'IBM Plex Mono',monospace"
+                fontFamily={FM}
                 textAnchor="start" opacity="0.55">
                 {candles.length}W · 10WMA
             </text>
@@ -253,13 +262,13 @@ function WlMiniCandleChart({ candles, T, width = 280, height = 120 }) {
             )}
             <text x={pad.l + W + 3} y={volTop + 5}
                 fontSize="7" fill={T.subtext}
-                fontFamily="'IBM Plex Mono',monospace"
+                fontFamily={FM}
                 textAnchor="start" opacity="0.65">
                 {volFmt(vMax)}
             </text>
             <text x={pad.l + 3} y={volTop + volInnerH - 1}
                 fontSize="7" fill={T.subtext}
-                fontFamily="'IBM Plex Mono',monospace"
+                fontFamily={FM}
                 textAnchor="start" opacity="0.5">
                 VOL · 20W avg
             </text>
@@ -381,13 +390,13 @@ function WlCandleSection({ ticker, T, width }) {
     return (
         <div style={{
             background: T.card, border: `1px solid ${T.border}`, borderRadius: 12,
-            padding: "12px 12px 10px", overflow: "hidden", width: "100%",
+            padding: "13px 14px 11px", overflow: "hidden", width: "100%",
             boxSizing: "border-box", boxShadow: T.shadow || "none",
             flexShrink: 0,
         }}>
             <div style={{
-                fontSize: 10, color: T.subtext, fontWeight: 700, textTransform: "uppercase",
-                letterSpacing: "0.11em", marginBottom: 9, opacity: 0.62, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif"
+                fontSize: 11, color: T.muted ?? T.subtext, fontWeight: 600, textTransform: "uppercase",
+                letterSpacing: "0.08em", marginBottom: 10, fontFamily: FS
             }}>
                 Weekly Chart · 52W
             </div>
@@ -403,7 +412,7 @@ function WlCandleSection({ ticker, T, width }) {
                             borderTopColor: T.green, borderRadius: "50%",
                             animation: "wlChartSpin 0.7s linear infinite"
                         }} />
-                        <span style={{ fontSize: 10, color: T.subtext }}>Loading chart</span>
+                        <span style={{ fontSize: 11, color: T.subtext }}>Loading chart</span>
                     </div>
                 ) : hasChart ? (
                     <WlMiniCandleChart candles={candles} T={T} width={Math.max(150, measuredWidth)} height={110} />
@@ -464,15 +473,15 @@ function WlRsLineSection({ ticker, T, width }) {
     return (
         <div style={{
             background: T.card, border: `1px solid ${T.border}`, borderRadius: 12,
-            padding: "12px 12px 10px", overflow: "hidden", width: "100%",
+            padding: "13px 14px 11px", overflow: "hidden", width: "100%",
             boxSizing: "border-box", boxShadow: T.shadow || "none",
             flexShrink: 0,
         }}>
             <div style={{
-                fontSize: 10, color: T.subtext, fontWeight: 700, textTransform: "uppercase",
-                letterSpacing: "0.11em", marginBottom: 9, opacity: 0.62, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif"
+                fontSize: 11, color: T.muted ?? T.subtext, fontWeight: 600, textTransform: "uppercase",
+                letterSpacing: "0.08em", marginBottom: 10, fontFamily: FS
             }}>
-                RS Line 
+                RS Line · Mansfield
             </div>
             <div ref={innerRef} style={{ width: "100%" }}>
                 {loading ? (
@@ -485,7 +494,7 @@ function WlRsLineSection({ ticker, T, width }) {
                             borderTopColor: T.green, borderRadius: "50%",
                             animation: "wlChartSpin 0.7s linear infinite"
                         }} />
-                        <span style={{ fontSize: 10, color: T.subtext }}>Loading RS line</span>
+                        <span style={{ fontSize: 11, color: T.subtext }}>Loading RS line</span>
                     </div>
                 ) : hasChart ? (
                     <MansfieldRSChart series={series} T={T} width={Math.max(150, measuredWidth)} height={54} />
@@ -1175,35 +1184,35 @@ function CorpActionsCard({ T, caInfo, compact }) {
     if (!caInfo) return null; // still loading
     const { action, resultInfo } = caInfo;
     if (!action && !resultInfo) return null; // nothing on record for this ticker
-    const labelSize = compact ? 14 : 11.5;
+    const labelSize = compact ? 13 : 12;
     const titleSize = compact ? 10 : 10;
     const pad = compact ? "12px 16px 12px" : "12px 14px 12px";
-    const radius = compact ? 14 : 12;
+    const radius = 12;
     return (
         <div style={{
             background: T.card, border: `1px solid ${T.border}`, borderRadius: radius,
             padding: pad, boxShadow: T.shadow || "none", flexShrink: 0,
         }}>
-            <div style={{ fontSize: titleSize, color: T.subtext, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.12em", marginBottom: 8, opacity: 0.55, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif" }}>
+            <div style={{ fontSize: 11, color: T.muted ?? T.subtext, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 9, fontFamily: FS }}>
                 Corporate Actions
             </div>
             {action ? (
                 <div style={{ paddingBottom: 10, marginBottom: 10, borderBottom: `1px solid ${T.border}` }}>
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 5, gap: 8 }}>
                         <span style={{
-                            fontSize: compact ? 12 : 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 5, flexShrink: 0,
+                            fontSize: compact ? 12 : 11, fontWeight: 600, padding: "2px 8px", borderRadius: 6, flexShrink: 0,
                             color: CORP_ACTION_COLORS[action.action_type] || T.text,
                             background: `${CORP_ACTION_COLORS[action.action_type] || T.subtext}18`,
                             border: `1px solid ${CORP_ACTION_COLORS[action.action_type] || T.border}45`,
-                            fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", letterSpacing: "0.03em",
+                            fontFamily: FS, letterSpacing: "0.03em",
                         }}>
                             {CORP_ACTION_LABELS[action.action_type] || action.action_type}
                         </span>
-                        <span style={{ fontSize: compact ? 13 : 11, fontWeight: 600, color: T.subtext, fontFamily: "'IBM Plex Mono', monospace", whiteSpace: "nowrap" }}>
+                        <span style={{ fontSize: compact ? 13 : 11, fontWeight: 600, color: T.subtext, fontFamily: FM, whiteSpace: "nowrap" }}>
                             {fmtCaDate(action.ex_date)}{action.isUpcoming ? " · Upcoming" : ""}
                         </span>
                     </div>
-                    <div style={{ fontSize: labelSize, color: T.text, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", lineHeight: 1.4 }}>
+                    <div style={{ fontSize: labelSize, color: T.text, fontFamily: FS, lineHeight: 1.4 }}>
                         {action.raw_text}
                     </div>
                 </div>
@@ -1211,8 +1220,8 @@ function CorpActionsCard({ T, caInfo, compact }) {
                 <div style={{ fontSize: labelSize, color: T.subtext, opacity: 0.6, paddingBottom: 10 }}>No dividend/bonus/split on record</div>
             )}
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: compact ? "4px 0" : "2px 0" }}>
-                <span style={{ fontSize: labelSize, color: T.subtext, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", opacity: 0.7 }}>Result Date</span>
-                <span style={{ fontSize: labelSize, fontWeight: 700, color: T.text, fontFamily: "'IBM Plex Mono', monospace" }}>
+                <span style={{ fontSize: labelSize, color: T.subtext, fontFamily: FS, opacity: 0.7 }}>Result Date</span>
+                <span style={{ fontSize: labelSize, fontWeight: 600, color: T.text, fontFamily: FM }}>
                     {resultInfo ? `${fmtCaDate(resultInfo.date)}${resultInfo.isUpcoming ? " · Upcoming" : " · Reported"}` : "—"}
                 </span>
             </div>
@@ -1247,40 +1256,37 @@ const fmt = {
 // Thin uppercase section label — the only "chrome" a card gets.
 function TechLabel({ children, T, right }) {
     return (
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 7 }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 8 }}>
             <div style={{
-                fontSize: 10, color: T.subtext, fontWeight: 700, textTransform: "uppercase",
-                letterSpacing: "0.13em", opacity: 0.5, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
+                fontSize: 11, color: T.muted ?? T.subtext, fontWeight: 600, textTransform: "uppercase",
+                letterSpacing: "0.08em", fontFamily: FS,
             }}>{children}</div>
             {right}
         </div>
     );
 }
 
-// One metric line: label left, mono value right, optional small sub-label
-// (e.g. "+4.2% from"), optional colored value.
+// One metric line: label left, mono value right, optional small sub-label.
 function TechRow({ label, value, color, sub, T, last }) {
     return (
         <div style={{
-            display: "flex", justifyContent: "space-between", alignItems: "baseline",
-            padding: "6.5px 0", borderBottom: last ? "none" : `1px solid ${T.border}`,
+            display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10,
+            padding: "7px 0", borderBottom: last ? "none" : `1px solid ${T.border}`,
         }}>
-            <span style={{ fontSize: 11.5, color: T.subtext, opacity: 0.72, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif" }}>{label}</span>
-            <span style={{ display: "flex", alignItems: "baseline", gap: 6 }}>
-                {sub != null && <span style={{ fontSize: 10, fontFamily: "'IBM Plex Mono', monospace", color: color || T.subtext, opacity: 0.65 }}>{sub}</span>}
-                <span style={{ fontSize: 12, fontWeight: 700, color: color || T.text, fontFamily: "'IBM Plex Mono', monospace", letterSpacing: "0.01em" }}>{value}</span>
+            <span style={{ fontSize: 12, color: T.subtext, fontFamily: FS }}>{label}</span>
+            <span style={{ display: "flex", alignItems: "baseline", gap: 7 }}>
+                {sub != null && <span style={{ fontSize: 11.5, fontFamily: FM, color: color || T.subtext, opacity: 0.8, ...NUM }}>{sub}</span>}
+                <span style={{ fontSize: 12.5, fontWeight: 600, color: color || T.text, fontFamily: FM, ...NUM }}>{value}</span>
             </span>
         </div>
     );
 }
 
-// Card shell — identical footprint to the old ad-hoc section cards so the
-// rest of the layout (gaps, scroll behaviour) doesn't need to change.
 function TechCard({ title, T, children, right }) {
     return (
         <div style={{
             background: T.card, border: `1px solid ${T.border}`, borderRadius: 12,
-            padding: "12px 14px 5px", boxShadow: T.shadow || "none", flexShrink: 0,
+            padding: "13px 14px 6px", boxShadow: T.shadow || "none", flexShrink: 0,
         }}>
             <TechLabel T={T} right={right}>{title}</TechLabel>
             {children}
@@ -1342,8 +1348,8 @@ function TrendDot({ above, T }) {
 // period.desc), or null/undefined while loading / on no-data.
 function QuarterlyFinancialsCard({ rows, T }) {
     if (rows === undefined) return null; // not requested yet (no ticker)
-    const th = { padding: "0 4px 5px", fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", fontSize: 9, fontWeight: 700, color: T.subtext, opacity: 0.55, textTransform: "uppercase", letterSpacing: "0.06em", textAlign: "right", whiteSpace: "nowrap" };
-    const td = { padding: "6px 4px", fontFamily: "'IBM Plex Mono', monospace", fontSize: 11, textAlign: "right", whiteSpace: "nowrap" };
+    const th = { padding: "0 4px 5px", fontFamily: FS, fontSize: 10.5, fontWeight: 600, color: T.muted ?? T.subtext, textTransform: "uppercase", letterSpacing: "0.06em", textAlign: "right", whiteSpace: "nowrap" };
+    const td = { padding: "7px 4px", fontFamily: FM, fontSize: 12, textAlign: "right", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" };
     const gc = v => (v == null || isNaN(+v)) ? T.subtext : (+v >= 0 ? (T.green ?? "#22c55e") : (T.neg ?? "#e11d48"));
 
     return (
@@ -1423,14 +1429,6 @@ function TechnicalsDetail({ row, ind, T, resultInfo, qtrFin }) {
 
     return (
         <>
-            {/* Performance */}
-            <TechCard title="Performance" T={T}>
-                <TechRow T={T} label="3 Month" value={fmt.pct(row.ret_3m)} color={rc(row.ret_3m)} />
-                <TechRow T={T} label="6 Month" value={fmt.pct(row.ret_6m)} color={rc(row.ret_6m)} />
-                <TechRow T={T} label="12 Month" value={fmt.pct(row.ret_12m)} color={rc(row.ret_12m)} last={!resultInfo} />
-                {resultInfo && <TechRow T={T} label="Results Date" value={resultInfo.fullLabel} color={resultInfo.color || T.subtext} last />}
-            </TechCard>
-
             {/* Trend & Moving Averages */}
             <TechCard title="Trend & Moving Averages" T={T}>
                 {[["20 DMA", sma20], ["50 DMA", sma50], ["150 DMA", sma150], ["200 DMA", sma200]].map(([label, ma], i, arr) => (
@@ -1532,15 +1530,27 @@ function deriveRowScreens(row) {
 }
 
 // ─── Sparkline (mini) ─────────────────────────────────────────
-const Sparkline = memo(({ data, positive, width = 60, height = 24 }) => {
-    if (!data || data.length < 2) return <svg width={width} height={height} />;
-    const vals = data.map(d => +d.close);
+// Direction is taken from the series itself (first vs last close) unless `positive` is passed.
+const Sparkline = memo(({ data, positive, width = 60, height = 24, pos = "#22c55e", neg = "#f87171", fill = false, strokeWidth = 1.4, opacity = 1 }) => {
+    const vals = Array.isArray(data) ? data.map(d => +d.close).filter(v => isFinite(v)) : [];
+    if (vals.length < 2) return <svg width={width} height={height} aria-hidden="true" style={{ display: "block" }} />;
     const mn = Math.min(...vals), mx = Math.max(...vals), rng = mx - mn || 1;
-    const pts = vals.map((v, i) => `${(i / (vals.length - 1)) * width},${height - ((v - mn) / rng) * (height - 3) - 2}`).join(" ");
-    const color = positive ? "#22c55e" : "#f87171";
+    const up = positive ?? vals[vals.length - 1] >= vals[0];
+    const pts = vals.map((v, i) => `${((i / (vals.length - 1)) * width).toFixed(1)},${(height - ((v - mn) / rng) * (height - 4) - 2).toFixed(1)}`).join(" ");
+    const color = up ? pos : neg;
+    const gid = `wlsp-${up ? "u" : "d"}`;
     return (
-        <svg width={width} height={height} style={{ overflow: "visible", opacity: 0.6 }}>
-            <polyline points={pts} fill="none" stroke={color} strokeWidth={1.2} strokeLinejoin="round" strokeLinecap="round" />
+        <svg width={width} height={height} aria-hidden="true" style={{ overflow: "visible", opacity, display: "block" }}>
+            {fill && (
+                <defs>
+                    <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor={color} stopOpacity="0.2" />
+                        <stop offset="100%" stopColor={color} stopOpacity="0" />
+                    </linearGradient>
+                </defs>
+            )}
+            {fill && <polygon points={`0,${height} ${pts} ${width},${height}`} fill={`url(#${gid})`} />}
+            <polyline points={pts} fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinejoin="round" strokeLinecap="round" />
         </svg>
     );
 });
@@ -1574,7 +1584,7 @@ const StatusPills = memo(({ row, screenMembership, T }) => {
     const screens = screenMembership[row.ticker] || [];
     if (screens.includes("RS Leader") || screens.includes("RS Accel")) pills.push({ label: "RS Accelerating", title: "RS Leader or Accelerating" });
     const pillStyle = {
-        fontSize: "10px", padding: "2px 5px", borderRadius: "3px",
+        fontSize: "11px", padding: "2px 5px", borderRadius: "6px",
         border: `1px solid ${T.border}`, color: T.subtext,
         background: "transparent", cursor: "default", whiteSpace: "nowrap",
         letterSpacing: "0.03em", fontWeight: 500,
@@ -1591,25 +1601,37 @@ const StatusPills = memo(({ row, screenMembership, T }) => {
 // ─── Return Color (uses T tokens) ─────────────────────────────
 const retColor = (v, T) => v == null ? T.subtext : +v >= 0 ? T.pos : T.neg;
 
-// ─── Skeleton Row ─────────────────────────────────────────────
-const SkeletonRow = ({ T }) => (
-    <div style={{ padding: "12px 14px", borderBottom: `1px solid ${T.border}` }}>
-        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
-            <div style={{ width: 90, height: 13, borderRadius: 3, background: T.border, opacity: 0.5 }} />
-            <div style={{ width: 70, height: 13, borderRadius: 3, background: T.border, opacity: 0.5 }} />
+// ─── Skeletons ────────────────────────────────────────────────
+const wlShimmer = T => ({
+    borderRadius: 6,
+    background: `linear-gradient(90deg, ${T.mutedFill ?? T.border} 25%, ${T.hover} 50%, ${T.mutedFill ?? T.border} 75%)`,
+    backgroundSize: "200% 100%", animation: "shimmer 1.4s ease-in-out infinite",
+});
+const SkeletonRow = ({ T, card }) => card ? (
+    <div style={{ padding: "13px 14px", border: `1px solid ${T.border}`, borderRadius: 12, marginBottom: 8, background: T.card }}>
+        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 9 }}>
+            <div style={{ ...wlShimmer(T), width: 110, height: 14 }} />
+            <div style={{ ...wlShimmer(T), width: 72, height: 14 }} />
         </div>
-        <div style={{ display: "flex", gap: 12, marginBottom: 5 }}>
-            <div style={{ width: 45, height: 11, borderRadius: 2, background: T.border, opacity: 0.35 }} />
-            <div style={{ width: 45, height: 11, borderRadius: 2, background: T.border, opacity: 0.35 }} />
-            <div style={{ width: 45, height: 11, borderRadius: 2, background: T.border, opacity: 0.35 }} />
+        <div style={{ ...wlShimmer(T), width: 150, height: 11, marginBottom: 10 }} />
+        <div style={{ ...wlShimmer(T), width: 200, height: 11 }} />
+    </div>
+) : (
+    <div style={{ display: "flex", alignItems: "center", gap: 14, height: 52, padding: "0 16px", borderBottom: `1px solid ${T.border}` }}>
+        <div style={{ ...wlShimmer(T), width: 18, height: 18, borderRadius: 5 }} />
+        <div style={{ flex: "0 0 180px" }}>
+            <div style={{ ...wlShimmer(T), width: 84, height: 12, marginBottom: 6 }} />
+            <div style={{ ...wlShimmer(T), width: 130, height: 10 }} />
         </div>
-        <div style={{ width: 120, height: 10, borderRadius: 2, background: T.border, opacity: 0.3 }} />
+        <div style={{ ...wlShimmer(T), width: 34, height: 12 }} />
+        <div style={{ flex: 1 }} />
+        {[78, 60, 48, 48, 52].map((w, i) => <div key={i} style={{ ...wlShimmer(T), width: w, height: 12 }} />)}
     </div>
 );
 
 // ─── Sort Icon ────────────────────────────────────────────────
 const SortIco = ({ active, asc }) => (
-    <span style={{ marginLeft: 3, fontSize: 9, opacity: active ? 1 : 0.35, color: "inherit" }}>
+    <span style={{ marginLeft: 3, fontSize: 11, opacity: active ? 1 : 0.35, color: "inherit" }}>
         {active ? (asc ? "▲" : "▼") : "⬍"}
     </span>
 );
@@ -1619,15 +1641,15 @@ function FilterPanel({ filters, onChange, onApply, onClear, visible, T, isMobile
     if (!visible) return null;
     const NumField = (label, key, ph) => (
         <div style={{ display: "flex", flexDirection: "column", gap: isMobile ? 6 : 7, minWidth: 0 }}>
-            <label style={{ fontSize: isMobile ? 11 : 10, fontWeight: 500, color: T.subtext, textTransform: "uppercase", letterSpacing: isMobile ? "0.08em" : "0.1em" }}>{label}</label>
+            <label style={{ fontSize: isMobile ? 11 : 11, fontWeight: 500, color: T.subtext, textTransform: "uppercase", letterSpacing: isMobile ? "0.08em" : "0.1em" }}>{label}</label>
             <input type="number" value={filters[key] ?? ""} placeholder={ph}
                 onChange={e => onChange(key, e.target.value === "" ? null : +e.target.value)}
                 style={{
                     padding: isMobile ? "12px 12px" : "10px 12px",
                     background: T.card, border: `1px solid ${T.border}`,
-                    borderRadius: isMobile ? 12 : 10, color: T.text, fontSize: isMobile ? 15 : 13,
+                    borderRadius: isMobile ? 10 : 10, color: T.text, fontSize: isMobile ? 15 : 13,
                     minHeight: isMobile ? 46 : 40,
-                    fontFamily: "'IBM Plex Mono',monospace", outline: "none", width: "100%", boxSizing: "border-box"
+                    fontFamily: FM, outline: "none", width: "100%", boxSizing: "border-box"
                 }}
             />
         </div>
@@ -1649,14 +1671,14 @@ function FilterPanel({ filters, onChange, onApply, onClear, visible, T, isMobile
             <div style={{ padding: isMobile ? "0 16px 0" : 18, overflowY: isMobile ? "auto" : "visible", flex: isMobile ? 1 : "none" }}>
                 {isMobile && (
                     <div style={{ marginBottom: 18 }}>
-                        <div style={{ fontSize: 18, fontWeight: 500, color: T.text, marginBottom: 4, letterSpacing: "-0.03em", fontFamily: "'IBM Plex Sans', -apple-system, sans-serif" }}>Filters</div>
-                        <div style={{ fontSize: 12, color: T.subtext, lineHeight: 1.45, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif" }}>Refine quality, momentum, and trend structure for this watchlist.</div>
+                        <div style={{ fontSize: 20, fontWeight: 500, color: T.text, marginBottom: 4, letterSpacing: "-0.03em", fontFamily: FS }}>Filters</div>
+                        <div style={{ fontSize: 12, color: T.subtext, lineHeight: 1.45, fontFamily: FS }}>Refine quality, momentum, and trend structure for this watchlist.</div>
                     </div>
                 )}
                 {!isMobile && (
                     <div style={{ marginBottom: 14 }}>
-                        <div style={{ fontSize: 10, fontWeight: 500, color: T.subtext, textTransform: "uppercase", letterSpacing: "0.12em", marginBottom: 6 }}>Filters</div>
-                        <div style={{ fontSize: 13, fontWeight: 500, color: T.text, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif" }}>Screen for leaders with cleaner structure</div>
+                        <div style={{ fontSize: 11, fontWeight: 500, color: T.subtext, textTransform: "uppercase", letterSpacing: "0.12em", marginBottom: 6 }}>Filters</div>
+                        <div style={{ fontSize: 13, fontWeight: 500, color: T.text, fontFamily: FS }}>Screen for leaders with cleaner structure</div>
                     </div>
                 )}
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: isMobile ? 12 : 12, marginBottom: isMobile ? 18 : 14 }}>
@@ -1668,7 +1690,7 @@ function FilterPanel({ filters, onChange, onApply, onClear, visible, T, isMobile
                     {NumField("52W High ≥%", "pct_high_min", "-10")}
                 </div>
                 <div style={{ borderTop: `1px solid ${T.border}`, paddingTop: isMobile ? 16 : 14, marginBottom: isMobile ? 18 : 12 }}>
-                    <div style={{ fontSize: isMobile ? 11 : 10, fontWeight: 700, color: T.subtext, textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: isMobile ? 12 : 8 }}>SMA Conditions</div>
+                    <div style={{ fontSize: isMobile ? 11 : 11, fontWeight: 600, color: T.subtext, textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: isMobile ? 12 : 8 }}>SMA Conditions</div>
                     <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: isMobile ? 10 : 8 }}>
                         {SMA_FILTERS.map(({ key, label }) => {
                             const active = !!filters[key];
@@ -1676,10 +1698,10 @@ function FilterPanel({ filters, onChange, onApply, onClear, visible, T, isMobile
                                 <button key={key} onClick={() => onChange(key, active ? null : true)}
                                     style={{
                                         padding: isMobile ? "12px 10px" : "10px 10px", fontSize: isMobile ? 12 : 11, fontWeight: 600,
-                                        background: active ? `${T.green}15` : "transparent",
-                                        color: active ? T.green : T.subtext,
-                                        border: `1px solid ${active ? T.green : T.border}`,
-                                        borderRadius: isMobile ? 12 : 10, cursor: "pointer", textAlign: "left", fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
+                                        background: active ? `${T.accent}15` : "transparent",
+                                        color: active ? T.accent : T.subtext,
+                                        border: `1px solid ${active ? T.accent : T.border}`,
+                                        borderRadius: isMobile ? 10 : 10, cursor: "pointer", textAlign: "left", fontFamily: FS,
                                         minHeight: isMobile ? 52 : 44, lineHeight: 1.3
                                     }}>
                                     {label}
@@ -1692,19 +1714,19 @@ function FilterPanel({ filters, onChange, onApply, onClear, visible, T, isMobile
                     <button onClick={onApply} style={{
                         flex: 1, padding: isMobile ? "12px 0" : "10px 0",
                         background: T.text, color: T.surface,
-                        border: `1px solid ${T.text}`, borderRadius: isMobile ? 12 : 10,
+                        border: `1px solid ${T.text}`, borderRadius: isMobile ? 10 : 10,
                         minHeight: isMobile ? 48 : 40,
-                        fontSize: isMobile ? 14 : 12, fontWeight: 700, cursor: "pointer",
+                        fontSize: isMobile ? 13 : 12, fontWeight: 600, cursor: "pointer",
                         boxShadow: "0 10px 24px rgba(15,23,42,0.16)",
-                        fontFamily: "'IBM Plex Sans', -apple-system, sans-serif"
+                        fontFamily: FS
                     }}>Apply</button>
                     <button onClick={onClear} style={{
                         flex: 1, padding: isMobile ? "12px 0" : "10px 0",
                         background: "transparent", color: T.subtext,
-                        border: `1px solid ${T.border}`, borderRadius: isMobile ? 12 : 10,
+                        border: `1px solid ${T.border}`, borderRadius: isMobile ? 10 : 10,
                         minHeight: isMobile ? 48 : 40,
-                        fontSize: isMobile ? 14 : 12, cursor: "pointer",
-                        fontFamily: "'IBM Plex Sans', -apple-system, sans-serif"
+                        fontSize: isMobile ? 13 : 12, cursor: "pointer",
+                        fontFamily: FS
                     }}>Clear</button>
                 </div>
             </div>
@@ -1734,8 +1756,8 @@ function FilterPanel({ filters, onChange, onApply, onClear, visible, T, isMobile
     return (
         <div style={{
             position: "absolute", top: "calc(100% + 6px)", right: 0, zIndex: 300,
-            width: 356,
-            background: T.surface, border: `1px solid ${T.border}`, borderRadius: 16,
+            width: 360,
+            background: T.surface, border: `1px solid ${T.border}`, borderRadius: 12,
             boxShadow: "0 20px 50px rgba(0,0,0,0.22)", animation: "slideUp 0.15s ease",
             overflow: "hidden",
         }}>
@@ -1794,8 +1816,8 @@ function TickerSearch({ value, onChange, onSelect, onSubmit, addError, T, compac
                             width: "100%", padding: isMobile ? "12px 38px 12px 13px" : "8px 32px 8px 10px",
                             background: chromeMode ? "rgba(255,255,255,0.06)" : T.card,
                             border: `1px solid ${addError ? "#f87171" : (chromeMode ? "rgba(255,255,255,0.12)" : T.border)}`,
-                            borderRadius: isMobile ? 12 : 8, color: chromeMode ? "#e7ecf5" : T.text, fontSize: isMobile ? 16 : 12, outline: "none",
-                            fontFamily: "'IBM Plex Mono',monospace", textTransform: "uppercase",
+                            borderRadius: isMobile ? 10 : 6, color: chromeMode ? "#e7ecf5" : T.text, fontSize: isMobile ? 16 : 12, outline: "none",
+                            fontFamily: FM, textTransform: "uppercase",
                             letterSpacing: "0.04em",
                             boxShadow: addError ? "none" : "inset 0 1px 0 rgba(255,255,255,0.04)",
                             transition: "border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease",
@@ -1810,7 +1832,7 @@ function TickerSearch({ value, onChange, onSelect, onSubmit, addError, T, compac
                             e.currentTarget.style.boxShadow = addError ? "none" : "inset 0 1px 0 rgba(255,255,255,0.04)";
                         }}
                     />
-                    <span style={{ position: "absolute", right: isMobile ? 12 : 9, top: "50%", transform: "translateY(-50%)", fontSize: busy ? 10 : 12, color: chromeMode ? "rgba(255,255,255,0.4)" : T.subtext, animation: busy ? "spin 0.8s linear infinite" : "none", display: "inline-block", pointerEvents: "none", opacity: 0.7 }}>{busy ? "..." : "+"}</span>
+                    <span style={{ position: "absolute", right: isMobile ? 12 : 9, top: "50%", transform: "translateY(-50%)", fontSize: busy ? 11 : 12, color: chromeMode ? "rgba(255,255,255,0.4)" : T.subtext, animation: busy ? "spin 0.8s linear infinite" : "none", display: "inline-block", pointerEvents: "none", opacity: 0.7 }}>{busy ? "..." : "+"}</span>
                 </div>
                 {compact && (
                     <button onClick={onSubmit} disabled={!value.trim()}
@@ -1823,9 +1845,9 @@ function TickerSearch({ value, onChange, onSelect, onSubmit, addError, T, compac
                             background: value.trim() ? T.accent : "transparent",
                             color: value.trim() ? "#ffffff" : (chromeMode ? "rgba(255,255,255,0.4)" : T.subtext),
                             border: `1px solid ${value.trim() ? T.accent : (chromeMode ? "rgba(255,255,255,0.12)" : T.border)}`,
-                            borderRadius: isMobile ? 12 : 8,
+                            borderRadius: isMobile ? 10 : 6,
                             fontSize: 16,
-                            fontWeight: 700,
+                            fontWeight: 600,
                             cursor: !value.trim() ? "not-allowed" : "pointer",
                             opacity: !value.trim() ? 0.45 : 1,
                             flexShrink: 0,
@@ -1834,22 +1856,22 @@ function TickerSearch({ value, onChange, onSelect, onSubmit, addError, T, compac
                 )}
             </div>
             {open && sugg.length > 0 && (
-                <div style={{ position: "absolute", top: "calc(100% + 6px)", left: 0, zIndex: 400, background: chromeMode ? "#111a2b" : T.surface, border: `1px solid ${chromeMode ? "rgba(255,255,255,0.1)" : T.border}`, borderRadius: 12, minWidth: "100%", maxHeight: 260, overflowY: "auto", boxShadow: "0 18px 44px rgba(0,0,0,0.28)", overflow: "hidden" }}>
+                <div style={{ position: "absolute", top: "calc(100% + 6px)", left: 0, zIndex: 400, background: chromeMode ? "#111a2b" : T.surface, border: `1px solid ${chromeMode ? "rgba(255,255,255,0.1)" : T.border}`, borderRadius: 10, minWidth: "100%", maxHeight: 260, overflowY: "auto", boxShadow: "0 18px 44px rgba(0,0,0,0.28)", overflow: "hidden" }}>
                     {sugg.map((s, i) => (
                         <div key={s.ticker} onMouseDown={() => pick(s)} onMouseEnter={() => setHi(i)}
                             style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, padding: isMobile ? "10px 12px" : "8px 10px", cursor: "pointer", background: i === hi ? (chromeMode ? "rgba(255,255,255,0.06)" : T.hover) : "transparent", borderBottom: `1px solid ${chromeMode ? "rgba(255,255,255,0.08)" : T.border}` }}>
                             <div style={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0 }}>
                                 <span style={{
-                                    fontWeight: 600, fontSize: 12.5, color: chromeMode ? "#e7ecf5" : T.text,
-                                    fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", textTransform: "none",
+                                    fontWeight: 600, fontSize: 12, color: chromeMode ? "#e7ecf5" : T.text,
+                                    fontFamily: FS, textTransform: "none",
                                     whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: 200,
                                 }}>{s.name}</span>
-                                <span style={{ fontSize: 10.5, color: chromeMode ? "rgba(255,255,255,0.42)" : T.subtext, fontFamily: "'IBM Plex Mono',monospace", letterSpacing: "0.03em" }}>
+                                <span style={{ fontSize: 11, color: chromeMode ? "rgba(255,255,255,0.42)" : T.subtext, fontFamily: FM, letterSpacing: "0.03em" }}>
                                     {s.ticker}
                                 </span>
                             </div>
                             {s.current_price != null && (
-                                <span style={{ fontSize: 11, color: chromeMode ? "rgba(255,255,255,0.42)" : T.subtext, fontFamily: "'IBM Plex Mono',monospace", flexShrink: 0 }}>
+                                <span style={{ fontSize: 11, color: chromeMode ? "rgba(255,255,255,0.42)" : T.subtext, fontFamily: FM, flexShrink: 0 }}>
                                     ₹{(+s.current_price).toLocaleString("en-IN", { maximumFractionDigits: 0 })}
                                 </span>
                             )}
@@ -1861,276 +1883,180 @@ function TickerSearch({ value, onChange, onSelect, onSubmit, addError, T, compac
     );
 }
 
-// ═══════════════════════════════════════════════════════════════
-//  STOCK ROW — Multi-line institutional card
-//  Layout:
-//    [NAME]         [PRICE]      [RS##]
-//    3M   6M  12M
-//    VOL x.x  [S2] [BO] [VOL]
-// ═══════════════════════════════════════════════════════════════
-// ONLY KEY UPDATED PARTS (StockRow + improvements)
-// Drop-in replacement for StockRow component
+// ─── Small shared cells ───────────────────────────────────────
+const STAGE_META = {
+    stage1: { label: "Stage 1", tone: T => T.subtext },
+    stage2: { label: "Stage 2", tone: T => T.greenText ?? T.green },
+    stage3: { label: "Stage 3", tone: T => T.gold ?? T.amber ?? "#d97706" },
+    stage4: { label: "Stage 4", tone: T => T.redText ?? T.neg },
+};
+function StageTag({ trend, T, compact }) {
+    const m = STAGE_META[trend];
+    if (!m) return <span style={{ color: T.muted ?? T.subtext, fontSize: 12.5 }}>—</span>;
+    const tone = m.tone(T);
+    return (
+        <span title={m.label} style={{
+            display: "inline-flex", alignItems: "center", gap: 6, fontSize: compact ? 11.5 : 12.5, fontWeight: 500,
+            color: tone, whiteSpace: "nowrap", fontFamily: FS,
+        }}>
+            <span style={{ width: 6, height: 6, borderRadius: "50%", background: tone, flexShrink: 0 }} />
+            {m.label}
+        </span>
+    );
+}
 
-const StockRow = memo(({ row, price, sparkData, companyName, onRemove, onToggleStar, onExpand, isExpanded, isKeySelected, T, bestPriceFn, isPricePendingFn, isMarketLiveFn, livePx, livePending, rowIndex, isMobile, earningsDate }) => {
-    const [hov, setHov] = useState(false);
+const rsToneOf = (v, T) => v >= 90 ? T.green : v >= 70 ? T.accent : v >= 50 ? (T.gold ?? T.amber ?? "#d97706") : (T.neg ?? "#e11d48");
 
-    // Resolve the best available price: Yahoo live (green) > bhav_copy > row.close
+// RS value with a hairline 0–99 meter underneath.
+function RsCell({ v, T }) {
+    if (v == null) return <span style={{ color: T.muted ?? T.subtext, fontSize: 13 }}>—</span>;
+    return (
+        <div title={`RS Rating ${v}`} style={{ display: "inline-flex", flexDirection: "column", gap: 5, width: 36 }}>
+            <span style={{ fontFamily: FM, fontSize: 13.5, fontWeight: 600, lineHeight: 1, color: v >= 90 ? (T.greenText ?? T.green) : v >= 50 ? T.text : T.subtext, ...NUM }}>{v}</span>
+            <span style={{ height: 2, borderRadius: 2, background: T.mutedFill ?? T.border, overflow: "hidden", display: "block" }}>
+                <span style={{ display: "block", height: "100%", width: `${Math.max(4, Math.min(100, v))}%`, background: rsToneOf(v, T), borderRadius: 2 }} />
+            </span>
+        </div>
+    );
+}
+
+function RsPill({ v, T }) {
+    if (v == null) return null;
+    const tone = rsToneOf(v, T);
+    return (
+        <span style={{
+            display: "inline-flex", alignItems: "center", height: 20, padding: "0 7px", borderRadius: 6,
+            fontFamily: FM, fontSize: 11, fontWeight: 600, letterSpacing: "0.02em", whiteSpace: "nowrap",
+            color: v >= 90 ? (T.greenText ?? T.green) : T.text, background: `color-mix(in srgb, ${tone} 13%, transparent)`, ...NUM,
+        }}>RS {v}</span>
+    );
+}
+
+// 52-week range: position of the close between the low and high, plus distance from the high.
+function RangeMini({ low, high, close, pctFromHigh, T, width = 52 }) {
+    const ok = low != null && high != null && close != null && +high > +low;
+    const pct = ok ? Math.max(0, Math.min(1, (+close - +low) / (+high - +low))) : null;
+    const tone = pct == null ? T.subtext : pct >= 0.85 ? T.pos : pct <= 0.25 ? T.neg : (T.gold ?? T.amber ?? "#d97706");
+    const fh = pctFromHigh != null ? Math.round(+pctFromHigh) : null;
+    return (
+        <div title={ok ? `52W range ${fmt.priceFull(low)} – ${fmt.priceFull(high)}` : undefined}
+            style={{ display: "flex", alignItems: "center", gap: 9, minWidth: 0 }}>
+            <div style={{ position: "relative", width, height: 4, borderRadius: 99, background: T.mutedFill ?? T.border, flexShrink: 0 }}>
+                {pct != null && (
+                    <span style={{
+                        position: "absolute", left: `calc(${pct * 100}% - 4px)`, top: -2, width: 8, height: 8, borderRadius: "50%",
+                        background: tone, boxShadow: `0 0 0 2px ${T.card}`,
+                    }} />
+                )}
+            </div>
+            <span style={{ fontFamily: FM, fontSize: 12, color: fh != null && fh >= -3 ? T.pos : T.subtext, whiteSpace: "nowrap", ...NUM }}>
+                {fh == null ? "—" : fh >= 0 ? "High" : `${MINUS_SIGN}${Math.abs(fh)}%`}
+            </span>
+        </div>
+    );
+}
+const MINUS_SIGN = "\u2212";
+
+// Results-date chip, shown only for results due in the next 14 days.
+function ResultsChip({ date, T, long }) {
+    const eb = earningsBadgeInfo(date);
+    if (!eb || eb.daysLeft < 0 || eb.daysLeft > 14 || !eb.color) return null;
+    const c = eb.color;
+    const when = eb.daysLeft === 0 ? "Today" : eb.daysLeft === 1 ? "Tomorrow" : long ? `${eb.shortLabel} · ${eb.daysLeft}d` : `${eb.daysLeft}d`;
+    return (
+        <span title={`Results ${eb.fullLabel}`} style={{
+            display: "inline-flex", alignItems: "center", gap: 4, height: 18, padding: "0 6px", borderRadius: 5,
+            fontSize: 10.5, fontWeight: 600, color: c, background: `${c}16`, fontFamily: FS, whiteSpace: "nowrap", flexShrink: 0,
+        }}>
+            <WlSvg size={10} sw={2.2}>{WL_ICON.calendar}</WlSvg>{long ? `Results ${when}` : when}
+        </span>
+    );
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  STOCK CARD — phones (the table is used from 768px up)
+//    [★] TICKER  RS 92                     ₹1,234.50
+//        Company name                      ╱╲╱ 3M
+//        3M +12%  6M +24%  12M +48%  ● Stage 2   [Results 3d]  ✕
+// ═══════════════════════════════════════════════════════════════
+const StockRow = memo(({ row, price, sparkData, companyName, onRemove, onToggleStar, onExpand, isExpanded, isKeySelected, T, bestPriceFn, isPricePendingFn, isMarketLiveFn, livePx, livePending, rowIndex, earningsDate }) => {
     const _bp = bestPriceFn ? bestPriceFn(row.ticker, price?.price ?? row.close) : null;
     const p = livePx ?? _bp?.price ?? price?.price ?? row.close;
-    const isLivePrice = _bp?.source === "yahoo";
     const isPending = livePending ?? (isMarketLiveFn?.() && isPricePendingFn?.(row.ticker) && (price?.price ?? row.close) != null);
     const rsVal = row.rs_rating != null ? Math.round(+row.rs_rating) : null;
     const isStarred = !!row.is_starred;
-
-    const isLeader = rsVal >= 90;
-    const isStage2 = row.trend === "stage2";
     const starTone = T.gold ?? "#f59e0b";
-    const isDark = T.surface !== "#ffffff" && T.surface !== "#f8fafc";
-
-    const bg = isExpanded
-        ? `${T.green}12`
-        : isKeySelected || hov
-            ? T.hover
-            : isStarred
-                ? (isDark ? `${starTone}10` : `${starTone}08`)
-                : "transparent";
-
-    const borderLeft = isStarred
-        ? `3px solid ${starTone}`
-        : isLeader
-            ? `3px solid ${T.green}`
-            : "3px solid transparent";
-
-    const rc = v => v == null ? T.subtext : +v >= 0 ? T.pos : T.neg;
-
-    // ── Stage label (all 3 stages) ─────────────────────────────
-    const stageLabel = row.trend === "stage2" ? "Stage 2"
-        : row.trend === "stage1" ? "Stage 1"
-            : row.trend === "stage4" ? "Stage 4"
-                : null;
-
-    // Big blurred drop-shadows on ~100 rows are very costly on mobile GPUs
-    const rowShadow = isMobile ? "0 0 0 0 transparent" : `0 10px 24px ${T.shadow || "rgba(15,23,42,0.08)"}`;
 
     return (
         <div
-            className="wl-stock-row"
+            className={`wl-card${isExpanded ? " is-open" : ""}`}
             onClick={() => onExpand(row.ticker, rowIndex)}
-            onMouseEnter={isMobile ? undefined : () => setHov(true)}
-            onMouseLeave={isMobile ? undefined : () => setHov(false)}
             style={{
-                background: isExpanded
-                    ? (T.green ? `${T.green}14` : T.hover)
-                    : bg,
-                border: `1px solid ${isExpanded ? `${T.green}40` : hov || isKeySelected ? T.border : `${T.border}80`}`,
-                borderBottom: `1px solid ${isExpanded ? `${T.green}40` : `${T.border}80`}`,
-                borderLeft,
-                padding: isMobile ? "12px 14px 12px 10px" : "10px 16px 10px 14px",
-                boxShadow: isLeader
-                    ? `inset 3px 0 0 ${T.green}, ${rowShadow}`
-                    : hov || isKeySelected || isExpanded
-                        ? `${rowShadow}`
-                        : "none",
-                maxWidth: isMobile ? 420 : undefined,
-                marginLeft: isMobile ? "auto" : 0,
-                marginRight: isMobile ? "auto" : undefined,
-                marginBottom: 10,
-                borderRadius: isMobile ? 16 : 18,
-                cursor: "pointer",
-                transition: "background 0.15s ease, border-color 0.15s ease",
-                // Skip layout/paint for off-screen rows (big win with 100 rows on mobile)
-                ...(isMobile ? { contentVisibility: "auto", containIntrinsicSize: "auto 84px" } : null),
+                display: "flex", gap: 10, alignItems: "flex-start",
+                background: isExpanded ? `color-mix(in srgb, ${T.accent} 7%, ${T.card})` : T.card,
+                border: `1px solid ${isExpanded ? `${T.accent}66` : isKeySelected ? T.subtext : T.border}`,
+                borderRadius: 12, padding: "12px 12px 11px 10px", marginBottom: 8, cursor: "pointer",
+                boxShadow: isStarred ? `inset 3px 0 0 ${starTone}` : "none",
+                maxWidth: 900, marginLeft: "auto", marginRight: "auto",
+                contentVisibility: "auto", containIntrinsicSize: "auto 96px",
             }}
         >
-            {/* ROW 1 — ticker + price + RS + sparkline */}
-            <div style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                marginBottom: 4,
-            }}>
-                <div style={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0, marginRight: 8 }}>
-                    <span style={{
-                        fontSize: isMobile ? 13 : 15,
-                        fontWeight: 500,
-                        letterSpacing: "0.06em",
-                        color: T.text,
-                        fontFamily: "'IBM Plex Mono', monospace",
-                    }}>
-        {row.ticker}
+            <button
+                onClick={e => { e.stopPropagation(); onToggleStar?.(row.ticker, !isStarred); }}
+                title={isStarred ? "Unstar this stock" : "Star this stock"}
+                aria-label={isStarred ? `Unstar ${row.ticker}` : `Star ${row.ticker}`}
+                aria-pressed={isStarred}
+                style={{
+                    width: 28, height: 28, marginTop: -3, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center",
+                    borderRadius: 8, border: "none", background: "transparent", padding: 0,
+                    color: isStarred ? starTone : (T.muted ?? T.subtext), cursor: "pointer",
+                }}
+            >
+                <WlSvg size={15} sw={1.7} fill={isStarred ? "currentColor" : "none"}>{WL_ICON.star}</WlSvg>
+            </button>
+
+            <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                    <span style={{ fontSize: 14, fontWeight: 600, color: T.text, fontFamily: FM, letterSpacing: "0.01em", whiteSpace: "nowrap" }}>{row.ticker}</span>
+                    <RsPill v={rsVal} T={T} />
+                    <div style={{ flex: 1 }} />
+                    <span style={{ fontSize: 14.5, fontWeight: 600, color: T.text, fontFamily: FM, whiteSpace: "nowrap", ...NUM }}>
+                        {p != null ? fmt.priceFull(p) : "—"}
+                        {isPending && <span title="Fetching live price…" className="wl-live-dot" style={{ background: T.green }} />}
                     </span>
-                    {companyName && (
-                        <span style={{
-                            fontSize: isMobile ? 10.5 : 11.5,
-                            color: T.subtext,
-                            fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
-                            whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: isMobile ? 160 : 220,
-                        }}>
-                            {companyName}
-                        </span>
-                    )}
                 </div>
 
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 3, minWidth: 0 }}>
+                    <span style={{ flex: 1, minWidth: 0, fontSize: 12, color: T.subtext, fontFamily: FS, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                        {companyName || row.name || " "}
+                    </span>
+                    <ResultsChip date={earningsDate} T={T} />
+                    <Sparkline data={sparkData} width={60} height={18} pos={T.pos} neg={T.neg} strokeWidth={1.3} />
+                </div>
+
+                <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 9, minWidth: 0 }}>
+                    {[["3M", row.ret_3m], ["6M", row.ret_6m], ["12M", row.ret_12m]].map(([l, v]) => {
+                        const c = wlRetCell(v, T);
+                        return (
+                            <span key={l} style={{ display: "inline-flex", alignItems: "baseline", gap: 4, whiteSpace: "nowrap" }}>
+                                <span style={{ fontSize: 10.5, fontWeight: 600, color: T.muted ?? T.subtext, fontFamily: FS, letterSpacing: "0.04em" }}>{l}</span>
+                                <span style={{ fontSize: 12.5, fontWeight: 600, color: c.color, fontFamily: FM, ...NUM }}>{c.text}</span>
+                            </span>
+                        );
+                    })}
+                    {row.trend && STAGE_META[row.trend] && <StageTag trend={row.trend} T={T} compact />}
+                    <div style={{ flex: 1 }} />
                     <button
-                        onClick={e => { e.stopPropagation(); onToggleStar?.(row.ticker, !isStarred); }}
-                        title={isStarred ? "Unstar this stock" : "Star this stock"}
-                        aria-label={isStarred ? "Unstar this stock" : "Star this stock"}
+                        className="wl-remove-btn"
+                        onClick={e => { e.stopPropagation(); onRemove(row.ticker); }}
+                        title="Remove from watchlist" aria-label={`Remove ${row.ticker} from watchlist`}
                         style={{
-                            width: isMobile ? 26 : 28, height: isMobile ? 26 : 28,
-                            display: "flex", alignItems: "center", justifyContent: "center",
-                            borderRadius: 8,
-                            border: `1px solid ${isStarred ? `${starTone}44` : T.border}`,
-                            background: isStarred ? `${starTone}14` : "transparent",
-                            color: isStarred ? starTone : T.subtext,
-                            cursor: "pointer",
-                            transition: "all 0.14s ease",
-                            boxShadow: isStarred ? `0 0 0 1px ${starTone}12 inset` : "none",
-                            flexShrink: 0,
+                            width: 26, height: 26, margin: "-6px -4px -6px 0", flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center",
+                            background: "none", border: "none", borderRadius: 6, cursor: "pointer", color: T.muted ?? T.subtext, padding: 0,
                         }}
-                        onMouseEnter={e => {
-                            e.currentTarget.style.background = isStarred ? `${starTone}1f` : T.hover;
-                            e.currentTarget.style.color = isStarred ? starTone : T.text;
-                        }}
-                        onMouseLeave={e => {
-                            e.currentTarget.style.background = isStarred ? `${starTone}14` : "transparent";
-                            e.currentTarget.style.color = isStarred ? starTone : T.subtext;
-                        }}
-                    >
-                        {isStarred ? "★" : "☆"}
-                    </button>
-
-                    {rsVal != null && (
-                        <span style={{
-                            fontSize: isMobile ? 11 : 12,
-                            fontWeight: 500,
-                            color: rsVal >= 90 ? T.green : T.subtext,
-                            fontFamily: "'IBM Plex Mono', monospace",
-                            letterSpacing: "0.04em",
-                        }}>
-                            RS {rsVal}
-                        </span>
-                    )}
-                    {/* Price */}
-                    <span style={{
-                        fontSize: isMobile ? 14 : 16,
-                        fontWeight: 500,
-                        color: T.text,
-                        fontFamily: "'IBM Plex Mono', monospace",
-                        letterSpacing: "0.01em",
-                        transition: "color 0.25s",
-                    }}>
-                        {p != null ? `₹${p.toLocaleString("en-IN")}` : "—"}
-                        {isPending && (
-                            <span title="Fetching live price…" style={{
-                                display: "inline-block",
-                                width: 4, height: 4,
-                                borderRadius: "50%",
-                                background: "#34d399",
-                                opacity: 0.6,
-                                marginLeft: 3,
-                                verticalAlign: "middle",
-                                animation: "wlPricePulse 1.2s ease-in-out infinite",
-                            }} />
-                        )}
-                    </span>
-
-                    <div style={{ opacity: hov ? 1 : 0.5, transition: "opacity 0.15s" }}>
-                        <Sparkline
-                            data={sparkData}
-                            positive={(row.ret_3m ?? 0) >= 0}
-                            width={48}
-                            height={18}
-                        />
-                    </div>
+                    ><WlSvg size={12} sw={2.2}>{WL_ICON.close}</WlSvg></button>
                 </div>
             </div>
-
-            {/* ROW 2 — returns + vol/stage info */}
-            <div style={{
-                display: "flex",
-                alignItems: "center",
-                fontSize: isMobile ? 12 : 13,
-                fontWeight: 500,
-                fontFamily: "'IBM Plex Mono', monospace",
-                gap: 0,
-            }}>
-                <span style={{ color: rc(row.ret_3m), letterSpacing: "0.02em" }}>
-                    {row.ret_3m != null ? `${Math.round(row.ret_3m) > 0 ? "+" : ""}${Math.round(row.ret_3m)}%` : "—"}
-                </span>
-                <span style={{ margin: "0 5px", color: T.subtext }}>·</span>
-                <span style={{ color: rc(row.ret_6m) }}>
-                    {row.ret_6m != null ? `${Math.round(row.ret_6m) > 0 ? "+" : ""}${Math.round(row.ret_6m)}%` : "—"}
-                </span>
-                <span style={{ margin: "0 5px", color: T.subtext }}>·</span>
-                <span style={{ color: rc(row.ret_12m) }}>
-                    {row.ret_12m != null ? `${Math.round(row.ret_12m) > 0 ? "+" : ""}${Math.round(row.ret_12m)}%` : "—"}
-                </span>
-
-                {(row.rel_vol != null || stageLabel) && (
-                    <>
-                        <span style={{ margin: "0 8px", color: T.border, fontSize: isMobile ? 11 : 12 }}>|</span>
-                        <span style={{ color: T.subtext, fontSize: isMobile ? 11 : 12, letterSpacing: "0.03em" }}>
-                            {row.rel_vol != null ? `${row.rel_vol.toFixed(1)}×` : ""}
-                            {stageLabel ? ` · ${stageLabel}` : ""}
-                        </span>
-                    </>
-                )}
-
-                <div style={{ flex: 1 }} />
-
-                <button
-                    className="wl-remove-btn"
-                    onClick={e => { e.stopPropagation(); onRemove(row.ticker); }}
-                    style={{
-                        opacity: isMobile ? 0.3 : 0,
-                        transition: "opacity 0.15s",
-                        background: "none",
-                        border: "none",
-                        cursor: "pointer",
-                        fontSize: isMobile ? 10 : 12,
-                        color: T.subtext,
-                        padding: isMobile ? "4px 6px" : "0 2px",
-                        minWidth: isMobile ? 28 : undefined,
-                        minHeight: isMobile ? 28 : undefined,
-                        display: "flex", alignItems: "center", justifyContent: "center",
-                    }}
-                >
-                    ✕
-                </button>
-            </div>
-
-            {/* ROW 4 — Upcoming earnings date */}
-            {earningsDate && (() => {
-                const today = new Date(); today.setHours(0, 0, 0, 0);
-                const d = new Date(earningsDate + "T00:00:00");
-                const daysLeft = Math.round((d - today) / 86400000);
-                const label = daysLeft === 0 ? "Today" : daysLeft === 1 ? "Tomorrow" : `in ${daysLeft}d`;
-                const urgColor = daysLeft === 0 ? "#f59e0b"
-                    : daysLeft <= 3 ? "#f87171"
-                        : daysLeft <= 7 ? "#fb923c"
-                            : daysLeft <= 14 ? T.green
-                                : T.subtext;
-                const dateStr = d.toLocaleDateString("en-IN", { day: "numeric", month: "short" });
-                return (
-                    <div style={{ display: "flex", alignItems: "center", gap: 5, marginTop: 6 }}>
-                        <span style={{
-                            fontSize: isMobile ? 9 : 10, fontWeight: 500, padding: "2px 6px", borderRadius: 3,
-                            background: `${urgColor}15`, border: `1px solid ${urgColor}40`,
-                            color: urgColor, whiteSpace: "nowrap", letterSpacing: "0.04em",
-                            fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", flexShrink: 0,
-                        }}>
-                            📅 Results {dateStr}
-                        </span>
-                        <span style={{
-                            fontSize: isMobile ? 9 : 10, color: urgColor, fontFamily: "'IBM Plex Mono', monospace",
-                            letterSpacing: "0.04em", opacity: 0.75, flexShrink: 0,
-                        }}>
-                            {label}
-                        </span>
-                    </div>
-                );
-            })()}
         </div>
     );
 });
@@ -2157,6 +2083,14 @@ const WL_ICON = {
     trophy: <><path d="M8 4h8v5a4 4 0 0 1-8 0V4z" /><path d="M8 6H5.5a1.5 1.5 0 0 0 0 4c.9 0 1.8-.3 2.5-.9" /><path d="M16 6h2.5a1.5 1.5 0 0 1 0 4c-.9 0-1.8-.3-2.5-.9" /><path d="M12 13v4" /><path d="M8.5 20h7" /></>,
     trend: <><polyline points="3 17 9 11 13 15 21 7" /><polyline points="15 7 21 7 21 13" /></>,
     bars: <><line x1="6" y1="20" x2="6" y2="11" /><line x1="12" y1="20" x2="12" y2="5" /><line x1="18" y1="20" x2="18" y2="14" /></>,
+    search: <><circle cx="11" cy="11" r="6.5" /><line x1="16" y1="16" x2="20.5" y2="20.5" /></>,
+    chevLeft: <polyline points="15 5 8 12 15 19" />,
+    chevRight: <polyline points="9 5 16 12 9 19" />,
+    chevUp: <polyline points="6 15 12 9 18 15" />,
+    chevDown: <polyline points="6 9 12 15 18 9" />,
+    grip: <><circle cx="9" cy="6" r="1.2" /><circle cx="15" cy="6" r="1.2" /><circle cx="9" cy="12" r="1.2" /><circle cx="15" cy="12" r="1.2" /><circle cx="9" cy="18" r="1.2" /><circle cx="15" cy="18" r="1.2" /></>,
+    list: <><line x1="8" y1="6" x2="20" y2="6" /><line x1="8" y1="12" x2="20" y2="12" /><line x1="8" y1="18" x2="20" y2="18" /><circle cx="4" cy="6" r="0.6" /><circle cx="4" cy="12" r="0.6" /><circle cx="4" cy="18" r="0.6" /></>,
+    check: <polyline points="5 12.5 10 17 19 7.5" />,
 };
 
 // Return-% cell. Colour follows the *displayed* (rounded) value, so a -0.3% move that
@@ -2177,209 +2111,173 @@ const wlAnnMatches = (a, key) => {
     return true;
 };
 
-// ─── Desktop Table (grid-based, matches template layout) ──────
-const WL_GRID_COLS = "36px 36px minmax(150px,1.6fr) 90px 84px minmax(96px,1fr) 88px 88px 88px minmax(96px,1fr) 26px";
+// ─── Desktop / tablet table — responsive column set ───────────
+// Columns are chosen from the width the table actually has (sidebar and side panels
+// open or closed), so it never squeezes: lower-priority columns drop out first.
+const WL_COLS = {
+    rank:  { w: "28px", label: "#" },
+    star:  { w: "28px", label: "", align: "center" },
+    stock: { w: "minmax(168px,1.8fr)", label: "Stock" },
+    rs:    { w: "52px", label: "RS", sort: "rs_rating" },
+    stage: { w: "82px", label: "Stage" },
+    price: { w: "minmax(92px,0.9fr)", label: "Price", sort: "close", align: "right" },
+    spark: { w: "80px", label: "3M Trend", align: "center" },
+    r3:    { w: "60px", label: "3M", sort: "ret_3m", align: "right" },
+    r6:    { w: "60px", label: "6M", sort: "ret_6m", align: "right" },
+    r12:   { w: "64px", label: "12M", sort: "ret_12m", align: "right" },
+    range: { w: "106px", label: "52W Range", sort: "pct_from_high" },
+    mcap:  { w: "minmax(90px,0.8fr)", label: "Mkt Cap", sort: "market_cap_cr", align: "right" },
+    act:   { w: "24px", label: "" },
+};
+function wlColsFor(width) {
+    // Thresholds = sum of each set's minimum column widths + gaps + a little air.
+    if (width >= 1064) return ["rank", "star", "stock", "rs", "stage", "price", "spark", "r3", "r6", "r12", "range", "mcap", "act"];
+    if (width >= 924) return ["star", "stock", "rs", "stage", "price", "spark", "r3", "r6", "r12", "range", "act"];
+    if (width >= 834) return ["star", "stock", "rs", "stage", "price", "r3", "r6", "r12", "range", "act"];
+    if (width >= 716) return ["star", "stock", "rs", "stage", "price", "r3", "r6", "r12", "act"];
+    return ["star", "stock", "rs", "price", "r3", "r12", "act"];
+}
+const WL_COL_GAP = 10;
 
-const WlTableHeader = memo(({ T, sortCol, sortAsc, onSort }) => {
-    const Head = ({ label, field, align = "left" }) => (
-        <div
-            className={field ? "wl-th" : undefined}
-            onClick={field ? () => onSort(field) : undefined}
-            style={{
-                display: "flex", alignItems: "center", gap: 4,
-                justifyContent: align === "right" ? "flex-end" : align === "center" ? "center" : "flex-start",
-                cursor: field ? "pointer" : "default", userSelect: "none",
-                fontSize: 12.5, fontWeight: 700, color: sortCol === field ? T.text : T.muted,
-                textTransform: "uppercase", letterSpacing: "0.07em",
-                fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
-                transition: "color 0.12s ease",
-            }}
-        >
-            {label}
-            {field && sortCol === field && <span style={{ fontSize: 10, opacity: 0.7, color: T.accent }}>{sortAsc ? "▲" : "▼"}</span>}
-        </div>
-    );
-    return (
-        <div style={{
-            display: "grid", gridTemplateColumns: WL_GRID_COLS, gap: 12, alignItems: "center",
-            // 17px = row padding (16) + row's 1px border, so header columns sit exactly over the cells
-            padding: "0 17px 10px", borderBottom: `1px solid ${T.border}`, marginBottom: 4,
-        }}>
-            <Head label="#" />
-            <Head label="★" align="center" />
-            <Head label="Stock" />
-            <Head label="RS" field="rs_rating" />
-            <Head label="Stage" />
-            <Head label="Price" field="close" align="right" />
-            <Head label="3M Ret" field="ret_3m" align="right" />
-            <Head label="6M Ret" field="ret_6m" align="right" />
-            <Head label="12M Ret" field="ret_12m" align="right" />
-            <Head label="Market Cap" align="right" />
-            <div />
-        </div>
-    );
-});
+const SortArrow = ({ asc, T }) => (
+    <span style={{ display: "inline-flex", color: T.accent }}>
+        <WlSvg size={11} sw={2.4}>{asc ? WL_ICON.chevUp : WL_ICON.chevDown}</WlSvg>
+    </span>
+);
 
-const WlTableRow = memo(({ row, rank, price, marketCap, companyName, onRemove, onToggleStar, onExpand, isExpanded, T, bestPriceFn, isPricePendingFn, isMarketLiveFn }) => {
-    const [hov, setHov] = useState(false);
+const WlTableHeader = memo(({ T, sortCol, sortAsc, onSort, cols, grid }) => (
+    <div role="row" style={{
+        display: "grid", gridTemplateColumns: grid, columnGap: WL_COL_GAP, alignItems: "center",
+        // 17px = row padding (16) + the row's 1px border, so headings sit exactly over the cells
+        padding: "0 17px 9px", borderBottom: `1px solid ${T.border}`,
+    }}>
+        {cols.map(k => {
+            const c = WL_COLS[k];
+            const active = !!c.sort && sortCol === c.sort;
+            const right = c.align === "right";
+            return (
+                <div key={k} role="columnheader"
+                    className={c.sort ? "wl-th" : undefined}
+                    onClick={c.sort ? () => onSort(c.sort) : undefined}
+                    aria-sort={active ? (sortAsc ? "ascending" : "descending") : undefined}
+                    style={{
+                        display: "flex", alignItems: "center", gap: 3, minWidth: 0,
+                        justifyContent: right ? "flex-end" : c.align === "center" ? "center" : "flex-start",
+                        cursor: c.sort ? "pointer" : "default", userSelect: "none", whiteSpace: "nowrap",
+                        fontSize: 11, fontWeight: 600, letterSpacing: "0.06em", textTransform: "uppercase",
+                        color: active ? T.text : (T.muted ?? T.subtext), fontFamily: FS, transition: "color 0.12s ease",
+                    }}>
+                    {right && active && <SortArrow asc={sortAsc} T={T} />}
+                    {c.label}
+                    {!right && active && <SortArrow asc={sortAsc} T={T} />}
+                </div>
+            );
+        })}
+    </div>
+));
+
+const WlTableRow = memo(({ row, rank, price, marketCap, companyName, sparkData, earningsDate, onRemove, onToggleStar, onExpand, isExpanded, isKeySelected, T, bestPriceFn, isPricePendingFn, isMarketLiveFn, cols, grid }) => {
     const _bp = bestPriceFn ? bestPriceFn(row.ticker, price?.price ?? row.close) : null;
     const p = _bp?.price ?? price?.price ?? row.close;
     const isPending = isMarketLiveFn?.() && isPricePendingFn?.(row.ticker) && (price?.price ?? row.close) != null;
     const rsVal = row.rs_rating != null ? Math.round(+row.rs_rating) : null;
-
-    // Stage — a quiet dot + label rather than a filled box, so it doesn't
-    // compete visually when most rows in a well-curated list share Stage 2.
-    const STAGE_CFG = {
-        stage1: { label: "Stage 1", color: T.subtext, dot: T.subtext },
-        stage2: { label: "Stage 2", color: T.greenText ?? T.green, dot: T.green },
-        stage4: { label: "Stage 4", color: T.redText ?? T.neg, dot: T.neg },
-    };
-    const stageCfg = STAGE_CFG[row.trend] || null;
-    const isLeader = rsVal != null && rsVal >= 90;
     const isStarred = !!row.is_starred;
     const starTone = T.gold ?? "#f59e0b";
+    const numCell = { textAlign: "right", fontFamily: FM, ...NUM, whiteSpace: "nowrap" };
+
+    const cell = k => {
+        switch (k) {
+            case "rank":
+                return <div key={k} style={{ fontSize: 12, color: T.muted ?? T.subtext, fontFamily: FM, ...NUM }}>{rank}</div>;
+            case "star":
+                return (
+                    <div key={k} style={{ display: "flex", justifyContent: "center" }}>
+                        <button
+                            className={`wl-star${isStarred ? " on" : ""}`}
+                            onClick={e => { e.stopPropagation(); onToggleStar?.(row.ticker, !isStarred); }}
+                            title={isStarred ? "Unstar this stock" : "Star this stock"}
+                            aria-label={isStarred ? `Unstar ${row.ticker}` : `Star ${row.ticker}`}
+                            aria-pressed={isStarred}
+                            style={{
+                                width: 26, height: 26, display: "flex", alignItems: "center", justifyContent: "center",
+                                borderRadius: 7, border: "none", background: "transparent", padding: 0, cursor: "pointer",
+                                color: isStarred ? starTone : (T.muted ?? T.subtext),
+                            }}
+                        ><WlSvg size={14} sw={1.7} fill={isStarred ? "currentColor" : "none"}>{WL_ICON.star}</WlSvg></button>
+                    </div>
+                );
+            case "stock":
+                return (
+                    <div key={k} style={{ minWidth: 0 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0 }}>
+                            <span style={{ fontSize: 13.5, fontWeight: 600, color: T.text, fontFamily: FM, letterSpacing: "0.01em", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                                {row.ticker}
+                            </span>
+                            <ResultsChip date={earningsDate} T={T} />
+                        </div>
+                        <div style={{ fontSize: 12, color: T.subtext, fontFamily: FS, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", marginTop: 2 }}>
+                            {companyName || row.name || " "}
+                        </div>
+                    </div>
+                );
+            case "rs":
+                return <div key={k}><RsCell v={rsVal} T={T} /></div>;
+            case "stage":
+                return <div key={k}><StageTag trend={row.trend} T={T} /></div>;
+            case "price":
+                return (
+                    <div key={k} style={{ ...numCell, fontSize: 13.5, fontWeight: 500, color: T.text }}>
+                        {fmt.priceFull(p)}
+                        {isPending && <span title="Fetching live price…" className="wl-live-dot" style={{ background: T.green }} />}
+                    </div>
+                );
+            case "spark":
+                return (
+                    <div key={k} style={{ display: "flex", justifyContent: "center" }}>
+                        <Sparkline data={sparkData} width={64} height={22} pos={T.pos} neg={T.neg} fill strokeWidth={1.3} />
+                    </div>
+                );
+            case "r3": case "r6": case "r12": {
+                const c = wlRetCell(row[k === "r3" ? "ret_3m" : k === "r6" ? "ret_6m" : "ret_12m"], T);
+                return <div key={k} style={{ ...numCell, fontSize: 13, fontWeight: 500, color: c.color }}>{c.text}</div>;
+            }
+            case "range":
+                return <div key={k}><RangeMini low={row.low_52w} high={row.high_52w} close={p ?? row.close} pctFromHigh={row.pct_from_high} T={T} /></div>;
+            case "mcap":
+                return <div key={k} style={{ ...numCell, fontSize: 12.5, color: T.subtext }}>{marketCap != null ? fmt.marketCap(marketCap) : "—"}</div>;
+            case "act":
+                return (
+                    <button key={k}
+                        className="wl-remove-btn"
+                        onClick={e => { e.stopPropagation(); onRemove(row.ticker); }}
+                        title="Remove from watchlist" aria-label={`Remove ${row.ticker} from watchlist`}
+                        style={{
+                            opacity: 0, transition: "opacity 0.15s, color 0.15s, background 0.15s",
+                            background: "none", border: "none", cursor: "pointer", color: T.subtext, padding: 0,
+                            width: 24, height: 24, borderRadius: 6, display: "flex", alignItems: "center", justifyContent: "center",
+                        }}
+                    ><WlSvg size={12} sw={2.2}>{WL_ICON.close}</WlSvg></button>
+                );
+            default:
+                return <div key={k} />;
+        }
+    };
 
     return (
         <div
-            className="wl-stock-row"
+            role="row"
+            className={`wl-trow${isExpanded ? " is-open" : ""}${isKeySelected ? " is-key" : ""}`}
             onClick={() => onExpand(row.ticker)}
-            onMouseEnter={() => setHov(true)}
-            onMouseLeave={() => setHov(false)}
             style={{
-                display: "grid", gridTemplateColumns: WL_GRID_COLS, gap: 12, alignItems: "center",
-                padding: "13px 16px",
-                borderRadius: 12,
-                cursor: "pointer",
-                backgroundColor: isExpanded ? `${T.accent}10` : hov ? T.hover : (isStarred ? `${starTone}0a` : "transparent"),
-                // Hairline divider instead of zebra striping + a gold left edge on every RS leader
-                // (which, in a curated list, was every row and read as visual noise).
-                backgroundImage: "linear-gradient(rgba(148,163,184,0.18), rgba(148,163,184,0.18))",
-                backgroundRepeat: "no-repeat",
-                backgroundSize: hov || isExpanded ? "0 0" : "calc(100% - 32px) 1px",
-                backgroundPosition: "center bottom",
-                border: `1px solid ${isExpanded ? `${T.accent}35` : "transparent"}`,
-                // Inset bar (not borderLeft) so row width never changes and columns stay aligned with the header
-                boxShadow: isExpanded ? `inset 3px 0 0 ${T.accent}` : isStarred ? `inset 3px 0 0 ${starTone}77` : "none",
-                transition: "background-color 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease",
+                display: "grid", gridTemplateColumns: grid, columnGap: WL_COL_GAP, alignItems: "center",
+                minHeight: 52, padding: "7px 16px", borderRadius: 9, cursor: "pointer",
+                border: `1px solid ${isExpanded ? `${T.accent}45` : "transparent"}`,
+                ...(isExpanded ? { backgroundColor: `color-mix(in srgb, ${T.accent} 8%, transparent)` } : null),
+                // Inset bars (not borderLeft) so the row width never changes and columns stay aligned with the header
+                boxShadow: isExpanded ? `inset 3px 0 0 ${T.accent}` : isStarred ? `inset 2px 0 0 ${starTone}` : "none",
             }}
         >
-            <div style={{ fontSize: 13.5, color: T.muted, fontFamily: "'IBM Plex Mono', monospace" }}>{rank}</div>
-
-            <div style={{ display: "flex", justifyContent: "center" }}>
-                <button
-                    onClick={e => { e.stopPropagation(); onToggleStar?.(row.ticker, !isStarred); }}
-                    title={isStarred ? "Unstar this stock" : "Star this stock"}
-                    aria-label={isStarred ? "Unstar this stock" : "Star this stock"}
-                    style={{
-                        width: 28, height: 28, display: "flex", alignItems: "center", justifyContent: "center",
-                        borderRadius: 8, border: `1px solid ${isStarred ? `${starTone}44` : T.border}`,
-                        background: isStarred ? `${starTone}14` : "transparent",
-                        color: isStarred ? starTone : T.subtext, cursor: "pointer",
-                        transition: "all 0.14s ease", flexShrink: 0,
-                    }}
-                    onMouseEnter={e => {
-                        e.currentTarget.style.background = isStarred ? `${starTone}1f` : T.hover;
-                        e.currentTarget.style.color = isStarred ? starTone : T.text;
-                    }}
-                    onMouseLeave={e => {
-                        e.currentTarget.style.background = isStarred ? `${starTone}14` : "transparent";
-                        e.currentTarget.style.color = isStarred ? starTone : T.subtext;
-                    }}
-                >
-                    <WlSvg size={14} sw={1.7} fill={isStarred ? "currentColor" : "none"}>{WL_ICON.star}</WlSvg>
-                </button>
-            </div>
-
-            <div style={{ minWidth: 0 }}>
-                <div style={{
-                    fontSize: 15.5, fontWeight: 650, color: T.text, fontFamily: "'IBM Plex Mono', monospace",
-                    letterSpacing: "0.02em", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
-                }}>
-                    {row.ticker}
-                </div>
-                {companyName && (
-                    <div style={{
-                        fontSize: 12.5, color: T.subtext, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
-                        whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", marginTop: 2,
-                    }}>
-                        {companyName}
-                    </div>
-                )}
-            </div>
-
-            <div>
-                {rsVal != null ? (
-                    isLeader ? (
-                        <span style={{
-                            display: "inline-flex", alignItems: "baseline", gap: 1, fontSize: 15, fontWeight: 700,
-                            color: T.greenText ?? T.green,
-                            background: `${T.green}12`,
-                            borderRadius: 8, padding: "3px 0", minWidth: 38, justifyContent: "center",
-                            boxShadow: `inset 0 0 0 1px ${T.green}26`,
-                            fontFamily: "'IBM Plex Mono', monospace",
-                        }}>
-                            {rsVal}
-                        </span>
-                    ) : (
-                        <span style={{
-                            display: "inline-block", minWidth: 38, textAlign: "center",
-                            fontSize: 15, fontWeight: 600,
-                            color: rsVal >= 70 ? T.text : T.subtext,
-                            fontFamily: "'IBM Plex Mono', monospace",
-                        }}>
-                            {rsVal}
-                        </span>
-                    )
-                ) : <span style={{ color: T.muted, fontSize: 14 }}>—</span>}
-            </div>
-
-            <div>
-                {stageCfg ? (
-                    <span style={{
-                        display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 500,
-                        color: stageCfg.color, whiteSpace: "nowrap",
-                        fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", letterSpacing: "0.01em",
-                    }}>
-                        <span style={{ width: 6, height: 6, borderRadius: "50%", background: stageCfg.dot, flexShrink: 0,
-                            boxShadow: row.trend === "stage1" ? "none" : `0 0 0 3px color-mix(in srgb, ${stageCfg.dot} 18%, transparent)` }} />
-                        {stageCfg.label}
-                    </span>
-                ) : <span style={{ color: T.muted, fontSize: 14 }}>—</span>}
-            </div>
-
-            <div style={{ textAlign: "right", fontSize: 15.5, fontWeight: 500, color: T.text, fontFamily: "'IBM Plex Mono', monospace", fontVariantNumeric: "tabular-nums" }}>
-                {/* always 2 decimals so ₹3,362.00 / ₹1,535.40 / ₹439.45 line up on the decimal point */}
-                {fmt.priceFull(p)}
-                {isPending && (
-                    <span style={{ display: "inline-block", width: 4, height: 4, borderRadius: "50%", background: T.green, opacity: 0.6, marginLeft: 4, animation: "wlPricePulse 1.2s ease-in-out infinite" }} />
-                )}
-            </div>
-
-            {["ret_3m", "ret_6m", "ret_12m"].map(k => {
-                const c = wlRetCell(row[k], T);
-                return (
-                    <div key={k} style={{ textAlign: "right", fontSize: 15, fontWeight: 500, color: c.color, fontFamily: "'IBM Plex Mono', monospace", fontVariantNumeric: "tabular-nums" }}>
-                        {c.text}
-                    </div>
-                );
-            })}
-
-            <div style={{ textAlign: "right", fontSize: 14, color: T.subtext, fontFamily: "'IBM Plex Mono', monospace", fontVariantNumeric: "tabular-nums" }}>
-                {marketCap != null ? fmt.marketCap(marketCap) : "—"}
-            </div>
-
-            <button
-                className="wl-remove-btn"
-                onClick={e => { e.stopPropagation(); onRemove(row.ticker); }}
-                title="Remove from watchlist"
-                aria-label={`Remove ${row.ticker} from watchlist`}
-                style={{
-                    opacity: hov ? 0.5 : 0, transition: "opacity 0.15s, color 0.15s",
-                    background: "none", border: "none", cursor: "pointer",
-                    color: T.subtext, padding: 0, width: 24, height: 24, borderRadius: 7,
-                    display: "flex", alignItems: "center", justifyContent: "center",
-                }}
-            ><WlSvg size={12} sw={2.2}>{WL_ICON.close}</WlSvg></button>
+            {cols.map(cell)}
         </div>
     );
 });
@@ -2404,31 +2302,31 @@ function ComparePanel({ watchlists, token, onClose, T }) {
             <div style={{ background: T.surface, border: `1px solid ${T.border}`, borderRadius: 10, padding: 22, width: 580, maxHeight: "80vh", overflow: "auto" }}>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
                     <h3 style={{ fontSize: 13, fontWeight: 500, color: T.text, margin: 0 }}>Compare Watchlists</h3>
-                    <button onClick={onClose} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 5, color: T.subtext, cursor: "pointer", fontSize: 12, padding: "4px 8px" }}>✕</button>
+                    <button onClick={onClose} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 6, color: T.subtext, cursor: "pointer", fontSize: 12, padding: "4px 8px" }}>✕</button>
                 </div>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginBottom: 12 }}>
                     {watchlists.map(w => (
                         <button key={w.id} onClick={() => toggle(w.id)}
                             style={{
-                                padding: "3px 11px", borderRadius: 14, fontSize: 11, cursor: "pointer",
-                                background: sel.includes(w.id) ? `${T.green}18` : "transparent",
-                                color: sel.includes(w.id) ? T.green : T.subtext,
-                                border: `1px solid ${sel.includes(w.id) ? T.green : T.border}`
+                                padding: "3px 11px", borderRadius: 10, fontSize: 11, cursor: "pointer",
+                                background: sel.includes(w.id) ? `${T.accent}18` : "transparent",
+                                color: sel.includes(w.id) ? T.accent : T.subtext,
+                                border: `1px solid ${sel.includes(w.id) ? T.accent : T.border}`
                             }}>{w.name}</button>
                     ))}
                 </div>
                 <button onClick={run} disabled={sel.length < 2 || busy}
-                    style={{ padding: "5px 16px", background: "#22c55e", color: "#08210f", border: "none", borderRadius: 5, fontSize: 12, fontWeight: 700, cursor: sel.length < 2 ? "not-allowed" : "pointer", opacity: sel.length < 2 ? 0.5 : 1, marginBottom: 16 }}>
+                    style={{ padding: "5px 16px", background: T.accent, color: T.surface, border: "none", borderRadius: 6, fontSize: 12, fontWeight: 600, cursor: sel.length < 2 ? "not-allowed" : "pointer", opacity: sel.length < 2 ? 0.5 : 1, marginBottom: 16 }}>
                     {busy ? "Comparing…" : "Compare"}</button>
                 {data.length > 0 && (
                     <div style={{ display: "grid", gridTemplateColumns: `repeat(${Math.min(data.length, 3)},1fr)`, gap: 8 }}>
                         {data.map(d => (
-                            <div key={d.watchlist_id} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 7, padding: 10 }}>
-                                <div style={{ fontSize: 11, fontWeight: 700, color: T.text, marginBottom: 8, borderBottom: `1px solid ${T.border}`, paddingBottom: 6 }}>{wlMap[d.watchlist_id] || "—"}</div>
+                            <div key={d.watchlist_id} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 6, padding: 10 }}>
+                                <div style={{ fontSize: 11, fontWeight: 600, color: T.text, marginBottom: 8, borderBottom: `1px solid ${T.border}`, paddingBottom: 6 }}>{wlMap[d.watchlist_id] || "—"}</div>
                                 {[["Stocks", d.stock_count, T.text], ["Avg RS", d.avg_rs, T.green], ["Avg 3M", fmt.pct(d.avg_ret_3m), retColor(d.avg_ret_3m, T)], ["Avg 6M", fmt.pct(d.avg_ret_6m), retColor(d.avg_ret_6m, T)], ["Avg 12M", fmt.pct(d.avg_ret_12m), retColor(d.avg_ret_12m, T)]].map(([l, v, c]) => (
                                     <div key={l} style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
-                                        <span style={{ fontSize: 10, color: T.subtext }}>{l}</span>
-                                        <span style={{ fontSize: 11, fontWeight: 700, color: c, fontFamily: "'IBM Plex Mono',monospace" }}>{v}</span>
+                                        <span style={{ fontSize: 11, color: T.subtext }}>{l}</span>
+                                        <span style={{ fontSize: 11, fontWeight: 600, color: c, fontFamily: FM }}>{v}</span>
                                     </div>
                                 ))}
                             </div>
@@ -2470,7 +2368,7 @@ function DetailPanel({ row, sparkData, onClose, T }) {
     const MetricRow = ({ label, value, color }) => (
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "7px 0", borderBottom: `1px solid ${T.border}` }}>
             <span style={{ fontSize: 11, color: T.subtext }}>{label}</span>
-            <span style={{ fontSize: 12, fontWeight: 700, color: color || T.text, fontFamily: "'IBM Plex Mono',monospace" }}>{value}</span>
+            <span style={{ fontSize: 12, fontWeight: 600, color: color || T.text, fontFamily: FM }}>{value}</span>
         </div>
     );
     return (
@@ -2486,15 +2384,15 @@ function DetailPanel({ row, sparkData, onClose, T }) {
                 {/* Header */}
                 <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between" }}>
                     <div>
-                        <div style={{ fontSize: 18, fontWeight: 700, color: T.text, fontFamily: "'IBM Plex Mono',monospace", letterSpacing: "0.01em" }}>{row.ticker}</div>
-                        <div style={{ fontSize: 21, fontWeight: 700, color: T.text, fontFamily: "'IBM Plex Mono',monospace", marginTop: 2 }}>{fmt.priceFull(row.close)}</div>
+                        <div style={{ fontSize: 20, fontWeight: 600, color: T.text, fontFamily: FM, letterSpacing: "0.01em" }}>{row.ticker}</div>
+                        <div style={{ fontSize: 20, fontWeight: 600, color: T.text, fontFamily: FM, marginTop: 2 }}>{fmt.priceFull(row.close)}</div>
                         <div style={{ display: "flex", gap: 8, marginTop: 5, alignItems: "center" }}>
                             {row.rs_rating != null && (
-                                <span style={{ fontSize: 11, fontWeight: 700, color: T.green, fontFamily: "'IBM Plex Mono',monospace" }}>RS {Math.round(row.rs_rating)}</span>
+                                <span style={{ fontSize: 11, fontWeight: 600, color: T.green, fontFamily: FM }}>RS {Math.round(row.rs_rating)}</span>
                             )}
                             {row.trend && (
                                 <span style={{
-                                    fontSize: 10, padding: "2px 6px", borderRadius: 3,
+                                    fontSize: 11, padding: "2px 6px", borderRadius: 6,
                                     border: `1px solid ${T.border}`, color: T.subtext,
                                 }}>
                                     {row.trend === "stage2" ? "Stage 2 ↑" : row.trend === "stage1" ? "Stage 1 →" : "Stage 4 ↓"}
@@ -2502,18 +2400,18 @@ function DetailPanel({ row, sparkData, onClose, T }) {
                             )}
                         </div>
                     </div>
-                    <button onClick={onClose} style={{ background: "transparent", border: `1px solid ${T.border}`, borderRadius: 5, padding: "4px 8px", cursor: "pointer", color: T.subtext, fontSize: 12 }}>✕</button>
+                    <button onClick={onClose} style={{ background: "transparent", border: `1px solid ${T.border}`, borderRadius: 6, padding: "4px 8px", cursor: "pointer", color: T.subtext, fontSize: 12 }}>✕</button>
                 </div>
 
                 {/* Chart */}
                 <div style={{ background: T.card, borderRadius: 6, padding: "10px 10px 6px", overflow: "hidden" }}>
-                    <div style={{ fontSize: 9, color: T.subtext, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 8 }}>90-Day Chart</div>
+                    <div style={{ fontSize: 11, color: T.subtext, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 8 }}>90-Day Chart</div>
                     <SparkChart />
                 </div>
 
                 {/* Performance */}
                 <div>
-                    <div style={{ fontSize: 9, color: T.subtext, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: 4 }}>Performance</div>
+                    <div style={{ fontSize: 11, color: T.subtext, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: 4 }}>Performance</div>
                     <MetricRow label="3 Month" value={fmt.pct(row.ret_3m)} color={rc(row.ret_3m)} />
                     <MetricRow label="6 Month" value={fmt.pct(row.ret_6m)} color={rc(row.ret_6m)} />
                     <MetricRow label="12 Month" value={fmt.pct(row.ret_12m)} color={rc(row.ret_12m)} />
@@ -2521,7 +2419,7 @@ function DetailPanel({ row, sparkData, onClose, T }) {
 
                 {/* Levels */}
                 <div>
-                    <div style={{ fontSize: 9, color: T.subtext, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: 4 }}>Levels</div>
+                    <div style={{ fontSize: 11, color: T.subtext, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: 4 }}>Levels</div>
                     <MetricRow label="52W High" value={fmt.priceFull(row.high_52w)} />
                     <MetricRow label="52W Low" value={fmt.priceFull(row.low_52w)} />
                     <MetricRow label="50 DMA" value={fmt.priceFull(row.sma50)} />
@@ -2531,7 +2429,7 @@ function DetailPanel({ row, sparkData, onClose, T }) {
 
                 {/* Quality */}
                 <div>
-                    <div style={{ fontSize: 9, color: T.subtext, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: 4 }}>Quality</div>
+                    <div style={{ fontSize: 11, color: T.subtext, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: 4 }}>Quality</div>
                     <MetricRow label="RS Rating" value={row.rs_rating != null ? Math.round(row.rs_rating) : "—"} color={T.green} />
                     <MetricRow label="Rel Volume" value={row.rel_vol != null ? `${row.rel_vol.toFixed(1)}×` : "—"} color={row.rel_vol >= 2 ? T.pos : undefined} />
                     {row.pct_from_high != null && <MetricRow label="From 52W High" value={fmt.pct(row.pct_from_high)} color={rc(row.pct_from_high)} />}
@@ -2543,9 +2441,173 @@ function DetailPanel({ row, sparkData, onClose, T }) {
 }
 
 // ═══════════════════════════════════════════════════════════════
+//  KPI STRIP — one card, six figures for the list on screen
+// ═══════════════════════════════════════════════════════════════
+function KpiStrip({ rows, marketCaps, T, perRow }) {
+    const s = useMemo(() => {
+        const n = rows.length;
+        const med = arr => {
+            if (!arr.length) return null;
+            const v = [...arr].sort((a, b) => a - b), m = Math.floor(v.length / 2);
+            return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
+        };
+        const rsVals = rows.map(r => r.rs_rating).filter(v => v != null);
+        const r3 = rows.map(r => r.ret_3m).filter(v => v != null && isFinite(+v)).map(Number);
+        const with50 = rows.filter(r => r.close != null && r.sma50 != null);
+        const caps = rows.map(r => marketCaps[r.ticker]).filter(v => v != null && isFinite(+v)).map(Number);
+        return {
+            n,
+            avgRS: rsVals.length ? Math.round(rsVals.reduce((a, v) => a + v, 0) / rsVals.length) : null,
+            leaders: rows.filter(r => (r.rs_rating ?? 0) >= 90).length,
+            stage2: rows.filter(r => r.trend === "stage2").length,
+            above50: with50.filter(r => r.close > r.sma50).length, den50: with50.length,
+            med3m: med(r3), pos3m: r3.filter(v => v > 0).length, n3: r3.length,
+            medCap: med(caps), avgCap: caps.length ? caps.reduce((a, v) => a + v, 0) / caps.length : null,
+        };
+    }, [rows, marketCaps]);
+
+    const gold = T.gold ?? T.amber ?? "#d97706";
+    const pctOf = (v, d) => (d ? Math.round((v / d) * 100) : 0);
+    const tier = s.avgRS == null ? null
+        : s.avgRS >= 80 ? { label: "Very strong", tone: T.green }
+            : s.avgRS >= 60 ? { label: "Strong", tone: T.green }
+                : s.avgRS >= 40 ? { label: "Average", tone: gold }
+                    : { label: "Weak", tone: T.neg };
+    const b50 = s.den50 ? pctOf(s.above50, s.den50) : null;
+    const m3 = s.med3m != null ? wlRetCell(s.med3m, T) : null;
+
+    const cells = [
+        { k: "rs", label: "Avg RS", value: s.avgRS ?? "—", tone: tier?.tone, chip: tier?.label, meter: s.avgRS != null ? s.avgRS / 100 : null, meterTone: tier?.tone, sub: "Rating out of 99" },
+        { k: "ld", label: "RS Leaders", value: s.leaders, meter: s.n ? s.leaders / s.n : 0, meterTone: gold, sub: `RS ≥ 90 · ${pctOf(s.leaders, s.n)}% of list` },
+        { k: "s2", label: "Stage 2", value: s.stage2, tone: T.greenText ?? T.green, meter: s.n ? s.stage2 / s.n : 0, meterTone: T.green, sub: `${pctOf(s.stage2, s.n)}% in an uptrend` },
+        { k: "b50", label: "Above 50 DMA", value: b50 != null ? `${b50}%` : "—", meter: b50 != null ? b50 / 100 : null,
+          meterTone: b50 == null ? T.subtext : b50 >= 60 ? T.green : b50 >= 40 ? gold : T.neg, sub: `${s.above50} of ${s.den50} stocks` },
+        { k: "r3", label: "Median 3M Return", value: m3 ? m3.text : "—", tone: m3?.color, sub: `${s.pos3m} of ${s.n3} positive` },
+        { k: "mc", label: "Median Mkt Cap", value: fmt.marketCap(s.medCap), sub: s.avgCap != null ? `Average ${fmt.marketCap(s.avgCap)}` : null },
+    ];
+
+    return (
+        <div role="list" aria-label="Watchlist summary" style={{
+            display: "grid", gridTemplateColumns: `repeat(${perRow}, minmax(0, 1fr))`, gap: 1,
+            background: T.border, border: `1px solid ${T.border}`, borderRadius: 12, overflow: "hidden",
+            boxShadow: T.shadow || "none",
+        }}>
+            {cells.map(c => (
+                <div key={c.k} role="listitem" style={{ background: T.card, padding: "12px 16px 13px", minWidth: 0, display: "flex", flexDirection: "column" }}>
+                    <div style={{ fontSize: 11, fontWeight: 600, color: T.muted ?? T.subtext, letterSpacing: "0.07em", textTransform: "uppercase", fontFamily: FS, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{c.label}</div>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 7, minWidth: 0 }}>
+                        <span style={{ fontSize: 21, fontWeight: 600, lineHeight: 1.1, letterSpacing: "-0.02em", color: c.tone ?? T.text, fontFamily: FM, whiteSpace: "nowrap", ...NUM }}>{c.value}</span>
+                        {c.chip && (
+                            <span style={{ fontSize: 11, fontWeight: 600, color: c.tone, background: `color-mix(in srgb, ${c.tone} 12%, transparent)`, borderRadius: 6, padding: "2px 7px", fontFamily: FS, whiteSpace: "nowrap" }}>{c.chip}</span>
+                        )}
+                    </div>
+                    <div style={{ marginTop: "auto", paddingTop: 9 }}>
+                        {c.meter != null && (
+                            <div style={{ height: 3, borderRadius: 3, background: T.mutedFill ?? T.border, overflow: "hidden", marginBottom: 7 }}>
+                                <div className="wl-meter-fill" style={{ width: `${Math.max(2, Math.min(100, c.meter * 100))}%`, height: "100%", borderRadius: 3, background: c.meterTone }} />
+                            </div>
+                        )}
+                        {c.sub && <div style={{ fontSize: 11.5, color: T.subtext, fontFamily: FS, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", ...NUM }}>{c.sub}</div>}
+                    </div>
+                </div>
+            ))}
+        </div>
+    );
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  DETAIL HEADER — shared by the desktop panel and the mobile sheet
+// ═══════════════════════════════════════════════════════════════
+// "Full analysis" link → PremiumTickerDashboard. Uses App's OpenTickerContext (in-app
+// navigation, same as the dashboard tables); Ctrl/Cmd/middle-click opens a new tab,
+// and without the context it falls back to a real /ticker/<SYM> link.
+function OpenTickerLink({ ticker, onOpenTicker, T, mobile }) {
+    const ctxOpen = React.useContext(OpenTickerContext);
+    const open = onOpenTicker || ctxOpen;
+    const sym = String(ticker || "").trim().toUpperCase();
+    const href = `/ticker/${encodeURIComponent(sym)}`;
+    const onClick = e => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button === 1 || !open) return; // browser handles it
+        e.preventDefault();
+        open(sym);
+    };
+    return (
+        <a href={href} onClick={onClick} className="wl-open-ticker"
+            aria-label={`Open full analysis for ${sym}`}
+            style={{
+                marginTop: 12, display: "flex", alignItems: "center", gap: 10, minHeight: mobile ? 44 : 38, padding: "0 12px",
+                borderRadius: 10, textDecoration: "none", cursor: "pointer",
+                background: T.accentSoft ?? `${T.accent}14`, border: `1px solid ${T.accent}33`, color: T.accent,
+                fontFamily: FS, transition: "background .15s ease, border-color .15s ease",
+            }}>
+            <WlSvg size={14} sw={2}><path d="M3 3v18h18" /><path d="M7 15l4-4 3 3 5-6" /></WlSvg>
+            <span style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "baseline", gap: 8, overflow: "hidden" }}>
+                <span style={{ fontSize: 13, fontWeight: 600, whiteSpace: "nowrap" }}>Full analysis</span>
+                <span style={{ fontSize: 11.5, color: T.subtext, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>Fundamentals · technicals · peers</span>
+            </span>
+            <span className="wl-open-arrow" style={{ display: "inline-flex", transition: "transform .15s ease" }}>
+                <WlSvg size={14} sw={2.2}><path d="M5 12h14" /><path d="M13 6l6 6-6 6" /></WlSvg>
+            </span>
+        </a>
+    );
+}
+
+function DetailHeader({ row, name, price, earningsDate, onClose, T, mobile, onOpenTicker }) {
+    const rs = row.rs_rating != null ? Math.round(+row.rs_rating) : null;
+    const stats = [["3M", row.ret_3m], ["6M", row.ret_6m], ["12M", row.ret_12m], ["From High", row.pct_from_high]];
+    return (
+        <div style={{
+            background: T.card, border: `1px solid ${T.border}`, borderRadius: 14,
+            padding: mobile ? "16px 16px 14px" : "16px 16px 14px", boxShadow: T.shadow || "none", flexShrink: 0,
+        }}>
+            <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12 }}>
+                <div style={{ minWidth: 0 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                        <span style={{ fontSize: 18, fontWeight: 600, color: T.text, fontFamily: FM, letterSpacing: "0.01em" }}>{row.ticker}</span>
+                        {STAGE_META[row.trend] && <StageTag trend={row.trend} T={T} compact />}
+                    </div>
+                    {name && (
+                        <div style={{ fontSize: 12.5, color: T.subtext, fontFamily: FS, marginTop: 3, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{name}</div>
+                    )}
+                </div>
+                <button onClick={onClose} aria-label="Close details" title="Close" className="wl-ctl"
+                    style={{
+                        width: mobile ? 34 : 30, height: mobile ? 34 : 30, flexShrink: 0, borderRadius: 8, padding: 0,
+                        display: "flex", alignItems: "center", justifyContent: "center",
+                        background: "transparent", border: `1px solid ${T.border}`, color: T.subtext, cursor: "pointer",
+                    }}><WlSvg size={13} sw={2.2}>{WL_ICON.close}</WlSvg></button>
+            </div>
+
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginTop: 12, flexWrap: "wrap" }}>
+                <span style={{ fontSize: 26, fontWeight: 600, color: T.text, fontFamily: FM, letterSpacing: "-0.02em", lineHeight: 1.1, ...NUM }}>{fmt.priceFull(price)}</span>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                    <RsPill v={rs} T={T} />
+                    <ResultsChip date={earningsDate} T={T} long />
+                </div>
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0,1fr))", marginTop: 14, paddingTop: 12, borderTop: `1px solid ${T.border}` }}>
+                {stats.map(([l, v], i) => {
+                    const isHigh = l === "From High";
+                    const c = isHigh ? { text: v == null ? "—" : fmt.pct(v).replace("-", MINUS_SIGN), color: T.text } : wlRetCell(v, T);
+                    return (
+                        <div key={l} style={{ paddingLeft: i ? 12 : 0, borderLeft: i ? `1px solid ${T.border}` : "none", minWidth: 0 }}>
+                            <div style={{ fontSize: 10.5, fontWeight: 600, color: T.muted ?? T.subtext, letterSpacing: "0.07em", textTransform: "uppercase", fontFamily: FS, whiteSpace: "nowrap" }}>{l}</div>
+                            <div style={{ fontSize: 14, fontWeight: 600, color: c.color, fontFamily: FM, marginTop: 4, ...NUM }}>{c.text}</div>
+                        </div>
+                    );
+                })}
+            </div>
+
+            <OpenTickerLink ticker={row.ticker} onOpenTicker={onOpenTicker} T={T} mobile={mobile} />
+        </div>
+    );
+}
+
+// ═══════════════════════════════════════════════════════════════
 //  MAIN COMPONENT
 // ═══════════════════════════════════════════════════════════════
-export default function WatchlistDashboard({ T, session, getToken, darkMode: darkModeProp, onToggleDark, onNavigateToScreen, onTechnoFunda,
+export default function WatchlistDashboard({ T, session, getToken, darkMode: darkModeProp, onToggleDark, onNavigateToScreen, onTechnoFunda, onOpenTicker,
     fetchAndCachePrice, bestPrice, isPricePending, isMarketLive }) {
     // ── Fallback stubs so the component works standalone (e.g. storybook / tests) ──
     const _isMarketLive = isMarketLive ?? _DEF_MARKET_LIVE;
@@ -2557,8 +2619,15 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
 
     // ── Mobile detection ─────────────────────────────────────────
     const [isMobile, setIsMobile] = useState(() => typeof window !== "undefined" && window.innerWidth < 768);
+    // Tablet band: too narrow for the desktop table (~1000px min) plus inline side panels.
+    const [isTablet, setIsTablet] = useState(() => typeof window !== "undefined" && window.innerWidth >= 768 && window.innerWidth < 1100);
+    // Cards on phones only — the table picks its columns from the width it actually has.
+    const useCards = isMobile;
     useEffect(() => {
-        const handler = () => setIsMobile(window.innerWidth < 768);
+        const handler = () => {
+            setIsMobile(window.innerWidth < 768);
+            setIsTablet(window.innerWidth >= 768 && window.innerWidth < 1100);
+        };
         window.addEventListener("resize", handler);
         return () => window.removeEventListener("resize", handler);
     }, []);
@@ -2606,6 +2675,23 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
     const [showStarredOnly, setShowStarredOnly] = useState(false);
     const [addStocksOpen, setAddStocksOpen] = useState(false);
     const [quickFilter, setQuickFilter] = useState(null);
+    const [listQuery, setListQuery] = useState(""); // client-side "find in list"
+    // Measured widths: the table area (drives the column set) and the toolbar (drives label density).
+    const [tableAreaEl, setTableAreaEl] = useState(null);
+    const [toolbarEl, setToolbarEl] = useState(null);
+    const [tableW, setTableW] = useState(1200);
+    const [barW, setBarW] = useState(1200);
+    useEffect(() => {
+        const pairs = [[tableAreaEl, setTableW], [toolbarEl, setBarW]].filter(([el]) => el);
+        if (!pairs.length || typeof ResizeObserver === "undefined") return;
+        const ros = pairs.map(([el, set]) => {
+            set(Math.round(el.getBoundingClientRect().width));
+            const ro = new ResizeObserver(es => { const w = Math.round(es[0].contentRect.width); if (w > 0) set(p => (Math.abs(p - w) < 2 ? p : w)); });
+            ro.observe(el);
+            return ro;
+        });
+        return () => ros.forEach(r => r.disconnect());
+    }, [tableAreaEl, toolbarEl]);
     const [expandedTicker, setExpandedTicker] = useState(null);
     const [keySelectedIdx, setKeySelectedIdx] = useState(-1);
     const [compareOpen, setCompareOpen] = useState(false);
@@ -2616,8 +2702,8 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
     const [earningsMap, setEarningsMap] = useState({});
     const [caDetailMap, setCaDetailMap] = useState({}); // ticker → { action, resultInfo } — loaded on-demand when a stock's detail panel is opened
     const [eventFilter, setEventFilter] = useState("all");
-    const [sidebarOpen, setSidebarOpen] = useState(() => typeof window === "undefined" || window.innerWidth >= 768);
-    const [feedOpen, setFeedOpen] = useState(() => typeof window === "undefined" || window.innerWidth >= 768);
+    const [sidebarOpen, setSidebarOpen] = useState(() => typeof window === "undefined" || window.innerWidth >= 1100);
+    const [feedOpen, setFeedOpen] = useState(() => typeof window === "undefined" || window.innerWidth >= 1280);
     const [earningsOpen, setEarningsOpen] = useState(false);
     const [feedAnnouncements, setFeedAnnouncements] = useState([]);
     const [feedLoading, setFeedLoading] = useState(true); // true until first cache/network resolves
@@ -2984,6 +3070,7 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
     }, [page, activeWl, sortCol, sortAsc, filtersApplied, quickFilter, showStarredOnly]);
 
     useEffect(() => { setPage(0); setKeySelectedIdx(-1); }, [activeWl, filtersApplied, quickFilter, showStarredOnly]);
+    useEffect(() => { setListQuery(""); }, [activeWl]);
 
     useEffect(() => {
         if (!rows.length) return;
@@ -3433,8 +3520,15 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
         const base = eventFilter === "high"
             ? rows.filter(r => (eventsMap[r.ticker]?.priority ?? 0) >= 4)
             : rows;
-        return showStarredOnly ? base.filter(r => r.is_starred) : base;
-    }, [rows, eventFilter, eventsMap, showStarredOnly]);
+        const starred = showStarredOnly ? base.filter(r => r.is_starred) : base;
+        const q = listQuery.trim().toLowerCase();
+        if (!q) return starred;
+        return starred.filter(r => (r.ticker || "").toLowerCase().includes(q) || (r.name || companyNames[r.ticker] || "").toLowerCase().includes(q));
+    }, [rows, eventFilter, eventsMap, showStarredOnly, listQuery, companyNames]);
+
+    // Responsive table columns: 36px = the rows scroller's horizontal padding.
+    const tableCols = useMemo(() => wlColsFor(tableW - 36 - scrollbarW), [tableW, scrollbarW]);
+    const tableGrid = useMemo(() => tableCols.map(k => WL_COLS[k].w).join(" "), [tableCols]);
 
     const QUICK_FILTERS = [
         { key: "stage2", label: "Stage 2" },
@@ -3445,10 +3539,12 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
     // No-auth state
     if (!session) return (
         <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", background: T.bg, flexDirection: "column", gap: 12 }}>
-            <div style={{ width: 40, height: 40, borderRadius: 10, border: `1px solid ${T.border}`, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 18, color: T.subtext, opacity: 0.3 }}>◈</div>
+            <div style={{ width: 48, height: 48, borderRadius: 14, background: T.mutedFill ?? T.hover, display: "flex", alignItems: "center", justifyContent: "center", color: T.subtext }}>
+                <WlSvg size={22} sw={1.6}>{WL_ICON.star}</WlSvg>
+            </div>
             <div style={{ textAlign: "center" }}>
-                <div style={{ fontSize: 14, fontWeight: 500, color: T.text, marginBottom: 4, opacity: 0.7, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif" }}>Sign in to use Watchlists</div>
-                <div style={{ fontSize: 12, color: T.subtext, opacity: 0.4, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif" }}>Track and analyse your favourite stocks.</div>
+                <div style={{ fontSize: 15, fontWeight: 600, color: T.text, marginBottom: 4, fontFamily: FS }}>Sign in to use Watchlists</div>
+                <div style={{ fontSize: 13, color: T.subtext, fontFamily: FS }}>Track and analyse your favourite stocks.</div>
             </div>
         </div>
     );
@@ -3470,9 +3566,9 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
     const panelFilterCount = Object.values(filtersApplied).filter(v => v != null).length;
     // One shared look for every toolbar control: same height, radius, type and icon rhythm.
     const ctlBtn = (extra = {}) => ({
-        height: 34, padding: "0 13px", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 7,
-        borderRadius: 9, border: `1px solid ${T.border}`, background: "transparent", color: T.text,
-        fontSize: 12.5, fontWeight: 600, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
+        height: 32, padding: "0 12px", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 7,
+        borderRadius: 8, border: `1px solid ${T.border}`, background: "transparent", color: T.text,
+        fontSize: 12.5, fontWeight: 600, fontFamily: FS,
         letterSpacing: "0.005em", cursor: "pointer", whiteSpace: "nowrap", flexShrink: 0, ...extra,
     });
 
@@ -3487,75 +3583,80 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
         @keyframes fadeIn{from{opacity:0}to{opacity:1}}
         @keyframes wlPricePulse{0%,100%{opacity:0.35}50%{opacity:1}}
         @keyframes wlChartSpin{to{transform:rotate(360deg)}}
-        @keyframes rowEnter{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
-        *{box-sizing:border-box}
-        ::-webkit-scrollbar{width:6px;height:6px}
-        ::-webkit-scrollbar-track{background:transparent;border-radius:3px}
-        ::-webkit-scrollbar-thumb{background:${T.border};border-radius:3px}
-        ::-webkit-scrollbar-thumb:hover{background:${T.subtext}}
-        .wl-stock-row:hover .wl-remove-btn{opacity:0.4!important}
-        .wl-remove-btn:hover{opacity:1!important;color:#ef4444!important}
+        @keyframes wlGrow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+        /* Everything below is scoped to the watchlist — nothing leaks into the rest of the app */
+        .wl-scope, .wl-scope *, .wl-scope *::before, .wl-scope *::after{box-sizing:border-box}
+        .wl-scope{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;font-family:${FS}}
+        .wl-scope ::-webkit-scrollbar{width:8px;height:8px}
+        .wl-scope ::-webkit-scrollbar-track{background:transparent}
+        .wl-scope ::-webkit-scrollbar-thumb{background:${T.border};border-radius:8px;border:2px solid transparent;background-clip:padding-box}
+        .wl-scope ::-webkit-scrollbar-thumb:hover{background:${T.subtext};background-clip:padding-box}
+        .wl-scope input::placeholder{color:${T.subtext};opacity:0.65}
+        .wl-scope button{font-family:inherit}
+        /* Table rows */
+        .wl-trow{transition:background-color 0.12s ease,border-color 0.12s ease}
+        .wl-trow:not(.is-open):hover,.wl-trow.is-key:not(.is-open){background-color:${T.hover}}
+        .wl-trow{background-image:linear-gradient(${T.border},${T.border});background-repeat:no-repeat;background-size:calc(100% - 32px) 1px;background-position:center bottom}
+        .wl-trow:hover,.wl-trow.is-open,.wl-trow.is-key{background-image:none}
+        .wl-trow:hover .wl-remove-btn,.wl-trow.is-key .wl-remove-btn{opacity:0.6!important}
+        .wl-remove-btn:hover{opacity:1!important;color:#ef4444!important;background:rgba(239,68,68,0.10)!important}
+        .wl-star:hover{background:${T.hover}!important;color:${T.gold ?? "#f59e0b"}!important}
+        .wl-card{transition:border-color 0.15s ease,background 0.15s ease}
+        .wl-card:active{transform:scale(0.995)}
+        .wl-live-dot{display:inline-block;width:5px;height:5px;border-radius:50%;margin-left:5px;vertical-align:middle;animation:wlPricePulse 1.2s ease-in-out infinite}
+        /* Sidebar */
         .wl-sidebar-item:hover{background:${T.chromeHover ?? T.hover}!important}
         .wl-sidebar-item:hover .wl-item-actions{opacity:1!important}
         .wl-drag-handle{opacity:0;transition:opacity 0.15s;touch-action:none}
-        .wl-sidebar-item:hover .wl-drag-handle{opacity:0.5}
+        .wl-sidebar-item:hover .wl-drag-handle{opacity:0.55}
         .wl-drag-handle:hover{opacity:1!important}
-        .wl-sidebar-item.wl-dragging{opacity:0.85;cursor:grabbing!important;background:${T.chromeActiveBg ?? T.chromeHover}!important}
-        .wl-toolbar-btn:hover{background:${T.hover}!important;color:${T.text}!important}
-        .wl-add-stocks-btn:hover{transform:translateY(-1px);filter:brightness(1.15);box-shadow:0 8px 20px ${T.accent}45, inset 0 1px 0 rgba(255,255,255,0.15)!important}
-        .wl-add-stocks-btn:active{transform:translateY(0)}
-        .wl-stat-card{transition:transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease}
-        .wl-stat-card:hover{transform:translateY(-1px);border-color:${dark ? "rgba(96,165,250,0.42)" : "rgba(30,58,95,0.42)"}}
-        input::placeholder{color:${T.subtext};opacity:0.5}
-        /* Dark sidebar rail: slim, quiet scrollbar (the default light track looked like a bug on dark) */
+        @media (hover: hover) {
+          .wl-sidebar-item:not(:hover):not(.wl-dragging) .wl-drag-handle{display:none!important}
+          .wl-sidebar-item:hover .wl-item-icon,.wl-sidebar-item.wl-dragging .wl-item-icon{display:none!important}
+          .wl-sidebar-item:not(:hover) .wl-item-actions{display:none!important}
+        }
+        .wl-sidebar-item.wl-dragging{opacity:0.9;cursor:grabbing!important;background:${T.chromeActiveBg ?? T.chromeHover}!important}
         .wl-sidebar-scroll{scrollbar-width:thin;scrollbar-color:rgba(148,163,184,0.30) transparent}
         .wl-sidebar-scroll::-webkit-scrollbar{width:6px}
-        .wl-sidebar-scroll::-webkit-scrollbar-track{background:transparent}
-        .wl-sidebar-scroll::-webkit-scrollbar-thumb{background:rgba(148,163,184,0.30);border-radius:6px}
-        .wl-sidebar-scroll::-webkit-scrollbar-thumb:hover{background:rgba(148,163,184,0.55)}
-        /* Shared toolbar controls */
+        .wl-sidebar-scroll::-webkit-scrollbar-thumb{background:rgba(148,163,184,0.30);border-radius:6px;border:none}
+        /* Toolbar controls */
+        .wl-toolbar-btn:hover{background:${T.hover}!important;color:${T.text}!important}
+        .wl-add-stocks-btn:hover{filter:brightness(1.08);box-shadow:0 6px 18px -6px ${T.accent}, inset 0 1px 0 rgba(255,255,255,0.15)!important}
         .wl-ctl{transition:background 0.14s ease,border-color 0.14s ease,color 0.14s ease,box-shadow 0.14s ease,transform 0.14s ease}
-        .wl-ctl:hover:not(:disabled){background:${T.hover}!important;border-color:color-mix(in srgb, ${T.subtext} 40%, transparent)!important}
+        .wl-open-ticker:hover{background:color-mix(in srgb, ${T.accent} 14%, transparent)!important;border-color:color-mix(in srgb, ${T.accent} 45%, transparent)!important}
+        .wl-open-ticker:hover .wl-open-arrow{transform:translateX(3px)}
+        .wl-open-ticker:focus-visible{outline:2px solid ${T.accent};outline-offset:2px}
+        .wl-ctl:hover:not(:disabled){background:${T.hover}!important;border-color:color-mix(in srgb, ${T.subtext} 40%, transparent)!important;color:${T.text}!important}
         .wl-ctl:active:not(:disabled){transform:translateY(0.5px)}
         .wl-ctl:disabled{opacity:0.45;cursor:not-allowed!important}
-        .wl-ctl:focus-visible,.wl-toolbar-btn:focus-visible,.wl-add-stocks-btn:focus-visible,.wl-announce-row:focus-visible{outline:2px solid ${T.accent};outline-offset:2px}
+        .wl-scope :is(.wl-ctl,.wl-toolbar-btn,.wl-add-stocks-btn,.wl-announce-row,.wl-trow,.wl-card,.wl-star,.wl-remove-btn):focus-visible{outline:2px solid ${T.accent};outline-offset:2px}
+        .wl-search:focus-within{border-color:${T.accent}90!important;box-shadow:0 0 0 3px ${T.accent}22}
         .wl-th:hover{color:${T.text}!important}
         .wl-spin{animation:spin 0.8s linear infinite}
-        @keyframes wlGrow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
         .wl-meter-fill{transform-origin:left center;animation:wlGrow 0.75s cubic-bezier(0.22,1,0.36,1) both}
-        .wl-stat-card:hover{box-shadow:${dark ? "0 14px 30px rgba(0,0,0,0.38)" : "0 2px 4px rgba(15,23,42,0.04), 0 14px 30px rgba(15,23,42,0.08)"}}
-        @media (prefers-reduced-motion: reduce){.wl-meter-fill,.wl-spin{animation:none!important}}
-        /* iOS: prevent zoom on input focus */
-        @media (max-width: 767px) { input, select, textarea { font-size: 16px !important; } }
-        .wl-pill-btn:hover{opacity:0.7}
-        .wl-sort-btn{transition:all 0.15s ease}
-        .wl-sort-btn:hover{color:${T.text}!important;border-color:${T.subtext}!important}
         .wl-announce-row:hover{background:${T.hover}!important}
         .wl-premium-shell{position:relative}
-        /* Mobile touch improvements */
+        @media (prefers-reduced-motion: reduce){.wl-meter-fill,.wl-spin,.wl-live-dot{animation:none!important}}
         @media (max-width: 767px) {
-          .wl-stock-row { padding: 12px 12px 12px 10px !important; }
-          .wl-remove-btn { opacity: 0.35 !important; }
+          .wl-scope input, .wl-scope select, .wl-scope textarea { font-size: 16px !important; } /* iOS: no zoom on focus */
           .wl-mobile-bottom-bar { position: fixed; bottom: 0; left: 0; right: 0; z-index: 200; }
           .wl-mobile-sidebar-shell { will-change: transform; }
           .wl-toolbar-btn { min-width: 36px; min-height: 36px; }
         }
         @media (prefers-reduced-motion: reduce) {
-          .wl-mobile-sidebar-shell,
-          .wl-mobile-backdrop,
-          .wl-toolbar-btn { transition: none !important; }
+          .wl-mobile-sidebar-shell, .wl-mobile-backdrop, .wl-toolbar-btn { transition: none !important; }
         }
       `}</style>
 
             {/* ROOT: Sidebar + Main */}
-            <div className="wl-premium-shell" style={{
+            <div className="wl-premium-shell wl-scope" style={{
                 flex: 1,
                 display: "flex",
                 overflow: "hidden",
                 background: T.bg,
                 height: "100%",
                 minHeight: 0,
-                fontSize: 14,
+                fontSize: 13,
                 position: "relative",
                 padding: isMobile ? 0 : 12,
                 gap: isMobile ? 0 : 12,
@@ -3578,12 +3679,12 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
 
                 {/* ══ SIDEBAR ═══════════════════════════════════════════ */}
                 <div className={isMobile ? "wl-mobile-sidebar-shell" : undefined} style={{
-                    width: isMobile ? "min(86vw, 340px)" : (sidebarOpen ? 240 : 0),
-                    maxWidth: isMobile ? 340 : 240,
+                    width: isMobile ? "min(86vw, 340px)" : (sidebarOpen ? 248 : 0),
+                    maxWidth: isMobile ? 340 : 248,
                     flexShrink: 0,
                     background: T.chromeBg ?? T.surface,
                     border: `1px solid ${T.chromeBorder ?? T.border}`,
-                    borderRadius: isMobile ? 0 : 16,
+                    borderRadius: isMobile ? 0 : 14,
                     display: "flex",
                     flexDirection: "column",
                     overflow: "hidden",
@@ -3636,8 +3737,8 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                             marginBottom: isMobile ? 12 : 10,
                         }}>
                             <span style={{
-                                fontSize: 10,
-                                fontWeight: 700,
+                                fontSize: 11,
+                                fontWeight: 600,
                                 color: sc.textMuted,
                                 textTransform: "uppercase",
                                 letterSpacing: "0.16em"
@@ -3651,7 +3752,7 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                     fontWeight: 600,
                                     color: atWatchlistLimit ? "#fb7185" : sc.textMuted,
                                     opacity: 0.9,
-                                    fontFamily: "'IBM Plex Mono', monospace", fontVariantNumeric: "tabular-nums",
+                                    fontFamily: FM, fontVariantNumeric: "tabular-nums",
                                     padding: isMobile ? "4px 8px" : 0,
                                     borderRadius: isMobile ? 999 : 0,
                                     border: isMobile ? `1px solid ${sc.border}` : "none",
@@ -3661,16 +3762,17 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                 </span>
 
                                 {isMobile && (
-                                    <button onClick={() => setSidebarOpen(false)}
+                                    <button onClick={() => setSidebarOpen(false)} aria-label="Close watchlists"
                                         style={{
                                             background: sc.hover,
                                             border: `1px solid ${sc.border}`,
                                             borderRadius: 10,
                                             width: 34,
                                             height: 34,
-                                            color: sc.text
+                                            color: sc.text,
+                                            display: "flex", alignItems: "center", justifyContent: "center", padding: 0,
                                         }}>
-                                        ✕
+                                        <WlSvg size={13} sw={2.2}>{WL_ICON.close}</WlSvg>
                                     </button>
                                 )}
                             </div>
@@ -3700,8 +3802,8 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                         aria-label="New watchlist name"
                                         style={{
                                             flex: 1, minWidth: 0, background: "transparent", border: "none", outline: "none",
-                                            color: sc.text, fontSize: 12.5, padding: "6px 0",
-                                            fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
+                                            color: sc.text, fontSize: 12, padding: "6px 0",
+                                            fontFamily: FS,
                                         }}
                                     />
                                     <button
@@ -3709,16 +3811,16 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                         onClick={createWatchlist}
                                         disabled={!newWlName.trim() || creatingWl}
                                         style={{
-                                            height: 28, padding: "0 12px", borderRadius: 8, border: "none", flexShrink: 0,
-                                            background: T.accent, color: "#fff", fontSize: 11.5, fontWeight: 700, letterSpacing: "0.02em",
+                                            height: 28, padding: "0 12px", borderRadius: 6, border: "none", flexShrink: 0,
+                                            background: T.accent, color: "#fff", fontSize: 11, fontWeight: 600, letterSpacing: "0.02em",
                                             cursor: !newWlName.trim() || creatingWl ? "not-allowed" : "pointer",
                                             opacity: !newWlName.trim() || creatingWl ? 0.45 : 1,
                                             transition: "opacity 0.15s ease",
-                                            fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
+                                            fontFamily: FS,
                                         }}
                                     >{creatingWl ? "…" : "Create"}</button>
                                 </div>
-                                <div style={{ marginTop: 6, paddingLeft: 2, fontSize: 10.5, color: wlError ? "#fb7185" : sc.textMuted, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif" }}>
+                                <div style={{ marginTop: 6, paddingLeft: 2, fontSize: 11, color: wlError ? "#fb7185" : sc.textMuted, fontFamily: FS }}>
                                     {wlError || "Enter to create · Esc to cancel"}
                                 </div>
                             </div>
@@ -3733,13 +3835,13 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                     background: "transparent", color: atWatchlistLimit ? sc.textMuted : sc.text,
                                     fontSize: 12, fontWeight: 600, cursor: atWatchlistLimit ? "not-allowed" : "pointer",
                                     opacity: atWatchlistLimit ? 0.45 : 1,
-                                    fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
+                                    fontFamily: FS,
                                     transition: "background 0.14s ease, border-color 0.14s ease",
                                 }}
                                 onMouseEnter={e => { if (!atWatchlistLimit) { e.currentTarget.style.background = sc.hover; e.currentTarget.style.borderColor = `${T.accent}80`; } }}
                                 onMouseLeave={e => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.borderColor = sc.border; }}
                             >
-                                <WlSvg size={13} sw={2.2}>{WL_ICON.plus}</WlSvg> {atWatchlistLimit ? "Watchlist limit reached" : "Add Watchlist"}
+                                <WlSvg size={13} sw={2.2}>{WL_ICON.plus}</WlSvg> {atWatchlistLimit ? "Watchlist limit reached" : "New watchlist"}
                             </button>
                         ))}
 
@@ -3794,9 +3896,9 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                     onMouseEnter={e => { if (!isActive && !isDragging) e.currentTarget.style.background = sc.hover; }}
                                     onMouseLeave={e => { if (!isActive && !isDragging) e.currentTarget.style.background = isMobile ? sc.bgAlt : "transparent"; }}
                                     style={{
-                                        margin: isMobile ? "0 10px 6px" : "2px 10px",
-                                        padding: isMobile ? "13px 12px" : "9px 10px",
-                                        borderRadius: isMobile ? 12 : 8,
+                                        margin: isMobile ? "0 10px 6px" : "1px 8px",
+                                        padding: isMobile ? "12px 12px" : "8px 8px 8px 6px",
+                                        borderRadius: isMobile ? 12 : 9,
                                         cursor: isDragging ? "grabbing" : "pointer",
                                         position: "relative",
                                         zIndex: isDragging ? 5 : "auto",
@@ -3810,7 +3912,7 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                         // shorthand that followed silently overrode it, so the green bar never showed.
                                         boxShadow: isDragging
                                             ? "0 14px 28px rgba(2,6,23,0.4)"
-                                            : [isActive ? `inset 3px 0 0 ${T.green}` : null, isMobile && isActive ? "0 10px 22px rgba(2,6,23,0.16)" : null].filter(Boolean).join(", ") || "none",
+                                            : [isActive ? `inset 3px 0 0 #60a5fa` : null, isMobile && isActive ? "0 10px 22px rgba(2,6,23,0.16)" : null].filter(Boolean).join(", ") || "none",
                                         transition: isDragging ? "none" : "background 0.12s ease, border-color 0.12s ease"
                                     }}
                                 >
@@ -3827,19 +3929,20 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                                 color: sc.textMuted,
                                                 fontSize: isMobile ? 15 : 13,
                                                 lineHeight: 1,
-                                                padding: isMobile ? "6px 4px" : "2px 3px",
+                                                width: isMobile ? undefined : 20,
+                                                padding: isMobile ? "6px 4px" : 0,
                                                 display: "flex",
                                                 alignItems: "center",
                                                 justifyContent: "center",
                                                 userSelect: "none",
                                             }}
                                         >
-                                            ⠿
+                                            <WlSvg size={14} sw={0} fill="currentColor">{WL_ICON.grip}</WlSvg>
                                         </span>
 
                                         {!isRenaming && (
-                                            <span style={{ flexShrink: 0, display: "flex", alignItems: "center", opacity: isActive ? 1 : 0.6 }}>
-                                                <WlIcon active={isActive} color={isActive ? T.green : sc.textMuted} />
+                                            <span className="wl-item-icon" style={{ flexShrink: 0, display: "flex", alignItems: "center", width: 20, justifyContent: "center", opacity: isActive ? 1 : 0.6 }}>
+                                                <WlIcon active={isActive} color={isActive ? "#60a5fa" : sc.textMuted} />
                                             </span>
                                         )}
 
@@ -3860,15 +3963,15 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                                     style={{
                                                         flex: 1,
                                                         minWidth: 0,
-                                                        fontSize: isMobile ? 14 : 13,
+                                                        fontSize: isMobile ? 13 : 13,
                                                         fontWeight: 600,
                                                         color: sc.text,
                                                         background: "rgba(255,255,255,0.07)",
-                                                        border: `1px solid ${T.green}80`,
-                                                        borderRadius: 5,
+                                                        border: `1px solid #60a5fa80`,
+                                                        borderRadius: 6,
                                                         padding: isMobile ? "5px 7px" : "2px 6px",
                                                         outline: "none",
-                                                        fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
+                                                        fontFamily: FS,
                                                     }}
                                                 />
                                                 {/* Confirm — explicit tap target so mobile (no hardware Enter key) can finish editing */}
@@ -3882,18 +3985,18 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                                         background: "none",
                                                         border: "none",
                                                         cursor: "pointer",
-                                                        color: T.green,
+                                                        color: "#60a5fa",
                                                         fontSize: isMobile ? 15 : 13,
-                                                        fontWeight: 700,
+                                                        fontWeight: 600,
                                                         padding: isMobile ? "4px 6px" : "2px 4px",
-                                                        borderRadius: 4,
+                                                        borderRadius: 6,
                                                         lineHeight: 1,
                                                         display: "flex",
                                                         alignItems: "center",
                                                         justifyContent: "center",
                                                     }}
                                                 >
-                                                    ✓
+                                                    <WlSvg size={13} sw={2.4}>{WL_ICON.check}</WlSvg>
                                                 </button>
                                                 {/* Cancel */}
                                                 <button
@@ -3907,16 +4010,16 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                                         border: "none",
                                                         cursor: "pointer",
                                                         color: sc.textMuted,
-                                                        fontSize: isMobile ? 14 : 12,
+                                                        fontSize: isMobile ? 13 : 12,
                                                         padding: isMobile ? "4px 6px" : "2px 4px",
-                                                        borderRadius: 4,
+                                                        borderRadius: 6,
                                                         lineHeight: 1,
                                                         display: "flex",
                                                         alignItems: "center",
                                                         justifyContent: "center",
                                                     }}
                                                 >
-                                                    ✕
+                                                    <WlSvg size={12} sw={2.2}>{WL_ICON.close}</WlSvg>
                                                 </button>
                                             </>
                                         ) : (
@@ -3934,10 +4037,10 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                                     gap: isMobile ? 2 : 1,
                                                 }}>
                                                 <span style={{
-                                                    fontSize: isMobile ? 14 : 13,
+                                                    fontSize: isMobile ? 13 : 13,
                                                     letterSpacing: "0.01em",
                                                     color: isActive ? sc.activeText : sc.textMuted,
-                                                    fontWeight: isActive ? 700 : 500,
+                                                    fontWeight: isActive ? 600 : 500,
                                                     overflow: "hidden",
                                                     textOverflow: "ellipsis",
                                                     whiteSpace: "nowrap",
@@ -3946,12 +4049,11 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                                 </span>
                                                 {w.stock_count != null && (
                                                     <span style={{
-                                                        fontSize: isMobile ? 11 : 10.5,
+                                                        fontSize: 11,
                                                         color: sc.textMuted,
-                                                        opacity: 0.7,
-                                                        fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
+                                                        fontFamily: FS, fontVariantNumeric: "tabular-nums",
                                                     }}>
-                                                        {w.stock_count} stocks
+                                                        {w.stock_count} {w.stock_count === 1 ? "stock" : "stocks"}
                                                     </span>
                                                 )}
                                             </span>
@@ -3975,13 +4077,13 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                                         color: sc.textMuted,
                                                         fontSize: isMobile ? 13 : 11,
                                                         padding: isMobile ? "4px 6px" : "2px 4px",
-                                                        borderRadius: 4,
+                                                        borderRadius: 6,
                                                         lineHeight: 1,
                                                         display: "flex",
                                                         alignItems: "center",
                                                         justifyContent: "center",
                                                     }}
-                                                    onMouseEnter={e => { e.currentTarget.style.color = T.green; e.currentTarget.style.opacity = "1"; }}
+                                                    onMouseEnter={e => { e.currentTarget.style.color = "#60a5fa"; e.currentTarget.style.opacity = "1"; }}
                                                     onMouseLeave={e => { e.currentTarget.style.color = sc.textMuted; e.currentTarget.style.opacity = isMobile ? "0.45" : "0"; }}
                                                 >
                                                     <WlSvg size={12} sw={2}>{WL_ICON.pencil}</WlSvg>
@@ -4001,9 +4103,9 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                                         border: "none",
                                                         cursor: "pointer",
                                                         color: sc.textMuted,
-                                                        fontSize: isMobile ? 14 : 12,
+                                                        fontSize: isMobile ? 13 : 12,
                                                         padding: isMobile ? "4px 6px" : "2px 4px",
-                                                        borderRadius: 4,
+                                                        borderRadius: 6,
                                                         lineHeight: 1,
                                                         display: "flex",
                                                         alignItems: "center",
@@ -4043,8 +4145,8 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                     }}>
                         {isMobile && (
                             <div style={{
-                                fontSize: 10,
-                                fontWeight: 700,
+                                fontSize: 11,
+                                fontWeight: 600,
                                 color: sc.textMuted,
                                 textTransform: "uppercase",
                                 letterSpacing: "0.16em",
@@ -4065,13 +4167,13 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                 style={{
                                     flex: 1,
                                     padding: isMobile ? "12px 13px" : "8px 10px",
-                                    borderRadius: isMobile ? 12 : 8,
+                                    borderRadius: isMobile ? 10 : 6,
                                     border: `1px solid ${wlError ? "#fb7185" : sc.border}`,
                                     background: "rgba(255,255,255,0.05)",
                                     color: atWatchlistLimit ? sc.textMuted : sc.text,
                                     opacity: atWatchlistLimit ? 0.45 : 1,
                                     outline: "none",
-                                    fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
+                                    fontFamily: FS,
                                     fontSize: isMobile ? 15 : 12,
                                     transition: "border-color 0.16s ease, box-shadow 0.16s ease",
                                 }}
@@ -4096,17 +4198,17 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                     background: newWlName.trim() && !creatingWl && !atWatchlistLimit ? T.accent : "transparent",
                                     color: newWlName.trim() && !creatingWl && !atWatchlistLimit ? "#ffffff" : sc.textMuted,
                                     border: `1px solid ${newWlName.trim() && !creatingWl && !atWatchlistLimit ? T.accent : sc.border}`,
-                                    borderRadius: isMobile ? 12 : 8,
-                                    fontWeight: 700,
+                                    borderRadius: isMobile ? 10 : 6,
+                                    fontWeight: 600,
                                     cursor: !newWlName.trim() || creatingWl || atWatchlistLimit ? "not-allowed" : "pointer",
                                     opacity: !newWlName.trim() || creatingWl || atWatchlistLimit ? 0.45 : 1,
                                     transition: "background 0.16s ease, opacity 0.16s ease, border-color 0.16s ease",
                                 }}>
-                                +
+                                <WlSvg size={15} sw={2.2}>{WL_ICON.plus}</WlSvg>
                             </button>
                         </div>
                         {wlError && (
-                            <div style={{ marginTop: 7, fontSize: 11, color: "#fb7185", fontFamily: "'IBM Plex Sans', -apple-system, sans-serif" }}>
+                            <div style={{ marginTop: 7, fontSize: 11, color: "#fb7185", fontFamily: FS }}>
                                 {wlError}
                             </div>
                         )}
@@ -4124,21 +4226,21 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                     minWidth: 0,
                     minHeight: 0,
                     overflow: "hidden",
-                    borderRadius: isMobile ? 0 : 16,
+                    borderRadius: isMobile ? 0 : 14,
                     border: isMobile ? "none" : `1px solid ${T.border}`,
                     background: isMobile ? "transparent" : T.card,
                     boxShadow: isMobile ? "none" : (dark ? "0 8px 20px rgba(0,0,0,0.28)" : "0 1px 2px rgba(15,23,42,0.03), 0 8px 20px rgba(15,23,42,0.04)"),
                 }}>
                     {/* ── TOOLBAR ─────────────────────────────────────────── */}
-                    <div style={{
+                    <div ref={setToolbarEl} style={{
                         flexShrink: 0,
-                        minHeight: isMobile ? 58 : 72,
+                        minHeight: isMobile ? 56 : 60,
                         background: isMobile ? T.surface : "transparent",
                         borderBottom: `1px solid ${isMobile ? T.border : (dark ? "rgba(148,163,184,0.10)" : "rgba(148,163,184,0.14)")}`,
                         display: "flex",
                         alignItems: "center",
-                        gap: isMobile ? 8 : 10,
-                        padding: isMobile ? "8px 10px" : "12px 18px",
+                        gap: isMobile ? 8 : 8,
+                        padding: isMobile ? "8px 10px" : "10px 16px",
                     }}>
 
                         {/* Sidebar toggle */}
@@ -4146,12 +4248,12 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                             aria-label={sidebarOpen ? "Hide watchlists" : "Show watchlists"}
                             aria-expanded={sidebarOpen}
                             style={{
-                                width: isMobile ? 38 : 34,
-                                height: isMobile ? 38 : 34,
+                                width: isMobile ? 38 : 32,
+                                height: isMobile ? 38 : 32,
                                 padding: 0,
-                                background: sidebarOpen && isMobile ? `${T.green}12` : T.card,
-                                border: `1px solid ${sidebarOpen && isMobile ? `${T.green}55` : T.border}`,
-                                borderRadius: 10,
+                                background: sidebarOpen && isMobile ? `${T.accent}12` : "transparent",
+                                border: `1px solid ${sidebarOpen && isMobile ? `${T.accent}55` : T.border}`,
+                                borderRadius: 8,
                                 cursor: "pointer",
                                 color: sidebarOpen && isMobile ? T.green : (sidebarOpen ? T.text : T.subtext),
                                 flexShrink: 0,
@@ -4166,76 +4268,75 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
 
                         {/* Watchlist name + count */}
                         {activeWl && (
-                            <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0, flex: isMobile ? 1 : "none" }}>
-                                <div style={{ minWidth: 0 }}>
-                                    {!isMobile && (
-                                        <div style={{
-                                            fontSize: 10,
-                                            fontWeight: 700,
-                                            color: T.subtext,
-                                            textTransform: "uppercase",
-                                            letterSpacing: "0.14em",
-                                            marginBottom: 3,
-                                            opacity: 0.7,
-                                            fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
-                                        }}>
-                                            Active Watchlist
-                                        </div>
-                                    )}
-                                    <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-                                        <span style={{
-                                            fontSize: isMobile ? 13 : 19,
-                                            fontWeight: isMobile ? 600 : 700,
-                                            color: T.text,
-                                            fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
-                                            whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
-                                            maxWidth: isMobile ? "45vw" : 320,
-                                            letterSpacing: "-0.02em",
-                                        }}>
-                                            {activeWlName}
-                                        </span>
-                                        {totalCount > 0 && (
-                                            <span style={{
-                                                fontSize: 11,
-                                                color: T.subtext,
-                                                fontFamily: "'IBM Plex Mono', monospace",
-                                                fontVariantNumeric: "tabular-nums",
-                                                flexShrink: 0,
-                                                padding: "3px 9px",
-                                                borderRadius: 999,
-                                                border: `1px solid ${T.border}`,
-                                                background: dark ? "rgba(255,255,255,0.04)" : "rgba(15,23,42,0.03)",
-                                            }}>
-                                                {totalCount} {totalCount === 1 ? "name" : "names"}
-                                            </span>
-                                        )}
-                                    </div>
-                                </div>
+                            <div style={{ display: "flex", flexDirection: isMobile ? "column" : "row", alignItems: isMobile ? "flex-start" : "center", gap: isMobile ? 1 : 9, minWidth: 0, flex: isMobile ? 1 : "0 0 auto", marginLeft: isMobile ? 0 : 4 }}>
+                                <span style={{ maxWidth: "100%",
+                                    fontSize: isMobile ? 15 : 17, fontWeight: 600, color: T.text, fontFamily: FS,
+                                    whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
+                                    ...(isMobile ? null : { maxWidth: barW < 980 ? 180 : 280 }), letterSpacing: "-0.015em",
+                                }}>{activeWlName}</span>
+                                {totalCount > 0 && isMobile && (
+                                    <span style={{ fontSize: 11.5, color: T.subtext, fontFamily: FS, fontVariantNumeric: "tabular-nums" }}>
+                                        {totalCount} {totalCount === 1 ? "stock" : "stocks"}
+                                    </span>
+                                )}
+                                {totalCount > 0 && !isMobile && (
+                                    <span style={{
+                                        display: "inline-flex", alignItems: "center", height: 22, padding: "0 8px", borderRadius: 6, flexShrink: 0,
+                                        fontSize: 11.5, fontWeight: 500, color: T.subtext, fontFamily: FM, fontVariantNumeric: "tabular-nums",
+                                        background: T.mutedFill ?? (dark ? "rgba(255,255,255,0.05)" : "rgba(15,23,42,0.04)"),
+                                    }}>{totalCount} {totalCount === 1 ? "stock" : "stocks"}</span>
+                                )}
                             </div>
                         )}
 
-                        <div style={{ flex: 1 }} />
+                        {/* Spacer — on phones the title itself takes the free space */}
+                        {!isMobile && <div style={{ flex: 1 }} />}
 
                         {/* Actions */}
                         {activeWl && (
                             <>
+                                {/* Find in list — desktop/tablet */}
+                                {!isMobile && barW >= 800 && (
+                                    <label className="wl-search" style={{
+                                        display: "flex", alignItems: "center", gap: 7, height: 32, flexShrink: 1, minWidth: 110,
+                                        width: barW >= 1060 ? 220 : 160, marginRight: 4, padding: "0 8px 0 10px", borderRadius: 8,
+                                        border: `1px solid ${T.border}`, background: "transparent", color: T.subtext, cursor: "text",
+                                        transition: "border-color 0.15s ease, box-shadow 0.15s ease",
+                                    }}>
+                                        <WlSvg size={13}>{WL_ICON.search}</WlSvg>
+                                        <input
+                                            value={listQuery}
+                                            onChange={e => setListQuery(e.target.value)}
+                                            onKeyDown={e => { if (e.key === "Escape") { setListQuery(""); e.currentTarget.blur(); } }}
+                                            placeholder="Find in list"
+                                            aria-label="Find a stock in this watchlist"
+                                            style={{ flex: 1, minWidth: 0, border: "none", outline: "none", background: "transparent", color: T.text, fontSize: 12.5, fontFamily: FS, padding: 0 }}
+                                        />
+                                        {listQuery && (
+                                            <button onClick={() => setListQuery("")} aria-label="Clear search"
+                                                style={{ width: 18, height: 18, padding: 0, border: "none", borderRadius: 5, background: "transparent", color: T.subtext, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                                                <WlSvg size={10} sw={2.4}>{WL_ICON.close}</WlSvg>
+                                            </button>
+                                        )}
+                                    </label>
+                                )}
                                 {/* Filter */}
                                 <div style={{ position: "relative" }} ref={filterRef}>
                                     <button className="wl-ctl" onClick={() => setFilterOpen(o => !o)}
                                         aria-haspopup="dialog" aria-expanded={filterOpen}
                                         style={ctlBtn({
-                                            padding: isMobile ? "0 11px" : "0 13px",
+                                            padding: isMobile ? (panelFilterCount > 0 ? "0 8px 0 10px" : 0) : "0 12px", minWidth: isMobile ? 38 : undefined, height: isMobile ? 38 : 32,
                                             background: panelFilterCount > 0 ? `${T.green}10` : "transparent",
                                             border: `1px solid ${panelFilterCount > 0 ? `${T.green}50` : T.border}`,
                                             color: panelFilterCount > 0 ? T.green : T.text,
                                         })}>
                                         <WlSvg size={14}>{WL_ICON.filter}</WlSvg>
-                                        Filter
+                                        {!isMobile && "Filter"}
                                         {panelFilterCount > 0 && (
                                             <span style={{
-                                                minWidth: 18, height: 18, padding: "0 5px", borderRadius: 9, display: "inline-flex",
-                                                alignItems: "center", justifyContent: "center", fontSize: 10.5, fontWeight: 700,
-                                                fontFamily: "'IBM Plex Mono', monospace", background: T.green, color: "#fff",
+                                                minWidth: 18, height: 18, padding: "0 5px", borderRadius: 10, display: "inline-flex",
+                                                alignItems: "center", justifyContent: "center", fontSize: 11, fontWeight: 600,
+                                                fontFamily: FM, background: T.green, color: "#fff",
                                             }}>{panelFilterCount}</span>
                                         )}
                                     </button>
@@ -4258,21 +4359,21 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                     aria-pressed={showStarredOnly}
                                     title="Show starred stocks only"
                                     style={ctlBtn({
-                                        padding: isMobile ? "0 11px" : "0 13px",
+                                        padding: isMobile ? 0 : (barW >= 940 ? "0 12px" : 0), width: isMobile ? 38 : barW < 940 ? 32 : undefined, height: isMobile ? 38 : 32,
                                         background: showStarredOnly ? `${starTone}12` : "transparent",
                                         border: `1px solid ${showStarredOnly ? `${starTone}55` : T.border}`,
                                         color: showStarredOnly ? starTone : T.text,
                                     })}
                                 >
                                     <WlSvg size={14} sw={1.7} fill={showStarredOnly ? "currentColor" : "none"}>{WL_ICON.star}</WlSvg>
-                                    {isMobile ? (showStarredOnly ? "Starred" : "Star") : "Starred"}
+                                    {isMobile ? null : (barW >= 940 ? "Starred" : null)}
                                 </button>
 
                                 {/* Refresh */}
                                 <button className="wl-ctl" onClick={refreshPrices}
                                     disabled={priceLoading || !rows.length}
                                     title="Refresh prices" aria-label="Refresh prices"
-                                    style={ctlBtn({ width: 34, padding: 0, color: T.subtext })}>
+                                    style={ctlBtn({ width: isMobile ? 38 : 32, height: isMobile ? 38 : 32, padding: 0, color: T.subtext })}>
                                     <WlSvg size={14} className={priceLoading ? "wl-spin" : undefined}>{WL_ICON.refresh}</WlSvg>
                                 </button>
 
@@ -4281,7 +4382,7 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                     <button className="wl-ctl" onClick={exportCSV}
                                         disabled={!rows.length}
                                         title="Export CSV" aria-label="Export CSV"
-                                        style={ctlBtn({ width: 34, padding: 0, color: T.subtext })}>
+                                        style={ctlBtn({ width: 32, padding: 0, color: T.subtext })}>
                                         <WlSvg size={14}>{WL_ICON.download}</WlSvg>
                                     </button>
                                 )}
@@ -4291,29 +4392,31 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                     <>
                                         <div aria-hidden="true" style={{ width: 1, height: 20, background: T.border, flexShrink: 0, margin: "0 2px" }} />
                                         <div role="group" aria-label="Side panels" style={{
-                                            display: "inline-flex", alignItems: "center", gap: 2, padding: 3, height: 36, flexShrink: 0,
-                                            borderRadius: 11, border: `1px solid ${T.border}`,
+                                            display: "inline-flex", alignItems: "center", gap: 2, padding: 2, height: 32, flexShrink: 0,
+                                            borderRadius: 8, border: `1px solid ${T.border}`,
                                             background: dark ? "rgba(255,255,255,0.04)" : "rgba(15,23,42,0.035)",
                                         }}>
-                                            <button className="wl-ctl" onClick={() => setFeedOpen(o => !o)} aria-pressed={feedOpen}
+                                            <button className="wl-ctl" onClick={() => { if (isTablet) setEarningsOpen(false); setFeedOpen(o => !o); }} aria-pressed={feedOpen}
+                                                title="Announcements" aria-label="Announcements"
                                                 style={ctlBtn({
-                                                    height: 28, padding: "0 12px", borderRadius: 8, fontSize: 12.5,
+                                                    height: 26, padding: barW >= 1120 ? "0 10px" : "0 8px", borderRadius: 6, fontSize: 12,
                                                     background: feedOpen ? T.accentFill : "transparent",
                                                     border: `1px solid ${feedOpen ? `${T.accent}66` : "transparent"}`,
                                                     color: feedOpen ? T.accent : T.subtext,
                                                 })}>
                                                 <WlSvg size={14}>{WL_ICON.bell}</WlSvg>
-                                                Announcements
+                                                {barW >= 1120 && "Announcements"}
                                             </button>
-                                            <button className="wl-ctl" onClick={() => setEarningsOpen(o => !o)} aria-pressed={earningsOpen}
+                                            <button className="wl-ctl" onClick={() => { if (isTablet) setFeedOpen(false); setEarningsOpen(o => !o); }} aria-pressed={earningsOpen}
+                                                title="Earnings calendar" aria-label="Earnings calendar"
                                                 style={ctlBtn({
-                                                    height: 28, padding: "0 12px", borderRadius: 8, fontSize: 12.5,
+                                                    height: 26, padding: barW >= 1120 ? "0 10px" : "0 8px", borderRadius: 6, fontSize: 12,
                                                     background: earningsOpen ? (T.goldFill ?? T.amberFill) : "transparent",
                                                     border: `1px solid ${earningsOpen ? `${T.gold ?? T.amber}66` : "transparent"}`,
                                                     color: earningsOpen ? (T.gold ?? T.amber) : T.subtext,
                                                 })}>
                                                 <WlSvg size={14}>{WL_ICON.calendar}</WlSvg>
-                                                Earnings
+                                                {barW >= 1120 && "Earnings"}
                                             </button>
                                         </div>
                                     </>
@@ -4325,24 +4428,24 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                         <button className="wl-add-stocks-btn" onClick={() => setAddStocksOpen(o => !o)}
                                             aria-haspopup="dialog" aria-expanded={addStocksOpen}
                                             style={{
-                                                display: "flex", alignItems: "center", gap: 8,
-                                                height: 36, padding: "0 16px 0 10px",
+                                                display: "flex", alignItems: "center", gap: 7, whiteSpace: "nowrap", flexShrink: 0,
+                                                height: 32, padding: "0 14px 0 8px",
                                                 backgroundColor: T.accent,
                                                 backgroundImage: "linear-gradient(180deg, rgba(255,255,255,0.16) 0%, rgba(255,255,255,0) 60%)",
                                                 border: `1px solid ${T.accent}`,
-                                                borderRadius: 10,
+                                                borderRadius: 8,
                                                 color: "#ffffff",
                                                 fontSize: 12.5,
-                                                fontWeight: 700,
+                                                fontWeight: 600,
                                                 letterSpacing: "0.01em",
                                                 cursor: "pointer",
-                                                fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
+                                                fontFamily: FS,
                                                 boxShadow: `inset 0 1px 0 rgba(255,255,255,0.18), 0 6px 16px -8px ${T.accent}`,
                                                 transition: "transform 0.14s ease, filter 0.14s ease, box-shadow 0.14s ease",
                                             }}>
                                             <span style={{
                                                 display: "flex", alignItems: "center", justifyContent: "center",
-                                                width: 20, height: 20, borderRadius: 7, background: "rgba(255,255,255,0.18)",
+                                                width: 18, height: 18, borderRadius: 5, background: "rgba(255,255,255,0.18)",
                                             }}><WlSvg size={12} sw={2.4}>{WL_ICON.plus}</WlSvg></span>
                                             Add Stocks
                                         </button>
@@ -4350,14 +4453,14 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                         {addStocksOpen && (
                                             <div style={{
                                                 position: "absolute", top: "calc(100% + 8px)", right: 0, zIndex: 400,
-                                                background: T.surface, border: `1px solid ${T.border}`, borderRadius: 14,
-                                                width: 270, padding: 14,
+                                                background: T.surface, border: `1px solid ${T.border}`, borderRadius: 12,
+                                                width: 320, padding: 14,
                                                 boxShadow: dark ? "0 18px 44px rgba(0,0,0,0.4)" : "0 18px 44px rgba(15,23,42,0.14)",
                                             }}>
                                                 <div style={{
-                                                    fontSize: 11, fontWeight: 800, color: T.muted, textTransform: "uppercase",
+                                                    fontSize: 11, fontWeight: 600, color: T.muted, textTransform: "uppercase",
                                                     letterSpacing: "0.09em", marginBottom: 10,
-                                                    fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
+                                                    fontFamily: FS,
                                                 }}>
                                                     Add to {activeWlName || "watchlist"}
                                                 </div>
@@ -4386,121 +4489,35 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                     {!activeWl ? (
                         <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", flexDirection: "column", gap: 12 }}>
                             <div style={{
-                                width: 40, height: 40, borderRadius: 10, border: `1px solid ${T.border}`,
-                                display: "flex", alignItems: "center", justifyContent: "center", fontSize: 18, color: T.subtext, opacity: 0.3
-                            }}>◈</div>
+                                width: 48, height: 48, borderRadius: 14, background: T.mutedFill ?? T.hover,
+                                display: "flex", alignItems: "center", justifyContent: "center", color: T.subtext,
+                            }}><WlSvg size={22} sw={1.6}>{WL_ICON.list}</WlSvg></div>
                             <div style={{ textAlign: "center" }}>
-                                <div style={{ fontSize: 14, fontWeight: 500, color: T.text, marginBottom: 4, opacity: 0.7, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif" }}>No watchlist selected</div>
-                                <div style={{ fontSize: 12, color: T.subtext, opacity: 0.4, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif" }}>Create or select a watchlist to get started.</div>
+                                <div style={{ fontSize: 15, fontWeight: 600, color: T.text, marginBottom: 4, fontFamily: FS }}>No watchlist selected</div>
+                                <div style={{ fontSize: 13, color: T.subtext, fontFamily: FS }}>Create or pick a watchlist to get started.</div>
                             </div>
                         </div>
                     ) : (
                         <div style={{ flex: 1, display: "flex", overflow: "hidden", flexDirection: isMobile ? "column" : "row", position: "relative" }}>
                             {/* ── TABLE (flex) ───────────────────────────── */}
-                            <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", minWidth: 0, paddingBottom: isMobile ? 8 : 0 }}>
-                                {/* ── STAT CARDS — desktop only ── */}
-                                {!isMobile && rows.length > 0 && (() => {
-                                    const n = rows.length;
-                                    const pct = v => `${Math.round((v / n) * 100)}%`;
-                                    const gold = T.gold ?? T.amber ?? "#f59e0b";
-                                    const rsTier = avgRS == null ? null
-                                        : avgRS >= 80 ? { label: "Very Strong", tone: T.green }
-                                        : avgRS >= 60 ? { label: "Strong", tone: T.green }
-                                        : avgRS >= 40 ? { label: "Average", tone: gold }
-                                        : { label: "Weak", tone: T.neg };
-                                    const cards = [
-                                        { key: "rs", label: "Avg RS Rating", icon: WL_ICON.gauge, value: avgRS != null ? String(avgRS) : "—",
-                                          tone: rsTier?.tone ?? T.text, accent: rsTier?.tone ?? T.subtext, hero: true,
-                                          meter: avgRS != null ? avgRS / 100 : null, pill: rsTier?.label, hint: "out of 100" },
-                                        { key: "leaders", label: "RS Leaders", icon: WL_ICON.trophy, value: String(leaders), tone: T.text, accent: gold,
-                                          meter: leaders / n, hint: `RS ≥ 90 · ${pct(leaders)} of list` },
-                                        { key: "s2", label: "Stage 2", icon: WL_ICON.trend, value: String(stage2Count), tone: T.greenText ?? T.green, accent: T.green,
-                                          meter: stage2Count / n, hint: `of ${n} ${n === 1 ? "name" : "names"} · ${pct(stage2Count)}` },
-                                        { key: "mcap", label: "Avg Market Cap", icon: WL_ICON.bars, value: fmt.marketCap(avgMarketCap), tone: T.text, accent: T.subtext,
-                                          meter: null, hint: medianMarketCap != null ? `Median ${fmt.marketCap(medianMarketCap)}` : null },
-                                    ];
-                                    return (
-                                        <div style={{
-                                            flexShrink: 0,
-                                            display: "grid",
-                                            gridTemplateColumns: "1.3fr 1fr 1fr 1fr",
-                                            gap: 12,
-                                            padding: "14px 18px 0",
-                                        }}>
-                                            {cards.map(card => (
-                                                <div key={card.key} className="wl-stat-card" style={{
-                                                    position: "relative",
-                                                    display: "flex", flexDirection: "column",
-                                                    background: card.hero
-                                                        ? (dark ? `linear-gradient(155deg, ${T.card} 0%, color-mix(in srgb, ${card.accent} 9%, transparent) 135%)` : `linear-gradient(155deg, ${T.card} 0%, color-mix(in srgb, ${card.accent} 6%, transparent) 135%)`)
-                                                        : T.card,
-                                                    border: `1px solid ${card.hero ? `color-mix(in srgb, ${card.accent} 25%, transparent)` : T.border}`,
-                                                    borderRadius: 16,
-                                                    padding: "15px 18px 15px",
-                                                    minWidth: 0,
-                                                    overflow: "hidden",
-                                                    boxShadow: T.shadowMd ?? (dark ? "0 8px 20px rgba(0,0,0,0.28)" : "0 1px 2px rgba(15,23,42,0.03), 0 8px 20px rgba(15,23,42,0.04)"),
-                                                }}>
-                                                    {card.hero && (
-                                                        <div aria-hidden="true" style={{
-                                                            position: "absolute", right: -34, top: -46, width: 150, height: 150, borderRadius: "50%",
-                                                            background: `radial-gradient(closest-side, color-mix(in srgb, ${card.accent} 15%, transparent), transparent)`, pointerEvents: "none",
-                                                        }} />
-                                                    )}
-                                                    <div style={{ position: "relative", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 10 }}>
-                                                        <span style={{
-                                                            fontSize: 11.5, fontWeight: 700, color: T.muted, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
-                                                            textTransform: "uppercase", letterSpacing: "0.09em", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
-                                                        }}>{card.label}</span>
-                                                        <span style={{
-                                                            width: 26, height: 26, borderRadius: 8, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center",
-                                                            background: `color-mix(in srgb, ${card.accent} 8%, transparent)`, color: card.accent,
-                                                        }}><WlSvg size={14}>{card.icon}</WlSvg></span>
-                                                    </div>
-                                                    <div style={{ position: "relative", display: "flex", alignItems: "baseline", gap: 10, minWidth: 0 }}>
-                                                        <span style={{
-                                                            fontSize: card.hero ? 32 : 26, fontWeight: 700, color: card.tone, fontFamily: "'IBM Plex Mono', monospace",
-                                                            letterSpacing: "-0.03em", lineHeight: 1.1, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap",
-                                                        }}>{card.value}</span>
-                                                        {card.pill && (
-                                                            <span style={{
-                                                                fontSize: 11.5, fontWeight: 700, color: card.accent, background: `color-mix(in srgb, ${card.accent} 9%, transparent)`,
-                                                                borderRadius: 999, padding: "2px 9px", fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
-                                                                whiteSpace: "nowrap",
-                                                            }}>{card.pill}</span>
-                                                        )}
-                                                    </div>
-                                                    <div style={{ position: "relative", marginTop: "auto", paddingTop: 12 }}>
-                                                        {card.meter != null && (
-                                                            <div style={{ height: 4, borderRadius: 4, background: T.mutedFill ?? T.border, overflow: "hidden", marginBottom: 8 }}>
-                                                                <div className="wl-meter-fill" style={{
-                                                                    width: `${Math.max(3, Math.min(100, card.meter * 100))}%`, height: "100%", borderRadius: 4, background: card.accent,
-                                                                }} />
-                                                            </div>
-                                                        )}
-                                                        {card.hint && (
-                                                            <div style={{
-                                                                fontSize: 12.5, color: T.subtext, lineHeight: 1.4,
-                                                                fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", fontVariantNumeric: "tabular-nums",
-                                                            }}>{card.hint}</div>
-                                                        )}
-                                                    </div>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    );
-                                })()}
+                            <div ref={setTableAreaEl} style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", minWidth: 0, paddingBottom: isMobile ? 8 : 0 }}>
+                                {/* ── KPI STRIP — desktop / tablet ── */}
+                                {!isMobile && rows.length > 0 && (
+                                    <div style={{ flexShrink: 0, padding: "16px 18px 0" }}>
+                                        <KpiStrip rows={rows} marketCaps={marketCaps} T={T} perRow={tableW >= 900 ? 6 : tableW >= 560 ? 3 : 2} />
+                                    </div>
+                                )}
                                 {/* Column headers — desktop table only */}
-                                {!isMobile && !tableLoading && displayRows.length > 0 && (
-                                    <div style={{ flexShrink: 0, padding: `14px ${18 + scrollbarW}px 0 18px` }}>
-                                        <WlTableHeader T={T} sortCol={sortCol} sortAsc={sortAsc} onSort={toggleSort} />
+                                {!useCards && !tableLoading && displayRows.length > 0 && (
+                                    <div style={{ flexShrink: 0, padding: `18px ${18 + scrollbarW}px 0 18px` }}>
+                                        <WlTableHeader T={T} sortCol={sortCol} sortAsc={sortAsc} onSort={toggleSort} cols={tableCols} grid={tableGrid} />
                                     </div>
                                 )}
                                 {/* Rows */}
                                 <div
                                     ref={stocksScrollRef}
                                     onMouseEnter={() => { hoveredPanelRef.current = "stocks"; }}
-                                    style={{ flex: 1, overflowY: "auto", padding: isMobile ? "8px 10px 8px" : "6px 18px 18px" }}
+                                    style={{ flex: 1, overflowY: "auto", padding: isMobile ? "10px 12px 8px" : "6px 18px 18px" }}
                                     onTouchStart={e => { if (!isMobile) return; const t = e.touches[0]; stocksScrollRef._swipeStartX = t.clientX; stocksScrollRef._swipeStartY = t.clientY; }}
                                     onTouchEnd={e => {
                                         if (!isMobile || stocksScrollRef._swipeStartX == null) return;
@@ -4513,14 +4530,35 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                     }}
                                 >
                                     {tableLoading ? (
-                                        Array.from({ length: 10 }).map((_, i) => <SkeletonRow key={i} T={T} />)
-                                    ) : displayRows.length === 0 ? (
-                                        <div style={{ padding: 40, textAlign: "center", color: T.subtext, fontSize: 14 }}>
-                                            {eventFilter === "high" ? "No high-impact events in current view."
-                                                : activeFiltersCount > 0 || quickFilter ? "No stocks match the current filters."
-                                                    : "No stocks yet — add tickers using the search bar above."}
-                                        </div>
-                                    ) : isMobile ? displayRows.map((row, i) => (
+                                        Array.from({ length: 10 }).map((_, i) => <SkeletonRow key={i} T={T} card={useCards} />)
+                                    ) : displayRows.length === 0 ? ((() => {
+                                        const q = listQuery.trim();
+                                        const filtered = activeFiltersCount > 0 || !!quickFilter;
+                                        const [icon, title, sub] = eventFilter === "high" ? [WL_ICON.bell, "No high-impact events", "Nothing in the current view has a high-priority announcement."]
+                                            : q ? [WL_ICON.search, `No stocks match “${q}”`, "Try a ticker or part of the company name."]
+                                                : filtered ? [WL_ICON.filter, "No stocks match these filters", "Loosen a condition or clear the filters to see the full list."]
+                                                    : [WL_ICON.plus, "This watchlist is empty", isMobile ? "Open the watchlists menu to search and add tickers." : "Add tickers to start tracking momentum, trend and results."];
+                                        return (
+                                            <div style={{ padding: "64px 24px", display: "flex", flexDirection: "column", alignItems: "center", gap: 10, textAlign: "center" }}>
+                                                <span style={{ width: 48, height: 48, borderRadius: 14, display: "flex", alignItems: "center", justifyContent: "center", background: T.mutedFill ?? T.hover, color: T.subtext }}>
+                                                    <WlSvg size={20} sw={1.7}>{icon}</WlSvg>
+                                                </span>
+                                                <div style={{ fontSize: 15, fontWeight: 600, color: T.text, fontFamily: FS, marginTop: 4 }}>{title}</div>
+                                                <div style={{ fontSize: 13, color: T.subtext, fontFamily: FS, maxWidth: 340, lineHeight: 1.5 }}>{sub}</div>
+                                                {q ? (
+                                                    <button className="wl-ctl" onClick={() => setListQuery("")} style={ctlBtn({ marginTop: 6 })}>Clear search</button>
+                                                ) : filtered ? (
+                                                    <button className="wl-ctl" onClick={() => { setFilterDraft({}); setFiltersApplied({}); setShowStarredOnly(false); setQuickFilter(null); }} style={ctlBtn({ marginTop: 6 })}>Clear filters</button>
+                                                ) : eventFilter !== "high" && (
+                                                    <button className="wl-ctl" onClick={() => { if (isMobile) setSidebarOpen(true); else setAddStocksOpen(true); }}
+                                                        style={ctlBtn({ marginTop: 6, background: T.accent, border: `1px solid ${T.accent}`, color: "#fff" })}>
+                                                        <WlSvg size={13} sw={2.4}>{WL_ICON.plus}</WlSvg> Add stocks
+                                                    </button>
+                                                )}
+                                            </div>
+                                        );
+                                    })()
+                                    ) : useCards ? displayRows.map((row, i) => (
                                         <StockRow
                                             key={row.ticker}
                                             row={row}
@@ -4541,7 +4579,6 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                             isMarketLiveFn={_isMarketLive}
                                             livePx={_bestPrice(row.ticker, prices[row.ticker]?.price ?? row.close)?.price}
                                             livePending={!!(_isMarketLive() && _isPricePending(row.ticker) && (prices[row.ticker]?.price ?? row.close) != null)}
-                                            isMobile={isMobile}
                                         />
                                     )) : displayRows.map((row, i) => (
                                         <WlTableRow
@@ -4551,10 +4588,15 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                             price={prices[row.ticker]}
                                             marketCap={marketCaps[row.ticker]}
                                             companyName={companyNames[row.ticker]}
+                                            sparkData={sparklines[row.ticker]}
+                                            earningsDate={earningsMap[row.ticker]}
                                             onRemove={removeStock}
                                             onToggleStar={toggleStarStock}
                                             onExpand={ticker => { setExpandedTicker(t => t === ticker ? null : ticker); setKeySelectedIdx(i); }}
                                             isExpanded={expandedTicker === row.ticker}
+                                            isKeySelected={keySelectedIdx === i}
+                                            cols={tableCols}
+                                            grid={tableGrid}
                                             T={T}
                                             bestPriceFn={_bestPrice}
                                             isPricePendingFn={_isPricePending}
@@ -4566,24 +4608,25 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                 {/* Pagination — desktop only; mobile uses swipe left/right */}
                                 {totalPages > 1 && !isMobile && (
                                     <div style={{
-                                        flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center",
-                                        gap: 8, padding: "10px 14px", borderTop: `1px solid ${T.border}`, background: T.surface
+                                        flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "space-between",
+                                        gap: 12, padding: "10px 18px", borderTop: `1px solid ${T.border}`,
                                     }}>
-                                        <button onClick={() => setPage(p => Math.max(p - 1, 0))} disabled={page === 0}
-                                            style={{
-                                                padding: "4px 12px", background: "transparent", border: `1px solid ${T.border}`,
-                                                borderRadius: 4, color: T.subtext, fontSize: 14, cursor: page === 0 ? "not-allowed" : "pointer",
-                                                opacity: page === 0 ? 0.25 : 0.6, transition: "opacity 0.15s", fontFamily: "'IBM Plex Mono', monospace"
-                                            }}>‹</button>
-                                        <span style={{ fontSize: 11, color: T.subtext, fontFamily: "'IBM Plex Mono', monospace", opacity: 0.9, letterSpacing: "0.04em" }}>
-                                            {page + 1} / {totalPages}
+                                        <span style={{ fontSize: 12, color: T.subtext, fontFamily: FS, fontVariantNumeric: "tabular-nums" }}>
+                                            {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, totalCount)} of {totalCount} stocks
                                         </span>
-                                        <button onClick={() => setPage(p => Math.min(p + 1, totalPages - 1))} disabled={page === totalPages - 1}
-                                            style={{
-                                                padding: "4px 12px", background: "transparent", border: `1px solid ${T.border}`,
-                                                borderRadius: 4, color: T.subtext, fontSize: 14, cursor: page === totalPages - 1 ? "not-allowed" : "pointer",
-                                                opacity: page === totalPages - 1 ? 0.25 : 0.6, transition: "opacity 0.15s", fontFamily: "'IBM Plex Mono', monospace"
-                                            }}>›</button>
+                                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                                            <button className="wl-ctl" onClick={() => setPage(p => Math.max(p - 1, 0))} disabled={page === 0}
+                                                aria-label="Previous page" style={ctlBtn({ width: 32, padding: 0, color: T.subtext })}>
+                                                <WlSvg size={14} sw={2}>{WL_ICON.chevLeft}</WlSvg>
+                                            </button>
+                                            <span style={{ fontSize: 12, color: T.text, fontFamily: FM, fontVariantNumeric: "tabular-nums", minWidth: 44, textAlign: "center" }}>
+                                                {page + 1} / {totalPages}
+                                            </span>
+                                            <button className="wl-ctl" onClick={() => setPage(p => Math.min(p + 1, totalPages - 1))} disabled={page === totalPages - 1}
+                                                aria-label="Next page" style={ctlBtn({ width: 32, padding: 0, color: T.subtext })}>
+                                                <WlSvg size={14} sw={2}>{WL_ICON.chevRight}</WlSvg>
+                                            </button>
+                                        </div>
                                     </div>
                                 )}
                             </div>
@@ -4608,58 +4651,15 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                             <div style={{ display: "flex", justifyContent: "center", paddingTop: 12, paddingBottom: 6 }}>
                                                 <div style={{ width: 40, height: 4, borderRadius: 99, background: T.border, opacity: 0.6 }} />
                                             </div>
-                                            <div style={{ padding: "12px 18px 24px", display: "flex", flexDirection: "column", gap: 14 }}>
-                                                <div style={{
-                                                    background: T.card, border: `1px solid ${T.border}`, borderRadius: 14,
-                                                    padding: "14px 16px", boxShadow: T.shadow || "none", flexShrink: 0,
-                                                }}>
-                                                    <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between" }}>
-                                                        <div>
-                                                            <div style={{ fontSize: 11, color: T.subtext, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", letterSpacing: "0.14em", textTransform: "uppercase", marginBottom: 5, opacity: 0.55, fontWeight: 700 }}>Detail</div>
-                                                            <div style={{ fontSize: 18, fontWeight: 700, color: T.text, fontFamily: "'IBM Plex Mono', monospace", letterSpacing: "0.04em" }}>{expandedRow.ticker}</div>
-                                                            {companyNames[expandedRow.ticker] && (
-                                                                <div style={{ fontSize: 12.5, color: T.subtext, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", marginTop: 1 }}>
-                                                                    {companyNames[expandedRow.ticker]}
-                                                                </div>
-                                                            )}
-                                                            <div style={{ fontSize: 24, fontWeight: 700, color: T.text, fontFamily: "'IBM Plex Mono', monospace", marginTop: 2, letterSpacing: "-0.01em" }}>
-                                                                {fmt.priceFull(prices[expandedRow.ticker]?.price ?? expandedRow.close)}
-                                                            </div>
-                                                            <div style={{ display: "flex", gap: 8, marginTop: 8, alignItems: "center", flexWrap: "wrap" }}>
-                                                                {expandedRow.rs_rating != null && (
-                                                                    <span style={{
-                                                                        fontSize: 12, fontWeight: 700, color: T.green,
-                                                                        background: `${T.green}14`, border: `1px solid ${T.green}40`,
-                                                                        borderRadius: 6, padding: "3px 8px",
-                                                                        fontFamily: "'IBM Plex Mono', monospace", letterSpacing: "0.04em",
-                                                                    }}>RS {Math.round(expandedRow.rs_rating)}</span>
-                                                                )}
-                                                                {expandedRow.trend && (
-                                                                    <span style={{ fontSize: 11, fontWeight: 600, padding: "3px 8px", borderRadius: 6, border: `1px solid ${T.border}`, color: T.subtext, background: T.hover, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", letterSpacing: "0.04em" }}>
-                                                                        {expandedRow.trend === "stage2" ? "Stage 2 ↑" : expandedRow.trend === "stage1" ? "Stage 1 →" : "Stage 4 ↓"}
-                                                                    </span>
-                                                                )}
-                                                                {(() => {
-                                                                    const eb = earningsBadgeInfo(earningsMap[expandedRow.ticker]);
-                                                                    if (!eb) return null;
-                                                                    const c = eb.color || T.subtext;
-                                                                    return (
-                                                                        <span title={`Results: ${eb.fullLabel}`} style={{
-                                                                            fontSize: 11, fontWeight: 700, padding: "3px 8px", borderRadius: 6,
-                                                                            border: `1px solid ${eb.color ? `${c}45` : T.border}`, color: c,
-                                                                            background: eb.color ? `${c}14` : T.hover,
-                                                                            fontFamily: "'IBM Plex Mono', monospace", letterSpacing: "0.02em"
-                                                                        }}>
-                                                                            📅 {eb.shortLabel}
-                                                                        </span>
-                                                                    );
-                                                                })()}
-                                                            </div>
-                                                        </div>
-                                                        <button onClick={() => setExpandedTicker(null)}
-                                                            style={{ background: "transparent", border: `1px solid ${T.border}`, borderRadius: 8, padding: "8px 12px", cursor: "pointer", color: T.subtext, fontSize: 13, flexShrink: 0, marginLeft: 8 }}>✕</button>
-                                                    </div>
-                                                </div>
+                                            <div style={{ padding: "8px 14px 24px", display: "flex", flexDirection: "column", gap: 10 }}>
+                                                <DetailHeader
+                                                    row={expandedRow} T={T} mobile
+                                                    name={companyNames[expandedRow.ticker]}
+                                                    price={_bestPrice(expandedRow.ticker, prices[expandedRow.ticker]?.price ?? expandedRow.close)?.price ?? prices[expandedRow.ticker]?.price ?? expandedRow.close}
+                                                    earningsDate={earningsMap[expandedRow.ticker]}
+                                                    onClose={() => setExpandedTicker(null)}
+                                                    onOpenTicker={onOpenTicker}
+                                                />
                                                 {/* Candlestick Chart — mobile */}
                                                 <WlCandleSection ticker={expandedRow.ticker} T={T} />
                                                 {/* RS Line Chart — mobile */}
@@ -4681,7 +4681,7 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                     // and gets the full announcements-panel width to breathe in.
                                     <div style={{
                                         position: "absolute", top: 0, right: 0, bottom: 0,
-                                        width: 460,
+                                        width: "min(440px, 100%)",
                                         zIndex: 30,
                                         background: T.surface,
                                         borderLeft: `1px solid ${T.border}`,
@@ -4690,66 +4690,15 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                         overflow: "auto",
                                         animation: "slideInRight 0.18s ease",
                                     }}>
-                                        <div style={{ padding: "16px 14px", display: "flex", flexDirection: "column", gap: 12, minHeight: "100%" }}>
-                                            {/* Header card */}
-                                            <div style={{
-                                                background: T.card, border: `1px solid ${T.border}`, borderRadius: 12,
-                                                padding: "14px 14px", boxShadow: T.shadow || "none", flexShrink: 0,
-                                            }}>
-                                                <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between" }}>
-                                                    <div style={{ minWidth: 0 }}>
-                                                        <div style={{ fontSize: 10, color: T.subtext, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", letterSpacing: "0.14em", textTransform: "uppercase", marginBottom: 5, opacity: 0.55, fontWeight: 700 }}>Detail</div>
-                                                        <div style={{ fontSize: 18, fontWeight: 700, color: T.text, fontFamily: "'IBM Plex Mono', monospace", letterSpacing: "0.03em" }}>{expandedRow.ticker}</div>
-                                                        {companyNames[expandedRow.ticker] && (
-                                                            <div style={{ fontSize: 12, color: T.subtext, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", marginTop: 1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                                                                {companyNames[expandedRow.ticker]}
-                                                            </div>
-                                                        )}
-                                                        <div style={{ fontSize: 24, fontWeight: 700, color: T.text, fontFamily: "'IBM Plex Mono', monospace", marginTop: 3, letterSpacing: "-0.02em" }}>
-                                                            {fmt.priceFull(prices[expandedRow.ticker]?.price ?? expandedRow.close)}
-                                                        </div>
-                                                        <div style={{ display: "flex", gap: 6, marginTop: 8, alignItems: "center", flexWrap: "wrap" }}>
-                                                            {expandedRow.rs_rating != null && (
-                                                                <span style={{
-                                                                    fontSize: 11.5, fontWeight: 700, color: T.green,
-                                                                    background: `${T.green}14`, border: `1px solid ${T.green}40`,
-                                                                    borderRadius: 5, padding: "2px 7px",
-                                                                    fontFamily: "'IBM Plex Mono', monospace", letterSpacing: "0.03em",
-                                                                }}>RS {Math.round(expandedRow.rs_rating)}</span>
-                                                            )}
-                                                            {expandedRow.trend && (
-                                                                <span style={{
-                                                                    fontSize: 10.5, fontWeight: 600, padding: "2px 7px", borderRadius: 5,
-                                                                    border: `1px solid ${T.border}`, color: T.subtext, background: T.hover,
-                                                                    fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", letterSpacing: "0.03em"
-                                                                }}>
-                                                                    {expandedRow.trend === "stage2" ? "S2 ↑" : expandedRow.trend === "stage1" ? "S1 →" : "S4 ↓"}
-                                                                </span>
-                                                            )}
-                                                            {(() => {
-                                                                const eb = earningsBadgeInfo(earningsMap[expandedRow.ticker]);
-                                                                if (!eb) return null;
-                                                                const c = eb.color || T.subtext;
-                                                                return (
-                                                                    <span title={`Results: ${eb.fullLabel}`} style={{
-                                                                        fontSize: 10.5, fontWeight: 700, padding: "2px 7px", borderRadius: 5,
-                                                                        border: `1px solid ${eb.color ? `${c}45` : T.border}`, color: c,
-                                                                        background: eb.color ? `${c}14` : T.hover,
-                                                                        fontFamily: "'IBM Plex Mono', monospace", letterSpacing: "0.02em"
-                                                                    }}>
-                                                                        📅 {eb.shortLabel}
-                                                                    </span>
-                                                                );
-                                                            })()}
-                                                        </div>
-                                                    </div>
-                                                    <button onClick={() => setExpandedTicker(null)}
-                                                        style={{ background: "transparent", border: `1px solid ${T.border}`, borderRadius: 6, padding: "4px 8px", cursor: "pointer", color: T.subtext, fontSize: 11, opacity: 0.65, transition: "opacity 0.15s, background 0.15s", flexShrink: 0, marginLeft: 8 }}
-                                                        onMouseEnter={e => { e.currentTarget.style.opacity = "1"; e.currentTarget.style.background = T.hover; }}
-                                                        onMouseLeave={e => { e.currentTarget.style.opacity = "0.65"; e.currentTarget.style.background = "transparent"; }}
-                                                    >✕</button>
-                                                </div>
-                                            </div>
+                                        <div style={{ padding: "14px 14px 18px", display: "flex", flexDirection: "column", gap: 10, minHeight: "100%" }}>
+                                            <DetailHeader
+                                                row={expandedRow} T={T}
+                                                name={companyNames[expandedRow.ticker]}
+                                                price={_bestPrice(expandedRow.ticker, prices[expandedRow.ticker]?.price ?? expandedRow.close)?.price ?? prices[expandedRow.ticker]?.price ?? expandedRow.close}
+                                                earningsDate={earningsMap[expandedRow.ticker]}
+                                                onClose={() => setExpandedTicker(null)}
+                                                onOpenTicker={onOpenTicker}
+                                            />
 
                                             {/* Candlestick Chart */}
                                             <WlCandleSection ticker={expandedRow.ticker} T={T} />
@@ -4803,7 +4752,8 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                         </div>
                                     </>
                                 ) : (
-                                    <AnnouncementsFeed
+                                    <PanelSlot overlay={isTablet} T={T}>
+                                        <AnnouncementsFeed
                                         announcements={feedAnnouncements}
                                         loading={feedLoading && feedAnnouncements.length === 0}
                                         refreshing={feedLoading && feedAnnouncements.length > 0}
@@ -4813,6 +4763,7 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                         onPanelEnter={onFeedPanelEnter}
                                         token={token}
                                     />
+                                    </PanelSlot>
                                 )
                             )}
 
@@ -4846,7 +4797,8 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                         </div>
                                     </>
                                 ) : (
-                                    <EarningsCalendar
+                                    <PanelSlot overlay={isTablet} T={T}>
+                                        <EarningsCalendar
                                         T={T}
                                         token={token}
                                         watchlistTickers={rowTickers}
@@ -4854,6 +4806,7 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                         scrollRef={earningsScrollRef}
                                         onPanelEnter={onEarningsPanelEnter}
                                     />
+                                    </PanelSlot>
                                 )
                             )}
                         </div>
@@ -4863,46 +4816,34 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
 
             {/* ── MOBILE BOTTOM ACTION BAR ──────────────────────────────── */}
             {isMobile && activeWl && !feedOpen && !earningsOpen && (
-                <div className="wl-mobile-bottom-bar" style={{
+                <div className="wl-mobile-bottom-bar wl-scope" style={{
                     background: T.surface,
                     borderTop: `1px solid ${T.border}`,
                     display: "flex",
                     alignItems: "center",
-                    padding: "6px 12px",
-                    gap: 6,
-                    paddingBottom: "calc(6px + env(safe-area-inset-bottom, 0px))",
+                    padding: "8px 12px",
+                    gap: 8,
+                    paddingBottom: "calc(8px + env(safe-area-inset-bottom, 0px))",
                     boxShadow: "0 -1px 0 rgba(255,255,255,0.04)",
                 }}>
-                    <button onClick={() => { setFeedOpen(o => !o); setEarningsOpen(false); }}
-                        style={{
-                            flex: 1, padding: "9px 8px",
-                            background: feedOpen ? T.accentFill : "transparent",
-                            border: `1px solid ${feedOpen ? T.accent : T.border}`,
-                            borderRadius: 8,
-                            color: feedOpen ? T.accent : T.subtext,
-                            fontSize: 11, fontWeight: 600, cursor: "pointer",
-                            fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
-                            letterSpacing: "0.03em",
-                            transition: "all 0.15s",
-                            display: "flex", alignItems: "center", justifyContent: "center", gap: 5,
-                        }}>
-                        <span style={{ fontSize: 13 }}>⚡</span> Announcements
-                    </button>
-                    <button onClick={() => { setEarningsOpen(o => !o); setFeedOpen(false); }}
-                        style={{
-                            flex: 1, padding: "9px 8px",
-                            background: earningsOpen ? (T.goldFill ?? T.amberFill) : "transparent",
-                            border: `1px solid ${earningsOpen ? (T.gold ?? T.amber) : T.border}`,
-                            borderRadius: 8,
-                            color: earningsOpen ? (T.gold ?? T.amber) : T.subtext,
-                            fontSize: 11, fontWeight: 600, cursor: "pointer",
-                            fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
-                            letterSpacing: "0.03em",
-                            transition: "all 0.15s",
-                            display: "flex", alignItems: "center", justifyContent: "center", gap: 5,
-                        }}>
-                        <span style={{ fontSize: 13 }}>◷</span> Earnings
-                    </button>
+                    {[
+                        { k: "feed", label: "Announcements", icon: WL_ICON.bell, on: feedOpen, tone: T.accent, fill: T.accentFill,
+                          act: () => { setFeedOpen(o => !o); setEarningsOpen(false); } },
+                        { k: "earn", label: "Earnings", icon: WL_ICON.calendar, on: earningsOpen, tone: T.gold ?? T.amber, fill: T.goldFill ?? T.amberFill,
+                          act: () => { setEarningsOpen(o => !o); setFeedOpen(false); } },
+                    ].map(b => (
+                        <button key={b.k} onClick={b.act} aria-pressed={b.on}
+                            style={{
+                                flex: 1, height: 42, padding: "0 10px",
+                                background: b.on ? b.fill : "transparent",
+                                border: `1px solid ${b.on ? b.tone : T.border}`,
+                                borderRadius: 10, color: b.on ? b.tone : T.text,
+                                fontSize: 13, fontWeight: 600, cursor: "pointer", fontFamily: FS,
+                                display: "flex", alignItems: "center", justifyContent: "center", gap: 7,
+                            }}>
+                            <WlSvg size={15}>{b.icon}</WlSvg>{b.label}
+                        </button>
+                    ))}
                 </div>
             )}
 
@@ -4920,6 +4861,21 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
 // ═══════════════════════════════════════════════════════════════
 const FEED_PAGE_SIZE = 8; // announcements revealed per "Show more" click
 
+// Right-hand panel slot. On desktop the panel sits inline in the flex row; on
+// tablets it floats over the list (like the ticker detail panel) so it can't
+// squeeze the watchlist.
+function PanelSlot({ overlay, T, children }) {
+    if (!overlay) return children;
+    return (
+        <div style={{
+            position: "absolute", top: 0, right: 0, bottom: 0,
+            width: "min(440px, 100%)", zIndex: 25, display: "flex",
+            boxShadow: T.shadowLg ?? "-8px 0 24px rgba(15,23,42,0.18)",
+        }}>
+            {children}
+        </div>
+    );
+}
 const AnnouncementsFeed = memo(AnnouncementsFeedImpl);
 function AnnouncementsFeedImpl({ announcements, loading, refreshing, T, onClose, scrollRef, onPanelEnter, isMobile, token }) {
     const [filter, setFilter] = useState("all");
@@ -5047,7 +5003,7 @@ function AnnouncementsFeedImpl({ announcements, loading, refreshing, T, onClose,
     }), [announcements]);
 
     const bar = (w, h, mb = 0) => ({
-        width: w, height: h, marginBottom: mb, borderRadius: 5,
+        width: w, height: h, marginBottom: mb, borderRadius: 6,
         background: `linear-gradient(90deg, ${T.mutedFill ?? T.border} 25%, ${T.hover} 50%, ${T.mutedFill ?? T.border} 75%)`,
         backgroundSize: "200% 100%", animation: "shimmer 1.4s ease-in-out infinite",
     });
@@ -5057,7 +5013,7 @@ function AnnouncementsFeedImpl({ announcements, loading, refreshing, T, onClose,
         <div
             onMouseEnter={onPanelEnter}
             style={{
-                width: isMobile ? "100%" : 460,
+                width: isMobile ? "100%" : 420,
                 flexShrink: 0,
                 flex: isMobile ? 1 : "none",
                 minHeight: 0,
@@ -5074,16 +5030,16 @@ function AnnouncementsFeedImpl({ announcements, loading, refreshing, T, onClose,
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
                     <div style={{ display: "flex", alignItems: "center", gap: 9, minWidth: 0 }}>
                         <span style={{
-                            width: 28, height: 28, borderRadius: 9, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center",
+                            width: 28, height: 28, borderRadius: 8, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center",
                             background: T.accentFill, color: T.accent,
                         }}><WlSvg size={15}>{WL_ICON.bell}</WlSvg></span>
-                        <span style={{ fontSize: isMobile ? 16 : 15.5, fontWeight: 700, color: T.text, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", letterSpacing: "-0.01em" }}>
+                        <span style={{ fontSize: isMobile ? 16 : 15, fontWeight: 600, color: T.text, fontFamily: FS, letterSpacing: "-0.01em" }}>
                             Announcements
                         </span>
                         {announcements.length > 0 && (
                             <span style={{
-                                fontSize: isMobile ? 12 : 11.5, fontWeight: 600, color: T.subtext,
-                                fontFamily: "'IBM Plex Mono', monospace", fontVariantNumeric: "tabular-nums", background: T.mutedFill,
+                                fontSize: isMobile ? 12 : 11, fontWeight: 600, color: T.subtext,
+                                fontFamily: FM, fontVariantNumeric: "tabular-nums", background: T.mutedFill,
                                 borderRadius: 20, padding: "2px 9px",
                             }}>{announcements.length}</span>
                         )}
@@ -5095,7 +5051,7 @@ function AnnouncementsFeedImpl({ announcements, loading, refreshing, T, onClose,
                     </div>
                     <button onClick={onClose} aria-label="Close announcements" title="Close"
                         style={{
-                            background: "none", border: `1px solid ${T.border}`, borderRadius: 9, cursor: "pointer", color: T.subtext,
+                            background: "none", border: `1px solid ${T.border}`, borderRadius: 8, cursor: "pointer", color: T.subtext,
                             width: isMobile ? 34 : 30, height: isMobile ? 34 : 30, padding: 0, flexShrink: 0,
                             display: "flex", alignItems: "center", justifyContent: "center", transition: "all 0.15s",
                         }}
@@ -5117,7 +5073,7 @@ function AnnouncementsFeedImpl({ announcements, loading, refreshing, T, onClose,
                                     color: active ? "#ffffff" : T.subtext,
                                     border: `1px solid ${active ? T.accent : T.border}`,
                                     boxShadow: active ? `0 4px 12px -6px ${T.accent}` : "none",
-                                    transition: "all 0.15s", fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
+                                    transition: "all 0.15s", fontFamily: FS,
                                     letterSpacing: "0.01em",
                                 }}
                                 onMouseEnter={e => { if (!active) { e.currentTarget.style.background = T.hover; e.currentTarget.style.color = T.text; } }}
@@ -5125,7 +5081,7 @@ function AnnouncementsFeedImpl({ announcements, loading, refreshing, T, onClose,
                                 {f.label}
                                 {counts[f.key] > 0 && f.key !== "all" && (
                                     <span style={{
-                                        fontSize: 10.5, fontFamily: "'IBM Plex Mono', monospace", fontVariantNumeric: "tabular-nums",
+                                        fontSize: 11, fontFamily: FM, fontVariantNumeric: "tabular-nums",
                                         opacity: active ? 0.85 : 0.7,
                                     }}>{counts[f.key]}</span>
                                 )}
@@ -5153,16 +5109,16 @@ function AnnouncementsFeedImpl({ announcements, loading, refreshing, T, onClose,
                 ) : grouped.entries.length === 0 ? (
                     <div style={{ padding: "48px 20px", textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 12 }}>
                         <span style={{
-                            width: 44, height: 44, borderRadius: 14, display: "flex", alignItems: "center", justifyContent: "center",
+                            width: 44, height: 44, borderRadius: 10, display: "flex", alignItems: "center", justifyContent: "center",
                             background: T.mutedFill, color: T.subtext,
                         }}><WlSvg size={20} sw={1.6}>{WL_ICON.bell}</WlSvg></span>
-                        <div style={{ fontSize: 14.5, color: T.subtext, lineHeight: 1.55, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", maxWidth: 260 }}>
+                        <div style={{ fontSize: 15, color: T.subtext, lineHeight: 1.55, fontFamily: FS, maxWidth: 260 }}>
                             {announcements.length === 0 ? "No announcements found for watchlist stocks." : "No announcements match this filter."}
                         </div>
                         {announcements.length > 0 && filter !== "all" && (
                             <button onClick={() => setFilter("all")} style={{
-                                background: "none", border: `1px solid ${T.border}`, borderRadius: 9, padding: "6px 14px", cursor: "pointer",
-                                color: T.text, fontSize: 12.5, fontWeight: 600, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
+                                background: "none", border: `1px solid ${T.border}`, borderRadius: 10, padding: "6px 14px", cursor: "pointer",
+                                color: T.text, fontSize: 12, fontWeight: 600, fontFamily: FS,
                             }}>Show all</button>
                         )}
                     </div>
@@ -5172,7 +5128,7 @@ function AnnouncementsFeedImpl({ announcements, loading, refreshing, T, onClose,
                             <div key={dateLabel}>
                                 {/* Date separator */}
                                 <div style={{ padding: "8px 6px 8px", position: "sticky", top: -10, zIndex: 2, background: T.surface }}>
-                                    <span style={{ fontSize: 11.5, fontWeight: 700, color: T.subtext, textTransform: "uppercase", letterSpacing: "0.12em", fontFamily: "'IBM Plex Sans', -apple-system, sans-serif" }}>
+                                    <span style={{ fontSize: 11, fontWeight: 600, color: T.subtext, textTransform: "uppercase", letterSpacing: "0.12em", fontFamily: FS }}>
                                         {dateLabel}
                                     </span>
                                 </div>
@@ -5190,7 +5146,7 @@ function AnnouncementsFeedImpl({ announcements, loading, refreshing, T, onClose,
                                                 aria-label={clickable ? `Open ${ann.symbol} filing` : undefined}
                                                 style={{
                                                     padding: "12px 14px 12px 15px",
-                                                    borderRadius: 12,
+                                                    borderRadius: 10,
                                                     border: `1px solid ${T.border}`,
                                                     // inset bar keeps the card's content aligned (no border-width shift)
                                                     boxShadow: `inset 3px 0 0 ${badge.dot}`,
@@ -5206,13 +5162,13 @@ function AnnouncementsFeedImpl({ announcements, loading, refreshing, T, onClose,
                                                 {/* Symbol + company name + time */}
                                                 <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", marginBottom: 8, gap: 8 }}>
                                                     <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
-                                                        <span style={{ fontSize: 13.5, fontWeight: 650, color: T.text, fontFamily: "'IBM Plex Mono', monospace", letterSpacing: "0.02em" }}>
+                                                        <span style={{ fontSize: 13, fontWeight: 600, color: T.text, fontFamily: FM, letterSpacing: "0.02em" }}>
                                                             {ann.symbol}
                                                         </span>
                                                         {ann.company_name && (
                                                             <span style={{
-                                                                fontSize: 11.5, fontWeight: 400, color: T.muted || T.subtext,
-                                                                fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", letterSpacing: "0.005em",
+                                                                fontSize: 11, fontWeight: 400, color: T.muted || T.subtext,
+                                                                fontFamily: FS, letterSpacing: "0.005em",
                                                                 whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
                                                             }}>
                                                                 {ann.company_name}
@@ -5221,7 +5177,7 @@ function AnnouncementsFeedImpl({ announcements, loading, refreshing, T, onClose,
                                                     </div>
                                                     <span style={{
                                                         display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, color: T.muted,
-                                                        fontFamily: "'IBM Plex Mono', monospace", fontVariantNumeric: "tabular-nums", flexShrink: 0, whiteSpace: "nowrap",
+                                                        fontFamily: FM, fontVariantNumeric: "tabular-nums", flexShrink: 0, whiteSpace: "nowrap",
                                                     }}>
                                                         {fmtTime(ann.announcement_datetime)}
                                                         {clickable && <span style={{ opacity: 0.6, display: "inline-flex" }}><WlSvg size={11} sw={2.2}>{WL_ICON.ext}</WlSvg></span>}
@@ -5233,8 +5189,8 @@ function AnnouncementsFeedImpl({ announcements, loading, refreshing, T, onClose,
                                                     <span title={ann.category || undefined} style={{
                                                         display: "inline-flex", alignItems: "center", gap: 6, maxWidth: "100%",
                                                         padding: "3px 9px 3px 8px", borderRadius: 6, background: badge.bg,
-                                                        fontSize: 10.5, fontWeight: 700, color: badge.color,
-                                                        letterSpacing: "0.06em", textTransform: "uppercase", fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
+                                                        fontSize: 11, fontWeight: 600, color: badge.color,
+                                                        letterSpacing: "0.06em", textTransform: "uppercase", fontFamily: FS,
                                                     }}>
                                                         <span style={{ width: 5, height: 5, borderRadius: "50%", background: badge.dot, flexShrink: 0 }} />
                                                         <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{shortCat(ann.category)}</span>
@@ -5244,7 +5200,7 @@ function AnnouncementsFeedImpl({ announcements, loading, refreshing, T, onClose,
                                                 {/* Text — lazily loaded per visible row, see textMap effect above */}
                                                 {textMap[ann.seq_id] !== undefined ? (
                                                     <div style={{
-                                                        fontSize: 13, color: T.subtext, lineHeight: 1.55, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
+                                                        fontSize: 13, color: T.subtext, lineHeight: 1.55, fontFamily: FS,
                                                         display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden", wordBreak: "break-word",
                                                     }}>
                                                         {(textMap[ann.seq_id] || "").slice(0, 400)}
@@ -5273,7 +5229,7 @@ function AnnouncementsFeedImpl({ announcements, loading, refreshing, T, onClose,
                                         border: `1px dashed ${T.border}`,
                                         borderRadius: 10, color: T.subtext,
                                         fontSize: 13, fontWeight: 600,
-                                        cursor: "pointer", fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
+                                        cursor: "pointer", fontFamily: FS,
                                         letterSpacing: "0.02em", transition: "color 0.15s, border-color 0.15s, background 0.15s",
                                     }}
                                     onMouseEnter={e => { e.currentTarget.style.color = T.green; e.currentTarget.style.borderColor = `${T.green}50`; e.currentTarget.style.background = `${T.green}0a`; }}
@@ -5428,7 +5384,7 @@ function EarningsCalendarImpl({ T, token, watchlistTickers = [], onClose, scroll
         <div
             onMouseEnter={onPanelEnter}
             style={{
-                width: isMobile ? "100%" : 460,
+                width: isMobile ? "100%" : 420,
                 flexShrink: 0,
                 flex: isMobile ? 1 : "none",
                 minHeight: 0,
@@ -5443,25 +5399,26 @@ function EarningsCalendarImpl({ T, token, watchlistTickers = [], onClose, scroll
             <div style={{ flexShrink: 0, padding: isMobile ? "12px 18px 14px" : "16px 18px 12px", borderBottom: `1px solid ${T.border}` }}>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: isMobile ? 12 : 12 }}>
                     <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                        <span style={{ fontSize: isMobile ? 16 : 15, fontWeight: 700, color: T.text, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", letterSpacing: "-0.01em" }}>
+                        <span style={{ fontSize: isMobile ? 16 : 15, fontWeight: 600, color: T.text, fontFamily: FS, letterSpacing: "-0.01em" }}>
                             Earnings Calendar
                         </span>
                         {!loading && (
                             <span style={{
-                                fontSize: isMobile ? 12 : 11.5, fontWeight: 600, color: T.subtext,
-                                fontFamily: "'IBM Plex Mono', monospace", background: T.mutedFill,
+                                fontSize: isMobile ? 12 : 11, fontWeight: 600, color: T.subtext,
+                                fontFamily: FM, background: T.mutedFill,
                                 borderRadius: 20, padding: "2px 9px",
                             }}>{filtered.length}</span>
                         )}
                     </div>
-                    <button onClick={onClose}
+                    <button onClick={onClose} aria-label="Close earnings calendar" title="Close"
                         style={{
-                            background: "none", border: `1px solid ${T.border}`, borderRadius: isMobile ? 8 : 7, cursor: "pointer",
-                            color: T.subtext, fontSize: 14, lineHeight: 1, padding: isMobile ? "6px 10px" : "5px 9px", transition: "all 0.15s"
+                            background: "none", border: `1px solid ${T.border}`, borderRadius: 8, cursor: "pointer", color: T.subtext,
+                            width: isMobile ? 34 : 30, height: isMobile ? 34 : 30, padding: 0, flexShrink: 0,
+                            display: "flex", alignItems: "center", justifyContent: "center", transition: "all 0.15s",
                         }}
                         onMouseEnter={e => { e.currentTarget.style.borderColor = T.text; e.currentTarget.style.color = T.text; e.currentTarget.style.background = T.hover; }}
                         onMouseLeave={e => { e.currentTarget.style.borderColor = T.border; e.currentTarget.style.color = T.subtext; e.currentTarget.style.background = "transparent"; }}
-                    >✕</button>
+                    ><WlSvg size={13} sw={2.2}>{WL_ICON.close}</WlSvg></button>
                 </div>
 
                 {/* Mode toggle + Search */}
@@ -5473,7 +5430,7 @@ function EarningsCalendarImpl({ T, token, watchlistTickers = [], onClose, scroll
                                 background: mode === k ? T.accentFill : "transparent",
                                 color: mode === k ? T.accent : T.subtext,
                                 border: `1px solid ${mode === k ? T.accent : T.border}`,
-                                transition: "all 0.15s", fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", letterSpacing: "0.01em",
+                                transition: "all 0.15s", fontFamily: FS, letterSpacing: "0.01em",
                                 opacity: mode === k ? 1 : (k === "watchlist" && watchlistTickers.length === 0 ? 0.35 : 1)
                             }}>
                             {l}
@@ -5491,21 +5448,21 @@ function EarningsCalendarImpl({ T, token, watchlistTickers = [], onClose, scroll
                         style={{
                             width: "100%", padding: isMobile ? "10px 32px 10px 12px" : "8px 30px 8px 11px",
                             background: T.card, border: `1px solid ${T.border}`,
-                            borderRadius: isMobile ? 10 : 8, color: T.text,
-                            fontSize: isMobile ? 15 : 12.5,
-                            outline: "none", fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", transition: "border-color 0.15s, box-shadow 0.15s",
+                            borderRadius: isMobile ? 10 : 6, color: T.text,
+                            fontSize: isMobile ? 15 : 12,
+                            outline: "none", fontFamily: FS, transition: "border-color 0.15s, box-shadow 0.15s",
                             boxSizing: "border-box"
                         }}
                         onFocus={e => { e.currentTarget.style.borderColor = `${T.accent}90`; e.currentTarget.style.boxShadow = `0 0 0 3px ${T.accent}18`; }}
                         onBlur={e => { e.currentTarget.style.borderColor = T.border; e.currentTarget.style.boxShadow = "none"; }}
                     />
                     {search && (
-                        <button onClick={() => setSearch("")}
+                        <button onClick={() => setSearch("")} aria-label="Clear search"
                             style={{
-                                position: "absolute", right: 9, top: "50%", transform: "translateY(-50%)",
+                                position: "absolute", right: 8, top: "50%", transform: "translateY(-50%)",
                                 background: "none", border: "none", cursor: "pointer", color: T.subtext,
-                                fontSize: 12, padding: 0, lineHeight: 1
-                            }}>✕</button>
+                                padding: 0, width: 18, height: 18, display: "flex", alignItems: "center", justifyContent: "center",
+                            }}><WlSvg size={10} sw={2.4}>{WL_ICON.close}</WlSvg></button>
                     )}
                 </div>
             </div>
@@ -5516,18 +5473,18 @@ function EarningsCalendarImpl({ T, token, watchlistTickers = [], onClose, scroll
                     <div style={{ padding: "24px 4px", display: "flex", flexDirection: "column", gap: 10 }}>
                         {[70, 90, 60, 80, 75, 55].map((w, i) => (
                             <div key={i} style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                                <div style={{ width: 44, height: 14, borderRadius: 3, background: T.border, opacity: 0.5 }} />
-                                <div style={{ flex: 1, height: 12, borderRadius: 3, background: T.border, opacity: 0.3 }} />
-                                <div style={{ width: `${w * 0.3}px`, height: 10, borderRadius: 3, background: T.border, opacity: 0.2 }} />
+                                <div style={{ width: 44, height: 14, borderRadius: 6, background: T.border, opacity: 0.5 }} />
+                                <div style={{ flex: 1, height: 12, borderRadius: 6, background: T.border, opacity: 0.3 }} />
+                                <div style={{ width: `${w * 0.3}px`, height: 10, borderRadius: 6, background: T.border, opacity: 0.2 }} />
                             </div>
                         ))}
                     </div>
                 ) : error ? (
-                    <div style={{ padding: "32px 16px", textAlign: "center", color: T.redText ?? T.red, fontSize: 14, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif" }}>
+                    <div style={{ padding: "32px 16px", textAlign: "center", color: T.redText ?? T.red, fontSize: 13, fontFamily: FS }}>
                         {error}
                     </div>
                 ) : filtered.length === 0 ? (
-                    <div style={{ padding: "32px 16px", textAlign: "center", color: T.subtext, fontSize: 14, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif" }}>
+                    <div style={{ padding: "32px 16px", textAlign: "center", color: T.subtext, fontSize: 13, fontFamily: FS }}>
                         {mode === "watchlist" ? "No upcoming earnings for your watchlist stocks." : search ? "No results match your search." : "No upcoming earnings found."}
                     </div>
                 ) : (
@@ -5544,15 +5501,15 @@ function EarningsCalendarImpl({ T, token, watchlistTickers = [], onClose, scroll
                                         display: "flex", alignItems: "center", justifyContent: "space-between"
                                     }}>
                                         <span style={{
-                                            fontSize: 11.5, fontWeight: 700, color: T.subtext,
-                                            textTransform: "uppercase", letterSpacing: "0.12em", fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", opacity: 0.7
+                                            fontSize: 11, fontWeight: 600, color: T.subtext,
+                                            textTransform: "uppercase", letterSpacing: "0.12em", fontFamily: FS, opacity: 0.7
                                         }}>
                                             {fmtDate(dateKey)}
                                         </span>
                                         {days !== null && (
                                             <span style={{
-                                                fontSize: 11.5, fontWeight: 700, color: urgColor,
-                                                fontFamily: "'IBM Plex Mono', monospace", letterSpacing: "0.02em"
+                                                fontSize: 11, fontWeight: 600, color: urgColor,
+                                                fontFamily: FM, letterSpacing: "0.02em"
                                             }}>
                                                 {days === 0 ? "Today" : days === 1 ? "Tomorrow" : `in ${days}d`}
                                             </span>
@@ -5583,24 +5540,24 @@ function EarningsCalendarImpl({ T, token, watchlistTickers = [], onClose, scroll
                                                         <div style={{ minWidth: 0, flex: 1 }}>
                                                             <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 2 }}>
                                                                 <span style={{
-                                                                    fontSize: 13.5, fontWeight: 650, color: T.text,
-                                                                    fontFamily: "'IBM Plex Mono', monospace", letterSpacing: "0.02em", flexShrink: 0
+                                                                    fontSize: 13, fontWeight: 600, color: T.text,
+                                                                    fontFamily: FM, letterSpacing: "0.02em", flexShrink: 0
                                                                 }}>
                                                                     {item.ticker || "—"}
                                                                 </span>
                                                                 {inWl && (
                                                                     <span style={{
-                                                                        fontSize: 10, fontWeight: 700, padding: "1px 6px", borderRadius: 20,
+                                                                        fontSize: 11, fontWeight: 600, padding: "1px 6px", borderRadius: 20,
                                                                         background: T.posFill ?? `${T.green}15`,
                                                                         color: T.greenText ?? T.green, textTransform: "uppercase", letterSpacing: "0.06em",
-                                                                        fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", flexShrink: 0
+                                                                        fontFamily: FS, flexShrink: 0
                                                                     }}>
                                                                         WL
                                                                     </span>
                                                                 )}
                                                             </div>
                                                             <div style={{
-                                                                fontSize: 12, color: T.subtext, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif",
+                                                                fontSize: 12, color: T.subtext, fontFamily: FS,
                                                                 whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis"
                                                             }}>
                                                                 {item.company_name || "—"}
@@ -5611,15 +5568,15 @@ function EarningsCalendarImpl({ T, token, watchlistTickers = [], onClose, scroll
                                                     <div style={{ textAlign: "right", flexShrink: 0 }}>
                                                         {item.meeting_type && (
                                                             <div style={{
-                                                                fontSize: 11, fontWeight: 700, color: T.gold ?? T.amber,
-                                                                fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", letterSpacing: "0.04em",
+                                                                fontSize: 11, fontWeight: 600, color: T.gold ?? T.amber,
+                                                                fontFamily: FS, letterSpacing: "0.04em",
                                                                 textTransform: "uppercase", marginBottom: 2
                                                             }}>
                                                                 {item.meeting_type}
                                                             </div>
                                                         )}
                                                         {item.result_type && (
-                                                            <div style={{ fontSize: 11.5, color: T.subtext, fontFamily: "'IBM Plex Sans', -apple-system, sans-serif" }}>
+                                                            <div style={{ fontSize: 11, color: T.subtext, fontFamily: FS }}>
                                                                 {item.result_type}
                                                             </div>
                                                         )}
@@ -5631,18 +5588,18 @@ function EarningsCalendarImpl({ T, token, watchlistTickers = [], onClose, scroll
                                                     <div style={{ display: "flex", gap: 6, marginTop: 4, flexWrap: "wrap" }}>
                                                         {item.exchange && (
                                                             <span style={{
-                                                                fontSize: 11, fontWeight: 500, padding: "1px 5px", borderRadius: 3,
+                                                                fontSize: 11, fontWeight: 500, padding: "1px 5px", borderRadius: 6,
                                                                 background: T.card, border: `1px solid ${T.border}`, color: T.subtext,
-                                                                fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", textTransform: "uppercase", letterSpacing: "0.05em"
+                                                                fontFamily: FS, textTransform: "uppercase", letterSpacing: "0.05em"
                                                             }}>
                                                                 {item.exchange}
                                                             </span>
                                                         )}
                                                         {item.market_cap_category && (
                                                             <span style={{
-                                                                fontSize: 11, fontWeight: 500, padding: "1px 5px", borderRadius: 3,
+                                                                fontSize: 11, fontWeight: 500, padding: "1px 5px", borderRadius: 6,
                                                                 background: T.card, border: `1px solid ${T.border}`, color: T.subtext,
-                                                                fontFamily: "'IBM Plex Sans', -apple-system, sans-serif"
+                                                                fontFamily: FS
                                                             }}>
                                                                 {item.market_cap_category}
                                                             </span>
@@ -5664,8 +5621,8 @@ function EarningsCalendarImpl({ T, token, watchlistTickers = [], onClose, scroll
                                     style={{
                                         width: "100%", padding: "9px 0", background: "transparent",
                                         border: `1px dashed ${T.border}`, borderRadius: 10, color: T.subtext,
-                                        fontSize: 13.5, fontWeight: 600, cursor: "pointer",
-                                        fontFamily: "'IBM Plex Sans', -apple-system, sans-serif", letterSpacing: "0.02em",
+                                        fontSize: 13, fontWeight: 600, cursor: "pointer",
+                                        fontFamily: FS, letterSpacing: "0.02em",
                                         transition: "color 0.15s, border-color 0.15s, background 0.15s"
                                     }}
                                     onMouseEnter={e => { e.currentTarget.style.color = T.accent; e.currentTarget.style.borderColor = `${T.accent}50`; e.currentTarget.style.background = T.accentFill; }}

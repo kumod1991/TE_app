@@ -8,7 +8,7 @@ import FiiDiiModule, { prefetchFiiDiiData } from "./FiiDiiModule";
 import OwnershipScansModule, { prefetchOwnershipData } from "./OwnershipScansModule";
 import AnnouncementsModule from "./AnnouncementsModule";
 import DeleteAccountPage from "./DeleteAccountPage";
-import StockDashboard, { warmStockDashboardCaches, buildDashboardTheme, withAlpha } from "./StockDashboard";
+import StockDashboard, { warmStockDashboardCaches, buildDashboardTheme, withAlpha, OpenTickerContext, canHoverPointer, openTickerFromEvent } from "./StockDashboard";
 import PremiumTickerDashboard from "./PremiumTickerDashboard";
 import { fetchWeeklyOHLCFromDB, MiniCandleChart, ChartPreviewPopover, prefetchWeeklyCharts } from "./ChartPreviewPopover";
 import { QuoteContext } from "./QuoteContext";
@@ -161,16 +161,12 @@ const supabase = {
     }),
 
     async getValidToken() {
-        const s = this._session;
+        const s = this._session || loadPersistedSession();
         if (!s) return null;
-        // If token expires in less than 60 seconds, refresh it
-        if (s.expires_at && Date.now() / 1000 > s.expires_at - 60) {
-            const refreshed = await this.auth.refreshSession(s.refresh_token);
-            if (refreshed?.access_token) {
-                this._session = refreshed;
-                savePersistedSession(refreshed);
-                return refreshed.access_token;
-            }
+        // If token expires in less than 60 seconds, refresh it (shared, cross-tab safe)
+        if (!s.expires_at || Date.now() / 1000 > s.expires_at - 60) {
+            const out = await refreshPersistedSession(s);
+            if (out.status === "ok") return out.session.access_token;
         }
         return s.access_token;
     },
@@ -205,26 +201,8 @@ const supabase = {
             return data;
         },
         async refreshSession(refresh_token, user) {
-            if (!refresh_token) return null;
-            try {
-                const r = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json", apikey: SUPABASE_ANON_KEY },
-                    body: JSON.stringify({ refresh_token }),
-                });
-                const data = await r.json();
-                if (data.access_token) {
-                    return {
-                        access_token: data.access_token,
-                        refresh_token: data.refresh_token || refresh_token,
-                        expires_at: Math.floor(Date.now() / 1000) + (data.expires_in || 3600),
-                        user: data.user || user,
-                    };
-                }
-                return null;
-            } catch {
-                return null;
-            }
+            const out = await _requestTokenRefresh(refresh_token, user);
+            return out.status === "ok" ? out.session : null;
         },
         async signInWithGoogle() {
             const url = `${SUPABASE_URL}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(AUTH_REDIRECT)}`;
@@ -270,35 +248,117 @@ const supabase = {
     },
 };
 
-// ── Global 401/expired-JWT interceptor ──────────────────────────────────────
-// The proactive refresh loop below (see `checkAndRefresh` in App()) renews the
-// access token ~5 min before it's due to expire, and logs out if that refresh
-// fails. But that's a *timer*-based safety net: on mobile, tab throttling,
-// backgrounding, or the token being invalidated server-side (revoked session,
-// password change elsewhere, etc.) can all mean a real request comes back 401
-// before the timer would have caught it. Patching `fetch` once here catches
-// EVERY authenticated Supabase REST call, from every module (App, Watchlist,
-// FiiDii, Ownership, Announcements, ...), on both desktop and mobile web, and
-// forces an immediate, real logout the moment the server says the JWT is no
-// longer valid — instead of leaving a stale "logged in" UI with silently
-// failing requests underneath it.
+// ── Session refresh (shared by every caller) ────────────────────────────────
+// Supabase rotates refresh tokens: each one can be spent once. If two callers
+// (the 60s timer, getValidToken, the 401 interceptor, or a second browser tab)
+// spend the same token at the same time, the loser gets "already used" and the
+// whole session can be revoked. So every refresh goes through one function that
+//   • de-duplicates concurrent calls inside this tab (one in-flight promise),
+//   • serialises across tabs with the Web Locks API where available,
+//   • adopts a session another tab already refreshed instead of reusing a spent token,
+//   • and reports WHY it failed: "invalid" (the server rejected the refresh token —
+//     the session is really over) vs "network" (offline / timeout / 5xx — keep the
+//     user signed in and try again later).
+async function _requestTokenRefresh(refresh_token, user) {
+    if (!refresh_token) return { status: "invalid" };
+    try {
+        const r = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", apikey: SUPABASE_ANON_KEY },
+            body: JSON.stringify({ refresh_token }),
+        });
+        let data = null;
+        try { data = await r.json(); } catch { /* non-JSON body */ }
+        if (r.ok && data?.access_token) {
+            return {
+                status: "ok",
+                session: {
+                    access_token: data.access_token,
+                    refresh_token: data.refresh_token || refresh_token,
+                    expires_at: Math.floor(Date.now() / 1000) + (Number(data.expires_in) || 3600),
+                    user: data.user || user,
+                },
+            };
+        }
+        // 4xx from the auth server (except rate limiting) = refresh token revoked/expired/unknown.
+        if (r.status >= 400 && r.status < 500 && r.status !== 429) return { status: "invalid" };
+        return { status: "network" };
+    } catch {
+        return { status: "network" };
+    }
+}
+
+let _refreshInFlight = null;
+function refreshPersistedSession(current) {
+    if (_refreshInFlight) return _refreshInFlight;
+    const run = async () => {
+        const base = current || supabase._session || loadPersistedSession();
+        if (!base?.refresh_token) return { status: "invalid" };
+        const stored = loadPersistedSession();
+        const sameUser = stored?.user?.id && stored.user.id === base.user?.id;
+        // Another tab already rotated the token and saved a still-valid session: just adopt it.
+        if (sameUser && stored.refresh_token !== base.refresh_token && stored.expires_at && stored.expires_at - 60 > Date.now() / 1000) {
+            supabase._session = stored;
+            return { status: "ok", session: stored };
+        }
+        // Always spend the newest refresh token we know about.
+        const out = await _requestTokenRefresh(sameUser && stored.refresh_token ? stored.refresh_token : base.refresh_token, base.user);
+        if (out.status === "ok") {
+            supabase._session = out.session;
+            savePersistedSession(out.session);
+        }
+        return out;
+    };
+    const locked = (typeof navigator !== "undefined" && navigator.locks?.request)
+        ? navigator.locks.request("te-auth-refresh", run)
+        : run();
+    _refreshInFlight = Promise.resolve(locked).finally(() => { _refreshInFlight = null; });
+    return _refreshInFlight;
+}
+
+// ── Global 401 interceptor ──────────────────────────────────────────────────
+// Catches every authenticated Supabase REST/storage call from every module.
+// A 401 usually just means the access token (valid for ~1 hour) expired while
+// the tab was asleep or the browser was closed, so we refresh it and replay the
+// request with the new token — the user never notices. Only when Supabase says
+// the refresh token itself is dead do we log out. Anonymous calls (anon key) and
+// network failures never log anyone out.
+function _authHeaderOf(input, init) {
+    try {
+        const h = new Headers(init?.headers || (input && typeof input !== "string" ? input.headers : undefined));
+        return h.get("Authorization") || "";
+    } catch { return ""; }
+}
+
 if (typeof window !== "undefined" && !window.__teFetch401Patched) {
     window.__teFetch401Patched = true;
     const _origFetch = window.fetch.bind(window);
-    window.fetch = async (...args) => {
-        const res = await _origFetch(...args);
+    window.fetch = async (input, init) => {
+        const res = await _origFetch(input, init);
         try {
-            const reqUrl = typeof args[0] === "string" ? args[0] : args[0]?.url;
-            // Only react to Supabase *data* calls (/rest/v1/, /storage/v1/), not
-            // the /auth/v1/ endpoints themselves — signIn/signUp/refreshSession
-            // already handle their own error responses (e.g. wrong password).
-            if (
-                res.status === 401 &&
-                reqUrl && reqUrl.startsWith(SUPABASE_URL) &&
-                !reqUrl.includes("/auth/v1/") &&
-                typeof window.__teForceLogout === "function"
-            ) {
-                window.__teForceLogout();
+            const reqUrl = typeof input === "string" ? input : input?.url;
+            if (res.status !== 401 || !reqUrl || !reqUrl.startsWith(SUPABASE_URL) || reqUrl.includes("/auth/v1/")) return res;
+            const sentToken = _authHeaderOf(input, init).replace(/^Bearer\s+/i, "");
+            if (!sentToken || sentToken === SUPABASE_ANON_KEY) return res; // anonymous call — not a session problem
+            const cur = supabase._session || loadPersistedSession();
+            if (!cur?.refresh_token) return res;
+
+            let fresh = null;
+            if (cur.access_token !== sentToken && cur.expires_at && cur.expires_at - 30 > Date.now() / 1000) {
+                fresh = cur; // already refreshed since this request went out
+            } else {
+                const out = await refreshPersistedSession(cur);
+                if (out.status === "invalid") { window.__teForceLogout?.(); return res; }
+                if (out.status !== "ok") return res; // offline / server hiccup: stay signed in
+                fresh = out.session;
+            }
+            window.__teSessionRefreshed?.(fresh);
+
+            // Replay the original request once with the new token.
+            if (typeof input === "string" && fresh?.access_token && fresh.access_token !== sentToken) {
+                const headers = new Headers(init?.headers || {});
+                headers.set("Authorization", `Bearer ${fresh.access_token}`);
+                return await _origFetch(input, { ...(init || {}), headers });
             }
         } catch { /* never let the interceptor break the real fetch */ }
         return res;
@@ -419,7 +479,7 @@ const THEMES = {
 
         text: "#12161f",   // primary label — deep ink, slight warmth (not pure navy-black)
         subtext: "#5c6270",   // secondary label
-        muted: "#9a9c95",   // placeholder / disabled text
+        muted: "#6b6d66",   // placeholder / disabled text
         mutedFill: "#eeede7",   // muted background (chips, skeleton base)
 
         posText: "#0d7a5f",   // readable green text on light bg
@@ -523,7 +583,7 @@ const THEMES = {
 
         text: "#e2eaf4",   // primary label
         subtext: "#5d7a96",   // secondary label
-        muted: "#3a5068",   // placeholder / disabled text
+        muted: "#7d93ab",   // placeholder / disabled text
         mutedFill: "#0f1e30",   // muted background (chips, skeleton base)
 
         posText: "#34d399",   // readable green text on dark bg
@@ -630,7 +690,7 @@ html, body, #root {
   -moz-osx-font-smoothing: grayscale;
   overflow-x: hidden;
 }
-a { color: ${T.green}; text-decoration: none; }
+a { color: ${T.accent}; text-decoration: none; }
 a:hover { text-decoration: underline; }
 .number-cell { font-family: 'IBM Plex Mono', monospace; font-variant-numeric: tabular-nums; text-align: right; }
 ::-webkit-scrollbar { width: 5px; height: 5px; }
@@ -660,7 +720,7 @@ a:hover { text-decoration: underline; }
 .auth-card {
   background: ${D ? "rgba(13,17,23,0.95)" : "rgba(255,255,255,0.98)"};
   border: 1px solid ${D ? "rgba(255,255,255,0.08)" : "rgba(15,23,42,0.10)"};
-  border-radius: 12px; padding: 40px 36px; width: 400px;
+  border-radius: 10px; padding: 40px 36px; width: 400px;
   box-shadow: 0 24px 80px ${T.shadow}, 0 0 0 1px ${D ? "rgba(5,150,105,0.05)" : "transparent"};
   animation: slideUp .25s cubic-bezier(.16,1,.3,1);
 }
@@ -668,39 +728,39 @@ a:hover { text-decoration: underline; }
 .auth-logo-icon {
   width: 36px; height: 36px;
   background: linear-gradient(135deg, #059669, #047857);
-  border-radius: 8px; display: flex; align-items: center; justify-content: center;
+  border-radius: 6px; display: flex; align-items: center; justify-content: center;
   box-shadow: 0 4px 12px rgba(5,150,105,.35);
 }
-.auth-logo-text { font-family: 'Inter', sans-serif; font-size: 18px; font-weight: 800; color: ${D ? "#f1f5f9" : "#0a0f1e"}; letter-spacing: -.03em; }
+.auth-logo-text { font-family: 'IBM Plex Sans', sans-serif; font-size: 20px; font-weight: 600; color: ${D ? "#f1f5f9" : "#0a0f1e"}; letter-spacing: -.03em; }
 .auth-logo-text span { color: #059669; }
-.auth-title { font-size: 20px; font-weight: 700; color: ${D ? "#f1f5f9" : "#0a0f1e"}; margin-bottom: 5px; letter-spacing: -.02em; }
+.auth-title { font-size: 20px; font-weight: 600; color: ${D ? "#f1f5f9" : "#0a0f1e"}; margin-bottom: 5px; letter-spacing: -.02em; }
 .auth-sub { color: ${T.subtext}; font-size: 13px; margin-bottom: 24px; }
 .field { margin-bottom: 14px; }
 .field label { display: block; font-size: 11px; font-weight: 600; color: ${T.subtext}; margin-bottom: 5px; text-transform: uppercase; letter-spacing: .06em; }
 .field input {
   width: 100%; padding: 10px 12px;
   background: ${D ? "rgba(255,255,255,0.04)" : "#f8fafc"};
-  border: 1px solid ${T.border}; border-radius: 7px;
-  color: ${T.text}; font-size: 14px; font-family: inherit; outline: none;
+  border: 1px solid ${T.border}; border-radius: 6px;
+  color: ${T.text}; font-size: 13px; font-family: inherit; outline: none;
   transition: border-color .15s, box-shadow .15s;
 }
-.field input:focus { border-color: ${T.green}; box-shadow: 0 0 0 3px ${T.greenGlow}; }
+.field input:focus { border-color: ${T.accent}; box-shadow: 0 0 0 3px ${T.accentFill}; }
 .btn-primary {
   width: 100%; padding: 11px;
-  background: linear-gradient(135deg, #059669, #047857); color: #fff;
-  font-weight: 600; border: none; border-radius: 7px; cursor: pointer;
-  font-size: 14px; font-family: inherit;
+  background: ${D ? "#2563eb" : "#1e3a63"}; color: #fff;
+  font-weight: 600; border: none; border-radius: 6px; cursor: pointer;
+  font-size: 13px; font-family: inherit;
   transition: opacity .15s, transform .1s; margin-top: 6px;
-  box-shadow: 0 4px 12px rgba(5,150,105,.3);
+  box-shadow: 0 4px 12px rgba(30,58,99,.3);
 }
 .btn-primary:hover { opacity: .92; transform: translateY(-1px); }
 .btn-primary:active { transform: none; }
 .auth-switch { margin-top: 16px; text-align: center; font-size: 13px; color: ${T.subtext}; }
-.auth-switch button { background: none; border: none; color: ${T.green}; cursor: pointer; font-size: 13px; font-weight: 500; }
-.error-msg { background: ${T.redGlow}; border: 1px solid ${T.red}44; border-radius: 7px; padding: 10px 12px; font-size: 12px; color: ${T.redText}; margin-bottom: 12px; }
+.auth-switch button { background: none; border: none; color: ${T.accent}; cursor: pointer; font-size: 13px; font-weight: 500; }
+.error-msg { background: ${T.redGlow}; border: 1px solid ${T.red}44; border-radius: 6px; padding: 10px 12px; font-size: 12px; color: ${T.redText}; margin-bottom: 12px; }
 .demo-btn {
   width: 100%; padding: 10px;
-  background: transparent; border: 1px solid ${T.border}; border-radius: 7px;
+  background: transparent; border: 1px solid ${T.border}; border-radius: 6px;
   color: ${T.subtext}; cursor: pointer; font-size: 13px; font-family: inherit;
   margin-top: 8px; transition: border-color .15s, color .15s;
 }
@@ -708,7 +768,7 @@ a:hover { text-decoration: underline; }
 .google-btn {
   width: 100%; padding: 10px;
   background: ${D ? "rgba(255,255,255,0.04)" : "#f8fafc"}; border: 1px solid ${T.border};
-  border-radius: 7px; color: ${T.text}; cursor: pointer; font-size: 13px;
+  border-radius: 6px; color: ${T.text}; cursor: pointer; font-size: 13px;
   font-family: inherit; font-weight: 500; margin-top: 6px;
   display: flex; align-items: center; justify-content: center; gap: 8px;
   transition: border-color .15s, background .15s;
@@ -782,12 +842,12 @@ a:hover { text-decoration: underline; }
   display: flex; flex-direction: column; min-width: 0;
 }
 .top-nav-logo-text {
-  font-family: 'Inter', sans-serif; font-size: 15px;
+  font-family: 'IBM Plex Sans', sans-serif; font-size: 15px;
   color: #C9D1D9; letter-spacing: .18em;
   white-space: nowrap; text-transform: uppercase; line-height: 1;
 }
 .top-nav-logo-text .logo-trade { font-weight: 500; color: #C9D1D9; }
-.top-nav-logo-text .logo-edge { font-weight: 700; color: #22C55E; }
+.top-nav-logo-text .logo-edge { font-weight: 600; color: #22C55E; }
 .top-nav-logo-sub { display: none; }
 .top-nav-center {
   display: flex; align-items: center; align-self: stretch;
@@ -837,7 +897,7 @@ a:hover { text-decoration: underline; }
 }
 .top-nav-search-input {
   flex: 1; min-width: 0; border: 0; outline: none; background: transparent;
-  color: #e8f4ff; font-size: 13px; font-weight: 500; font-family: 'Inter', sans-serif;
+  color: #e8f4ff; font-size: 13px; font-weight: 500; font-family: 'IBM Plex Sans', sans-serif;
   letter-spacing: 0.03em; text-overflow: ellipsis;
 }
 .top-nav-search-input::placeholder {
@@ -849,7 +909,7 @@ a:hover { text-decoration: underline; }
 .top-nav-search-action {
   display: inline-flex; align-items: center; justify-content: center;
   height: 32px; padding: 0 11px;
-  border-radius: 16px;
+  border-radius: 10px;
   border: 1px solid rgba(56,211,159,0.35);
   background: linear-gradient(135deg, rgba(56,211,159,0.18) 0%, rgba(34,197,94,0.12) 100%);
   color: rgba(56,211,159,0.9);
@@ -858,7 +918,7 @@ a:hover { text-decoration: underline; }
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  font-family: 'Inter', sans-serif;
+  font-family: 'IBM Plex Sans', sans-serif;
   white-space: nowrap;
   flex-shrink: 0;
   transition: background 0.15s, border-color 0.15s, color 0.15s, box-shadow 0.15s;
@@ -888,8 +948,8 @@ a:hover { text-decoration: underline; }
 }
 .top-nav-search-sugg-header {
   padding: 11px 16px 9px;
-  font-size: 10px;
-  font-weight: 700;
+  font-size: 11px;
+  font-weight: 600;
   letter-spacing: .13em;
   text-transform: uppercase;
   color: rgba(160,195,255,0.45);
@@ -923,14 +983,14 @@ a:hover { text-decoration: underline; }
 }
 .top-nav-search-sugg-dot {
   width: 32px; height: 32px;
-  border-radius: 9px;
+  border-radius: 10px;
   background: rgba(56,211,159,0.12);
   border: 1px solid rgba(56,211,159,0.2);
   display: flex; align-items: center; justify-content: center;
   flex-shrink: 0;
-  font-size: 10px; font-weight: 800; letter-spacing: .02em;
+  font-size: 11px; font-weight: 600; letter-spacing: .02em;
   color: rgba(56,211,159,0.9);
-  font-family: 'Inter', sans-serif;
+  font-family: 'IBM Plex Sans', sans-serif;
 }
 .top-nav-search-sugg-copy {
   min-width: 0;
@@ -961,10 +1021,10 @@ a:hover { text-decoration: underline; }
 .top-nav-search-sugg-exchange-badge {
   display: inline-flex; align-items: center;
   padding: 1px 6px;
-  border-radius: 5px;
+  border-radius: 6px;
   background: rgba(255,255,255,0.06);
   border: 1px solid rgba(255,255,255,0.09);
-  font-size: 9px; font-weight: 700; letter-spacing: .06em;
+  font-size: 11px; font-weight: 600; letter-spacing: .06em;
   color: rgba(160,195,255,0.75);
   text-transform: uppercase;
   flex-shrink: 0;
@@ -1011,13 +1071,13 @@ a:hover { text-decoration: underline; }
   height: 100%; padding: 0 var(--nav-pad, 14px);
   margin: 0; border: 0; border-radius: 0; background: transparent;
   color: rgba(205,220,245,0.80);
-  font-size: 13px; font-weight: 600; font-family: 'Inter', sans-serif;
+  font-size: 13px; font-weight: 600; font-family: 'IBM Plex Sans', sans-serif;
   letter-spacing: .01em; line-height: 1;
   white-space: nowrap; flex-shrink: 0;
   cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent;
   transition: color .18s ease;
 }
-.top-nav-tabs-row.is-compact .top-nav-item { font-size: 12.5px; gap: 7px; }
+.top-nav-tabs-row.is-compact .top-nav-item { font-size: 12px; gap: 7px; }
 /* hover / active plate */
 .top-nav-item::before {
   content: ""; position: absolute; inset: 10px 1px; z-index: -1;
@@ -1056,7 +1116,7 @@ a:hover { text-decoration: underline; }
 .top-nav-item.open .top-nav-item-icon { opacity: 1; }
 .top-nav-item.active .top-nav-item-icon { opacity: 1; color: #3ddc97; }
 .top-nav-item-badge {
-  font-size: 9px; font-weight: 700; padding: 1px 6px; border-radius: 999px;
+  font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 999px;
   background: rgba(56,211,159,0.16); color: #7ce6c1; flex-shrink: 0; letter-spacing: .06em;
   text-transform: uppercase;
 }
@@ -1070,10 +1130,10 @@ a:hover { text-decoration: underline; }
 /* "More" overflow menu */
 .top-nav-more-row {
   display: flex; align-items: center; gap: 12px;
-  padding: 11px 12px; cursor: pointer; border-radius: 12px;
+  padding: 11px 12px; cursor: pointer; border-radius: 10px;
   border: 1px solid transparent;
   color: rgba(222,234,252,0.92); font-size: 13px; font-weight: 600;
-  font-family: 'Inter', sans-serif;
+  font-family: 'IBM Plex Sans', sans-serif;
   transition: background .12s, color .12s, border-color .12s;
 }
 .top-nav-more-row:hover { background: rgba(255,255,255,0.06); color: #ffffff; border-color: rgba(255,255,255,0.08); }
@@ -1088,8 +1148,8 @@ a:hover { text-decoration: underline; }
   display: flex; align-items: center; gap: 10px;
   margin: 2px 0 2px 21px; padding: 9px 12px 9px 18px; cursor: pointer;
   border-left: 1px solid rgba(255,255,255,0.10); border-radius: 0 10px 10px 0;
-  color: rgba(183,204,237,0.82); font-size: 12.5px; font-weight: 500;
-  font-family: 'Inter', sans-serif;
+  color: rgba(183,204,237,0.82); font-size: 12px; font-weight: 500;
+  font-family: 'IBM Plex Sans', sans-serif;
   transition: background .12s, color .12s;
 }
 .top-nav-more-sub:hover { background: rgba(255,255,255,0.06); color: #ffffff; }
@@ -1127,7 +1187,7 @@ a:hover { text-decoration: underline; }
   position: fixed;
   background: linear-gradient(180deg, #152a4d, #142643);
   border: 1px solid rgba(97,136,201,0.22);
-  border-radius: 14px; min-width: 320px; width: min(360px, calc(100vw - 24px));
+  border-radius: 10px; min-width: 320px; width: min(360px, calc(100vw - 24px));
   box-shadow: 0 18px 40px rgba(2,8,23,0.45), 0 0 0 1px rgba(255,255,255,0.03);
   overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
   max-height: calc(100vh - 84px);
@@ -1143,20 +1203,20 @@ a:hover { text-decoration: underline; }
   margin-bottom: 8px;
 }
 .top-nav-dropdown-eyebrow {
-  font-size: 10px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase;
+  font-size: 11px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase;
   color: rgba(183,204,237,0.62);
 }
 .top-nav-dropdown-title {
-  font-size: 13px; font-weight: 700; color: #f2f7ff; margin-top: 2px;
+  font-size: 13px; font-weight: 600; color: #f2f7ff; margin-top: 2px;
 }
 .top-nav-dropdown-item {
   display: flex; align-items: center; gap: 12px;
   padding: 12px 13px; cursor: pointer;
-  color: rgba(222,234,252,0.92); font-size: 12.5px; font-family: 'Inter', sans-serif;
+  color: rgba(222,234,252,0.92); font-size: 12px; font-family: 'IBM Plex Sans', sans-serif;
   font-weight: 500;
   transition: background .1s, color .1s, border-color .1s, transform .1s; 
   white-space: normal;
-  border-radius: 12px;
+  border-radius: 10px;
   border: 1px solid transparent;
 }
 .top-nav-dropdown-item:hover { background: rgba(255,255,255,0.06); color: #ffffff; border-color: rgba(255,255,255,0.08); }
@@ -1211,7 +1271,7 @@ a:hover { text-decoration: underline; }
   display: flex; align-items: center; gap: 5px;
   padding: 6px 10px; border-radius: 999px;
   background: rgba(245,158,11,.12); color: #f7c46a;
-  font-size: 10px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase;
+  font-size: 11px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase;
   border: 1px solid rgba(245,158,11,0.2); flex-shrink: 0;
 }
 
@@ -1248,7 +1308,7 @@ a:hover { text-decoration: underline; }
   background: linear-gradient(135deg, ${T.green}, #10b981);
   border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
-  font-size: 11px; color: #ffffff; font-weight: 700;
+  font-size: 11px; color: #ffffff; font-weight: 600;
   box-shadow: 0 2px 4px rgba(0,0,0,0.1);
 }
 .top-nav-user-chip.open .top-nav-user-avatar {
@@ -1262,7 +1322,7 @@ a:hover { text-decoration: underline; }
   backdrop-filter: blur(12px) saturate(180%);
   -webkit-backdrop-filter: blur(12px) saturate(180%);
   border: 1px solid ${D ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.08)'};
-  border-radius: 12px; min-width: 220px;
+  border-radius: 10px; min-width: 220px;
   box-shadow: 0 20px 40px rgba(0,0,0,0.2), 0 0 0 1px rgba(0,0,0,0.05);
   overflow: hidden; z-index: 9999;
   animation: popupIn .2s cubic-bezier(0.4, 0, 0.2, 1);
@@ -1280,13 +1340,13 @@ a:hover { text-decoration: underline; }
   box-shadow: 0 4px 10px ${T.green}30;
 }
 .top-nav-profile-popup-email { font-size: 13px; font-weight: 600; color: ${T.text}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px; }
-.top-nav-profile-popup-badge { display: inline-flex; align-items: center; margin-top: 4px; font-size: 10px; font-weight: 600; padding: 2px 8px; border-radius: 20px; background: ${T.greenGlow}; color: ${T.greenText}; letter-spacing: .02em; }
+.top-nav-profile-popup-badge { display: inline-flex; align-items: center; margin-top: 4px; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 20px; background: ${T.greenGlow}; color: ${T.greenText}; letter-spacing: .02em; }
 .top-nav-popup-item {
   display: flex; align-items: center; gap: 12px;
   padding: 10px 16px; cursor: pointer;
   font-size: 13px; font-weight: 500; color: ${T.subtext};
   transition: all .15s ease;
-  user-select: none; font-family: 'Inter', sans-serif;
+  user-select: none; font-family: 'IBM Plex Sans', sans-serif;
 }
 .top-nav-popup-item:hover {
   background: ${D ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.03)'};
@@ -1311,7 +1371,7 @@ a:hover { text-decoration: underline; }
 
 .top-nav-mobile-menu-btn {
   display: none; align-items: center; justify-content: center;
-  width: 42px; height: 42px; border-radius: 14px;
+  width: 42px; height: 42px; border-radius: 10px;
   background: linear-gradient(180deg, rgba(24,53,98,0.98), rgba(18,40,76,0.98));
   border: 1px solid rgba(111,149,212,0.26);
   box-shadow: 0 10px 24px rgba(2,8,23,0.22), inset 0 1px 0 rgba(255,255,255,0.06);
@@ -1340,19 +1400,19 @@ a:hover { text-decoration: underline; }
 @keyframes slideDown { from { opacity:0; transform:translateY(-6px); } to { opacity:1; transform:none; } }
 
 .top-nav-mobile-section-label {
-  font-size: 9.5px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase;
+  font-size: 11px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase;
   color: ${T.muted}; padding: 16px 18px 6px;
 }
 
 .top-nav-mobile-item {
   display: flex; align-items: center; gap: 11px;
   padding: 13px 18px; cursor: pointer;
-  color: ${T.navText}; font-size: 14px; font-weight: 400;
-  font-family: 'Inter', sans-serif;
+  color: ${T.navText}; font-size: 13px; font-weight: 400;
+  font-family: 'IBM Plex Sans', sans-serif;
   transition: background .1s, color .1s, border-color .1s;
   border-bottom: none; min-height: 44px;
   margin: 0 10px 4px;
-  border-radius: 14px;
+  border-radius: 10px;
   border: 1px solid transparent;
 }
 .top-nav-mobile-item:hover { background: ${T.navHover}; color: ${T.navTextActive}; }
@@ -1367,10 +1427,10 @@ a:hover { text-decoration: underline; }
 .top-nav-mobile-sub {
   display: flex; align-items: center; gap: 10px;
   padding: 10px 18px 10px 52px; cursor: pointer;
-  color: ${T.muted}; font-size: 13px; font-family: 'Inter', sans-serif;
+  color: ${T.muted}; font-size: 13px; font-family: 'IBM Plex Sans', sans-serif;
   transition: background .1s, color .1s; min-height: 40px;
   margin: 0 10px 4px;
-  border-radius: 12px;
+  border-radius: 10px;
 }
 .top-nav-mobile-sub:hover { background: ${T.navHover}; color: ${T.subtext}; }
 .top-nav-mobile-sub.active { color: ${T.greenText}; font-weight: 500; background: ${D ? `${T.green}07` : `${T.green}05`}; }
@@ -1439,10 +1499,10 @@ a:hover { text-decoration: underline; }
   .top-nav-search-action {
     height: 30px;
     padding: 0 10px;
-    border-radius: 15px;
+    border-radius: 10px;
     border-color: rgba(56,211,159,0.3);
     background: linear-gradient(135deg, rgba(56,211,159,0.15) 0%, rgba(34,197,94,0.1) 100%);
-    font-size: 10px;
+    font-size: 11px;
   }
   .top-nav-user-chip {
     background: linear-gradient(180deg, rgba(24,53,98,0.98), rgba(18,40,76,0.98));
@@ -1548,16 +1608,16 @@ a:hover { text-decoration: underline; }
 /* Status chips in top bar */
 .status-chip {
   display: inline-flex; align-items: center; gap: 4px;
-  padding: 3px 8px; border-radius: 5px; font-size: 11px; font-weight: 600;
+  padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 600;
   white-space: nowrap;
 }
 
 /* Theme toggle */
 .theme-toggle-btn {
   display: flex; align-items: center; justify-content: center;
-  width: 30px; height: 30px; border-radius: 7px;
+  width: 30px; height: 30px; border-radius: 6px;
   background: rgba(31,69,128,0.92); border: 1px solid rgba(84,127,197,0.34);
-  cursor: pointer; color: #f1f6ff; font-size: 14px;
+  cursor: pointer; color: #f1f6ff; font-size: 13px;
   transition: border-color .15s, color .15s, background .15s;
   font-family: inherit;
 }
@@ -1576,7 +1636,7 @@ a:hover { text-decoration: underline; }
   width: 28px; height: 28px;
   background: linear-gradient(135deg, #059669, #047857);
   border-radius: 50%; display: flex; align-items: center; justify-content: center;
-  font-size: 11px; color: #fff; font-weight: 700; flex-shrink: 0; cursor: pointer;
+  font-size: 11px; color: #fff; font-weight: 600; flex-shrink: 0; cursor: pointer;
 }
 .top-user-email { font-size: 12px; color: ${T.subtext}; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .top-logout {
@@ -1622,10 +1682,10 @@ a:hover { text-decoration: underline; }
   content: ''; position: absolute; left: 0; top: 20%; height: 60%;
   width: 2px; background: ${T.green}; border-radius: 0 2px 2px 0;
 }
-.nav-icon { font-size: 14px; width: 18px; display: flex; align-items: center; justify-content: center; opacity: .6; }
+.nav-icon { font-size: 13px; width: 18px; display: flex; align-items: center; justify-content: center; opacity: .6; }
 .nav-item.active .nav-icon { opacity: 1; }
 .sidebar-section-label {
-  font-size: 9px; font-weight: 700; letter-spacing: .10em; text-transform: uppercase;
+  font-size: 11px; font-weight: 600; letter-spacing: .10em; text-transform: uppercase;
   color: ${T.muted}; padding: 12px 10px 4px;
 }
 .theme-row { display: flex; align-items: center; justify-content: space-between; padding: 7px 10px; border-radius: 6px; background: ${T.pill}; }
@@ -1636,7 +1696,7 @@ a:hover { text-decoration: underline; }
 .toggle-thumb.on { left: 18px; }
 .sidebar-footer { padding: 10px; margin-top: auto; border-top: 1px solid ${T.border}; }
 .user-chip { display: flex; align-items: center; gap: 9px; padding: 8px; background: ${T.surface}; border: 1px solid ${T.border}; border-radius: 6px; margin-bottom: 8px; }
-.user-avatar { width: 22px; height: 22px; background: linear-gradient(135deg, #059669, #047857); border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 10px; color: #fff; font-weight: 600; flex-shrink: 0; }
+.user-avatar { width: 22px; height: 22px; background: linear-gradient(135deg, #059669, #047857); border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 11px; color: #fff; font-weight: 600; flex-shrink: 0; }
 .user-email { font-size: 12px; color: ${T.text}; overflow: hidden; text-overflow: ellipsis; }
 .logout-btn { width: 100%; padding: 7px; background: transparent; border: 1px solid ${T.border}; border-radius: 6px; color: ${T.subtext}; cursor: pointer; font-size: 12px; font-family: inherit; transition: .15s; }
 .logout-btn:hover { border-color: ${T.red}; color: ${T.red}; }
@@ -1654,7 +1714,7 @@ a:hover { text-decoration: underline; }
 
 .page-header { margin-bottom: 24px; }
 .page-title {
-  font-size: 22px; font-weight: 800; color: ${T.text};
+  font-size: 20px; font-weight: 600; color: ${T.text};
   letter-spacing: -.04em; margin-bottom: 4px;
   font-family: 'IBM Plex Sans', -apple-system, sans-serif;
 }
@@ -1664,7 +1724,7 @@ a:hover { text-decoration: underline; }
   position: relative;
   background: ${T.card};
   border: 1px solid ${T.border};
-  border-radius: 16px; padding: 16px 17px;
+  border-radius: 10px; padding: 16px 17px;
   transition: box-shadow .16s ease, transform .16s ease, border-color .16s ease;
   box-shadow: ${D ? "0 1px 0 rgba(255,255,255,0.03) inset, 0 10px 22px rgba(0,0,0,0.22)" : "0 1px 0 rgba(255,255,255,0.7) inset, 0 1px 2px rgba(15,23,42,0.03), 0 10px 22px rgba(15,23,42,0.045)"};
 }
@@ -1676,22 +1736,22 @@ a:hover { text-decoration: underline; }
 }
 .stat-card-head { display: flex; align-items: center; gap: 9px; margin-bottom: 12px; }
 .stat-card-icon {
-  width: 28px; height: 28px; border-radius: 8px; flex-shrink: 0;
+  width: 28px; height: 28px; border-radius: 6px; flex-shrink: 0;
   display: flex; align-items: center; justify-content: center;
 }
-.stat-label { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .09em; color: ${T.muted}; font-family: 'IBM Plex Sans', -apple-system, sans-serif; }
-.stat-value { font-family: 'IBM Plex Mono', monospace; font-size: 21px; font-weight: 800; color: ${T.text}; letter-spacing: -.02em; line-height: 1.1; }
-.stat-value.hero { font-size: 25px; }
+.stat-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .09em; color: ${T.muted}; font-family: 'IBM Plex Sans', -apple-system, sans-serif; }
+.stat-value { font-family: 'IBM Plex Mono', monospace; font-size: 20px; font-weight: 600; color: ${T.text}; letter-spacing: -.02em; line-height: 1.1; }
+.stat-value.hero { font-size: 28px; }
 .stat-value.hero.green { color: ${T.pos}; }
-.stat-sub { font-size: 12.5px; color: ${T.subtext}; margin-top: 6px; line-height: 1.55; }
+.stat-sub { font-size: 12px; color: ${T.subtext}; margin-top: 6px; line-height: 1.55; }
 @media (max-width:640px) {
   .stats-row, .stats-row-2 { align-items: start; }
 }
 @media (max-width:480px) {
-  .stat-card { padding: 14px 14px; border-radius: 14px; }
-  .stat-card-icon { width: 25px; height: 25px; border-radius: 7px; }
-  .stat-value { font-size: 18px; }
-  .stat-value.hero { font-size: 22px; }
+  .stat-card { padding: 14px 14px; border-radius: 10px; }
+  .stat-card-icon { width: 25px; height: 25px; border-radius: 6px; }
+  .stat-value { font-size: 20px; }
+  .stat-value.hero { font-size: 20px; }
 }
 
 .table-shell {
@@ -1701,7 +1761,7 @@ a:hover { text-decoration: underline; }
 .table-shell table { width: 100%; border-collapse: collapse; }
 .table-shell th {
   padding: 9px 13px; text-align: right;
-  font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em;
+  font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .07em;
   color: ${T.muted}; background: ${T.tableHead}; border-bottom: 1px solid ${T.border};
   white-space: nowrap; cursor: pointer; user-select: none; position: sticky; top: 0;
 }
@@ -1716,7 +1776,7 @@ a:hover { text-decoration: underline; }
 
 .pnl-badge {
   display: inline-flex; align-items: center; justify-content: center;
-  padding: 2px 7px; border-radius: 5px; font-size: 11px; font-weight: 700;
+  padding: 2px 7px; border-radius: 6px; font-size: 11px; font-weight: 600;
   font-family: 'IBM Plex Mono', monospace;
 }
 .pnl-badge.pos { background: ${D ? "rgba(52,211,153,.1)" : "rgba(16,185,129,.08)"}; color: ${T.pos}; }
@@ -1742,17 +1802,17 @@ a:hover { text-decoration: underline; }
 }
 .modal {
   background: ${T.card}; border: 1px solid ${D ? "rgba(255,255,255,.1)" : T.border};
-  border-radius: 14px; padding: 24px 26px; width: 520px; max-width: 100%;
+  border-radius: 10px; padding: 24px 26px; width: 520px; max-width: 100%;
   max-height: 90vh; overflow-y: auto; box-shadow: 0 24px 80px ${T.shadow};
   animation: slideUp .2s cubic-bezier(.16,1,.3,1);
 }
-.modal-title { font-size: 16px; font-weight: 700; color: ${T.text}; margin-bottom: 18px; letter-spacing: -.02em; }
+.modal-title { font-size: 16px; font-weight: 600; color: ${T.text}; margin-bottom: 18px; letter-spacing: -.02em; }
 .modal-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-.modal-label { display: block; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: ${T.muted}; margin-bottom: 5px; }
+.modal-label { display: block; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .07em; color: ${T.muted}; margin-bottom: 5px; }
 .modal-input {
   width: 100%; padding: 9px 11px;
   background: ${D ? "rgba(255,255,255,.04)" : T.inputBg};
-  border: 1px solid ${T.border}; border-radius: 7px;
+  border: 1px solid ${T.border}; border-radius: 6px;
   color: ${T.text}; font-size: 13px; font-family: inherit; outline: none;
   transition: border-color .15s, box-shadow .15s;
 }
@@ -1769,24 +1829,24 @@ a:hover { text-decoration: underline; }
 .modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 20px; }
 .modal-btn-cancel {
   padding: 8px 16px; background: transparent; border: 1px solid ${T.border};
-  border-radius: 7px; color: ${T.subtext}; cursor: pointer; font-size: 13px;
+  border-radius: 6px; color: ${T.subtext}; cursor: pointer; font-size: 13px;
   font-family: inherit; transition: .15s;
 }
 .modal-btn-cancel:hover { border-color: ${T.muted}; color: ${T.text}; }
 .modal-btn-save {
   padding: 8px 20px;
   background: linear-gradient(135deg, #059669, #047857); color: #fff;
-  border: none; border-radius: 7px; font-weight: 600; cursor: pointer;
+  border: none; border-radius: 6px; font-weight: 600; cursor: pointer;
   font-size: 13px; font-family: inherit; transition: opacity .15s;
   box-shadow: 0 3px 8px rgba(5,150,105,.3);
 }
 .modal-btn-save:hover { opacity: .9; }
 .modal-section { border-top: 1px solid ${T.border}; padding-top: 14px; margin-top: 14px; }
-.modal-section-title { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: ${T.muted}; margin-bottom: 10px; }
+.modal-section-title { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .07em; color: ${T.muted}; margin-bottom: 10px; }
 
 .module-shell { flex: 1; overflow-y: auto; background: ${T.bg}; display: flex; flex-direction: column; }
 .module-topbar { background: ${T.surface}; border-bottom: 1px solid ${T.border}; padding: 0 24px; display: flex; align-items: center; height: 46px; gap: 12px; flex-shrink: 0; }
-.module-topbar-title { font-size: 13px; font-weight: 700; color: ${T.text}; }
+.module-topbar-title { font-size: 13px; font-weight: 600; color: ${T.text}; }
 .module-topbar-sub { font-size: 12px; color: ${T.subtext}; }
 
 .spark-wrap { width: 100%; height: 120px; display: flex; align-items: stretch; }
@@ -1795,17 +1855,17 @@ a:hover { text-decoration: underline; }
 .donut { position: relative; width: 100px; height: 100px; }
 .donut svg { transform: rotate(-90deg); }
 .donut-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
-.donut-pct { font-family: 'IBM Plex Mono', monospace; font-size: 18px; font-weight: 700; color: ${T.text}; }
-.donut-lbl { font-size: 10px; color: ${T.subtext}; text-transform: uppercase; letter-spacing: .06em; }
+.donut-pct { font-family: 'IBM Plex Mono', monospace; font-size: 20px; font-weight: 600; color: ${T.text}; }
+.donut-lbl { font-size: 11px; color: ${T.subtext}; text-transform: uppercase; letter-spacing: .06em; }
 .donut-legend { display: flex; flex-direction: column; gap: 7px; }
 .legend-item { display: flex; align-items: center; gap: 7px; font-size: 12px; color: ${T.subtext}; }
 .legend-dot { width: 8px; height: 8px; border-radius: 2px; }
 .bar-chart { display: flex; flex-direction: column; gap: 8px; }
 .bar-row { display: flex; align-items: center; gap: 10px; }
 .bar-label { font-size: 11px; color: ${T.subtext}; width: 90px; text-align: right; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bar-track { flex: 1; background: ${T.border}; border-radius: 4px; height: 22px; overflow: hidden; }
-.bar-fill { height: 100%; border-radius: 4px; display: flex; align-items: center; justify-content: flex-end; padding-right: 7px; min-width: 40px; transition: width .4s cubic-bezier(.4,0,.2,1); }
-.bar-fill-val { font-size: 10px; font-weight: 700; color: #fff; white-space: nowrap; font-family: 'IBM Plex Mono', monospace; }
+.bar-track { flex: 1; background: ${T.border}; border-radius: 6px; height: 22px; overflow: hidden; }
+.bar-fill { height: 100%; border-radius: 6px; display: flex; align-items: center; justify-content: flex-end; padding-right: 7px; min-width: 40px; transition: width .4s cubic-bezier(.4,0,.2,1); }
+.bar-fill-val { font-size: 11px; font-weight: 600; color: #fff; white-space: nowrap; font-family: 'IBM Plex Mono', monospace; }
 
 .csv-drop-zone {
   border: 2px dashed ${T.border}; border-radius: 10px; padding: 32px; text-align: center;
@@ -1813,29 +1873,29 @@ a:hover { text-decoration: underline; }
 }
 .csv-drop-zone:hover, .csv-drop-zone.drag-over { border-color: ${T.green}; background: ${T.greenGlow}; }
 .csv-drop-icon { font-size: 28px; margin-bottom: 8px; }
-.csv-drop-title { font-size: 14px; font-weight: 600; color: ${T.text}; margin-bottom: 4px; }
+.csv-drop-title { font-size: 13px; font-weight: 600; color: ${T.text}; margin-bottom: 4px; }
 .csv-drop-sub { font-size: 12px; color: ${T.muted}; }
-.template-hint { display: flex; align-items: center; gap: 12px; padding: 12px 14px; background: ${T.pill}; border-radius: 8px; border: 1px solid ${T.border}; }
+.template-hint { display: flex; align-items: center; gap: 12px; padding: 12px 14px; background: ${T.pill}; border-radius: 6px; border: 1px solid ${T.border}; }
 .template-hint-title { font-size: 13px; font-weight: 600; color: ${T.text}; margin-bottom: 2px; }
 .template-hint-text { font-size: 12px; color: ${T.subtext}; }
 .template-btn { padding: 7px 14px; background: ${T.green}; color: #fff; border: none; border-radius: 6px; font-size: 12px; font-weight: 600; cursor: pointer; font-family: inherit; white-space: nowrap; flex-shrink: 0; transition: opacity .15s; }
 .template-btn:hover { opacity: .85; }
 
-.tag-pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 4px; font-size: 10px; font-weight: 700; letter-spacing: .04em; }
-.btn-icon { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 6px; border: 1px solid ${T.border}; background: transparent; color: ${T.subtext}; cursor: pointer; transition: .12s; font-size: 14px; }
+.tag-pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 600; letter-spacing: .04em; }
+.btn-icon { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 6px; border: 1px solid ${T.border}; background: transparent; color: ${T.subtext}; cursor: pointer; transition: .12s; font-size: 13px; }
 .btn-icon:hover { border-color: ${T.green}; color: ${T.green}; }
 
 .cs-wrap { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 48px 24px; text-align: center; background: ${T.bg}; }
 .cs-icon { font-size: 40px; margin-bottom: 16px; }
-.cs-title { font-family: 'IBM Plex Sans', -apple-system, sans-serif; font-size: 26px; font-weight: 800; color: ${T.text}; letter-spacing: -.04em; margin-bottom: 8px; }
-.cs-desc { font-size: 14px; color: ${T.subtext}; max-width: 480px; line-height: 1.6; margin-bottom: 24px; }
+.cs-title { font-family: 'IBM Plex Sans', -apple-system, sans-serif; font-size: 28px; font-weight: 600; color: ${T.text}; letter-spacing: -.04em; margin-bottom: 8px; }
+.cs-desc { font-size: 13px; color: ${T.subtext}; max-width: 480px; line-height: 1.6; margin-bottom: 24px; }
 .cs-pills { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
 .cs-pill { padding: 6px 14px; border-radius: 6px; font-size: 12px; font-weight: 600; border: 1px solid ${T.border}; color: ${T.subtext}; background: ${T.card}; }
 
 .journal-layout { display: flex; flex: 1; overflow: hidden; min-height: 0; }
 .journal-sidebar { width: 200px; flex-shrink: 0; background: ${T.surface}; border-right: 1px solid ${T.border}; display: flex; flex-direction: column; padding: 12px 8px; overflow-y: auto; }
-.journal-nav-label { font-size: 9px; font-weight: 700; letter-spacing: .10em; text-transform: uppercase; color: ${T.muted}; padding: 8px 8px 4px; }
-.journal-nav-item { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 7px; cursor: pointer; color: ${T.subtext}; font-size: 12.5px; font-weight: 400; transition: background .1s, color .1s; margin-bottom: 1px; user-select: none; position: relative; }
+.journal-nav-label { font-size: 11px; font-weight: 600; letter-spacing: .10em; text-transform: uppercase; color: ${T.muted}; padding: 8px 8px 4px; }
+.journal-nav-item { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 6px; cursor: pointer; color: ${T.subtext}; font-size: 12px; font-weight: 400; transition: background .1s, color .1s; margin-bottom: 1px; user-select: none; position: relative; }
 .journal-nav-item:hover { background: ${T.hover}; color: ${T.text}; }
 .journal-nav-item.active { background: ${T.greenGlow}; color: ${T.green}; font-weight: 500; }
 .journal-nav-item.active::before { content: ''; position: absolute; left: 0; top: 15%; height: 70%; width: 2.5px; background: ${T.green}; border-radius: 0 3px 3px 0; }
@@ -1849,7 +1909,7 @@ a:hover { text-decoration: underline; }
 .journal-hero {
   position: relative;
   display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(290px, .95fr); gap: 18px;
-  padding: 22px 24px; border-radius: 16px;
+  padding: 22px 24px; border-radius: 10px;
   border: 1px solid ${T.border};
   background: ${T.card};
   box-shadow: ${D ? "0 12px 32px rgba(0,0,0,0.34)" : "0 1px 2px rgba(15,23,42,0.04), 0 12px 28px rgba(15,23,42,0.05)"};
@@ -1878,23 +1938,23 @@ a:hover { text-decoration: underline; }
   position: relative; overflow: hidden;
 }
 .journal-hero-carousel-label {
-  font-size: 11px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase;
+  font-size: 11px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase;
   color: rgba(226,232,240,0.55); margin-bottom: 10px;
   font-family: 'IBM Plex Sans', -apple-system, sans-serif;
 }
 .journal-hero-carousel-value {
-  font-size: 27px; font-weight: 800; letter-spacing: -.03em; line-height: 1.1;
+  font-size: 28px; font-weight: 600; letter-spacing: -.03em; line-height: 1.1;
   font-family: 'IBM Plex Mono', monospace; margin-bottom: 8px;
 }
-.journal-hero-carousel-sub { font-size: 12.5px; color: rgba(226,232,240,0.62); line-height: 1.55; max-width: 78%; }
+.journal-hero-carousel-sub { font-size: 12px; color: rgba(226,232,240,0.62); line-height: 1.55; max-width: 78%; }
 .journal-hero-carousel-spark { position: absolute; right: -6px; bottom: -6px; width: 58%; height: 64px; opacity: .95; }
 .journal-hero-carousel-dots { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 12px; }
 .journal-hero-carousel-dot { width: 6px; height: 6px; border-radius: 50%; cursor: pointer; background: ${D ? "rgba(148,163,184,0.35)" : "rgba(100,116,139,0.35)"}; transition: all .15s ease; }
-.journal-hero-carousel-dot.active { width: 16px; border-radius: 4px; background: ${T.green}; }
+.journal-hero-carousel-dot.active { width: 16px; border-radius: 6px; background: ${T.green}; }
 .journal-kicker-row, .journal-chip-row, .journal-action-row, .journal-hero-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .journal-kicker {
   display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 999px;
-  font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+  font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase;
   color: ${T.accent};
   background: ${D ? "rgba(96,165,250,0.16)" : "rgba(37,99,235,0.09)"};
   border: 1px solid ${D ? "rgba(96,165,250,0.22)" : "rgba(37,99,235,0.22)"};
@@ -1906,7 +1966,7 @@ a:hover { text-decoration: underline; }
 }
 .journal-hero-title {
   font-size: clamp(25px, 3.4vw, 31px); line-height: 1.05; letter-spacing: -.04em;
-  font-weight: 800; color: ${T.text}; max-width: 760px; margin: 14px 0 8px;
+  font-weight: 600; color: ${T.text}; max-width: 760px; margin: 14px 0 8px;
   font-family: 'IBM Plex Sans', -apple-system, sans-serif;
 }
 .journal-hero-subtitle {
@@ -1919,17 +1979,17 @@ a:hover { text-decoration: underline; }
   background: ${D ? "rgba(148,163,184,0.08)" : "rgba(226,232,240,0.45)"};
 }
 .journal-chip-label {
-  display: block; margin-bottom: 6px; font-size: 12px; font-weight: 800; letter-spacing: .11em;
+  display: block; margin-bottom: 6px; font-size: 12px; font-weight: 600; letter-spacing: .11em;
   text-transform: uppercase; color: ${T.muted};
   font-family: 'IBM Plex Sans', -apple-system, sans-serif;
 }
-.journal-chip-value { display: block; font-size: 16.5px; font-weight: 800; color: ${T.text}; font-family: 'IBM Plex Mono', monospace; }
+.journal-chip-value { display: block; font-size: 15px; font-weight: 600; color: ${T.text}; font-family: 'IBM Plex Mono', monospace; }
 .journal-chip-sub { display: block; margin-top: 6px; font-size: 13px; color: ${T.subtext}; }
 .journal-btn-ghost {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
   padding: 10px 16px; border-radius: 999px; border: 1px solid ${T.border};
   background: ${T.card};
-  color: ${T.subtext}; cursor: pointer; font-size: 12.5px; font-weight: 700;
+  color: ${T.subtext}; cursor: pointer; font-size: 12px; font-weight: 600;
   font-family: inherit; transition: all .14s ease;
 }
 .journal-btn-ghost:hover { border-color: ${T.accent}; color: ${T.text}; transform: translateY(-1px); }
@@ -1940,15 +2000,15 @@ a:hover { text-decoration: underline; }
 }
 .journal-pill-filter.active { background: ${T.accentFill || T.greenGlow}; border-color: ${T.accent}; color: ${T.accent}; }
 .jt-page-wrap { width: 100%; display: flex; flex-direction: column; gap: 22px; text-align: left; font-family: 'IBM Plex Sans', -apple-system, sans-serif; }
-.jt-hero { position: relative; overflow: hidden; padding: 34px 32px; border-radius: 16px; border: 1px solid ${T.border}; background: ${T.card};
+.jt-hero { position: relative; overflow: hidden; padding: 34px 32px; border-radius: 10px; border: 1px solid ${T.border}; background: ${T.card};
   box-shadow: ${D ? "0 12px 32px rgba(0,0,0,0.34)" : "0 1px 2px rgba(15,23,42,0.04), 0 12px 28px rgba(15,23,42,0.05)"}; }
 .jt-hero-copy { position: relative; z-index: 1; max-width: 560px; }
 .jt-hero-copy .journal-kicker-row { margin-bottom: 16px; }
-.jt-hero-title { font-size: clamp(28px, 4vw, 40px); font-weight: 800; letter-spacing: -.04em; line-height: 1.05; margin: 0 0 14px; color: ${T.text}; }
+.jt-hero-title { font-size: clamp(28px, 4vw, 40px); font-weight: 600; letter-spacing: -.04em; line-height: 1.05; margin: 0 0 14px; color: ${T.text}; }
 .jt-hero-sub { font-size: 15px; line-height: 1.65; color: ${T.subtext}; margin: 0 0 22px; max-width: 54ch; }
 .jt-hero-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
-.jt-hero-note { margin-top: 14px; font-size: 12.5px; color: ${T.muted}; }
-.jt-btn { font-family: inherit; font-size: 13.5px; font-weight: 700; border-radius: 10px; padding: 11px 20px; cursor: pointer; transition: transform .14s, border-color .14s, color .14s, opacity .14s; }
+.jt-hero-note { margin-top: 14px; font-size: 12px; color: ${T.muted}; }
+.jt-btn { font-family: inherit; font-size: 13px; font-weight: 600; border-radius: 10px; padding: 11px 20px; cursor: pointer; transition: transform .14s, border-color .14s, color .14s, opacity .14s; }
 .jt-btn:focus-visible { outline: 2px solid ${T.accent}; outline-offset: 2px; }
 .jt-btn-primary { background: ${T.accent}; color: ${D ? "#0b1220" : "#fff"}; border: 1px solid ${T.accent}; }
 .jt-btn-primary:hover { opacity: .92; transform: translateY(-1px); }
@@ -1967,67 +2027,67 @@ a:hover { text-decoration: underline; }
   .jt-curve-area, .jt-curve-dot { animation: none; opacity: 1; }
 }
 .jt { width: 100%; display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 22px; align-items: start; }
-.jt-rail { position: sticky; top: 12px; display: flex; flex-direction: column; gap: 2px; padding: 12px; border-radius: 14px; border: 1px solid ${T.border}; background: ${T.card};
+.jt-rail { position: sticky; top: 12px; display: flex; flex-direction: column; gap: 2px; padding: 12px; border-radius: 10px; border: 1px solid ${T.border}; background: ${T.card};
   box-shadow: ${D ? "0 8px 20px rgba(0,0,0,0.28)" : "0 1px 2px rgba(15,23,42,0.03), 0 8px 20px rgba(15,23,42,0.04)"}; }
-.jt-rail-title { font-size: 11.5px; font-weight: 800; letter-spacing: .11em; text-transform: uppercase; color: ${T.muted}; margin: 4px 8px 8px; }
-.jt-rail button { text-align: left; background: transparent; border: none; border-radius: 9px; padding: 8px 10px; font-family: inherit; font-size: 13.5px; font-weight: 600; color: ${T.muted}; cursor: pointer; transition: color .18s, background .18s; }
+.jt-rail-title { font-size: 11px; font-weight: 600; letter-spacing: .11em; text-transform: uppercase; color: ${T.muted}; margin: 4px 8px 8px; }
+.jt-rail button { text-align: left; background: transparent; border: none; border-radius: 10px; padding: 8px 10px; font-family: inherit; font-size: 13px; font-weight: 600; color: ${T.muted}; cursor: pointer; transition: color .18s, background .18s; }
 .jt-rail button:hover { color: ${T.text}; background: ${D ? "rgba(148,163,184,0.08)" : "rgba(226,232,240,0.45)"}; }
-.jt-rail button.active { color: ${T.accent}; font-weight: 700; background: ${D ? "rgba(96,165,250,0.16)" : "rgba(37,99,235,0.09)"}; }
+.jt-rail button.active { color: ${T.accent}; font-weight: 600; background: ${D ? "rgba(96,165,250,0.16)" : "rgba(37,99,235,0.09)"}; }
 .jt-rail button:focus-visible, .jt-q summary:focus-visible { outline: 2px solid ${T.accent}; outline-offset: 2px; border-radius: 6px; }
 .jt-main { min-width: 0; display: flex; flex-direction: column; gap: 18px; }
-.jt-intro, .jt-sec { padding: 22px; border-radius: 14px; border: 1px solid ${T.border}; background: ${T.card}; scroll-margin-top: 12px;
+.jt-intro, .jt-sec { padding: 22px; border-radius: 10px; border: 1px solid ${T.border}; background: ${T.card}; scroll-margin-top: 12px;
   box-shadow: ${D ? "0 8px 20px rgba(0,0,0,0.28)" : "0 1px 2px rgba(15,23,42,0.03), 0 8px 20px rgba(15,23,42,0.04)"}; }
-.jt-intro h2 { font-size: 22px; font-weight: 800; letter-spacing: -.03em; line-height: 1.15; margin: 0 0 10px; color: ${T.text}; }
-.jt-lede { font-size: 14.5px; line-height: 1.7; color: ${T.subtext}; max-width: 68ch; margin: 0; }
-.jt-sec-h { font-size: 16px; font-weight: 700; letter-spacing: -.01em; color: ${T.text}; margin: 0 0 6px; }
-.jt-sec-sub { font-size: 14px; line-height: 1.65; color: ${T.subtext}; margin: 0 0 18px; max-width: 68ch; }
-.jt-sub-h { font-size: 15px; font-weight: 700; color: ${T.text}; margin: 28px 0 6px; letter-spacing: -.01em; }
-.jt-chip { display: inline; background: ${T.pill}; color: ${T.text}; font-weight: 600; font-size: 12.5px; padding: 2px 7px; margin: 0 1px; border-radius: 6px; white-space: nowrap; }
+.jt-intro h2 { font-size: 20px; font-weight: 600; letter-spacing: -.03em; line-height: 1.15; margin: 0 0 10px; color: ${T.text}; }
+.jt-lede { font-size: 15px; line-height: 1.7; color: ${T.subtext}; max-width: 68ch; margin: 0; }
+.jt-sec-h { font-size: 16px; font-weight: 600; letter-spacing: -.01em; color: ${T.text}; margin: 0 0 6px; }
+.jt-sec-sub { font-size: 13px; line-height: 1.65; color: ${T.subtext}; margin: 0 0 18px; max-width: 68ch; }
+.jt-sub-h { font-size: 15px; font-weight: 600; color: ${T.text}; margin: 28px 0 6px; letter-spacing: -.01em; }
+.jt-chip { display: inline; background: ${T.pill}; color: ${T.text}; font-weight: 600; font-size: 12px; padding: 2px 7px; margin: 0 1px; border-radius: 6px; white-space: nowrap; }
 .jt-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .jt-steps li { padding: 16px 18px; border-radius: 10px; border: 1px solid ${T.border}; background: ${D ? "rgba(148,163,184,0.08)" : "rgba(226,232,240,0.45)"}; }
-.jt-step-n { display: inline-block; font-family: 'IBM Plex Mono', monospace; font-size: 11.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: ${T.accent};
+.jt-step-n { display: inline-block; font-family: 'IBM Plex Mono', monospace; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: ${T.accent};
   padding: 2px 8px; border-radius: 999px; margin-bottom: 10px; background: ${D ? "rgba(96,165,250,0.16)" : "rgba(37,99,235,0.09)"}; border: 1px solid ${D ? "rgba(96,165,250,0.22)" : "rgba(37,99,235,0.22)"}; }
-.jt-step-t { font-size: 15px; font-weight: 700; letter-spacing: -.01em; color: ${T.text}; margin-bottom: 6px; }
-.jt-step-d { font-size: 13.5px; line-height: 1.7; color: ${T.subtext}; }
+.jt-step-t { font-size: 15px; font-weight: 600; letter-spacing: -.01em; color: ${T.text}; margin-bottom: 6px; }
+.jt-step-d { font-size: 13px; line-height: 1.7; color: ${T.subtext}; }
 .jt-pages { border-top: 1px solid ${T.border}; }
 .jt-page { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 28px; padding: 20px 0; border-bottom: 1px solid ${T.border}; }
 .jt-page:last-child { border-bottom: none; padding-bottom: 0; }
-.jt-page-name { font-size: 15px; font-weight: 700; letter-spacing: -.01em; line-height: 1.5; color: ${T.text}; }
-.jt-page-lead { font-size: 14.5px; font-weight: 600; color: ${T.text}; line-height: 1.55; margin: 0 0 10px; }
-.jt-list { margin: 0; padding-left: 18px; font-size: 13.5px; line-height: 1.7; color: ${T.subtext}; max-width: 68ch; }
+.jt-page-name { font-size: 15px; font-weight: 600; letter-spacing: -.01em; line-height: 1.5; color: ${T.text}; }
+.jt-page-lead { font-size: 15px; font-weight: 600; color: ${T.text}; line-height: 1.55; margin: 0 0 10px; }
+.jt-list { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.7; color: ${T.subtext}; max-width: 68ch; }
 .jt-list li { margin: 4px 0; }
 .jt-list li::marker { color: ${T.muted}; }
 .jt-trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .jt-panel { padding: 16px 18px; border-radius: 10px; border: 1px solid ${T.border}; background: ${D ? "rgba(148,163,184,0.08)" : "rgba(226,232,240,0.45)"}; }
-.jt-panel-t { font-size: 14.5px; font-weight: 700; letter-spacing: -.01em; color: ${T.text}; margin-bottom: 6px; }
-.jt-panel p { margin: 0; font-size: 13.5px; line-height: 1.7; color: ${T.subtext}; }
-.jt-table-wrap { overflow-x: auto; border: 1px solid ${T.border}; border-radius: 14px; background: ${T.card}; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
-.jt-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13.5px; min-width: 420px; }
-.jt-table th { text-align: left; font-weight: 800; font-size: 11.5px; letter-spacing: .1em; text-transform: uppercase; color: ${T.muted}; padding: 11px 16px; border-bottom: 1px solid ${T.border}; background: ${T.tableHead}; }
+.jt-panel-t { font-size: 15px; font-weight: 600; letter-spacing: -.01em; color: ${T.text}; margin-bottom: 6px; }
+.jt-panel p { margin: 0; font-size: 13px; line-height: 1.7; color: ${T.subtext}; }
+.jt-table-wrap { overflow-x: auto; border: 1px solid ${T.border}; border-radius: 10px; background: ${T.card}; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.jt-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; min-width: 420px; }
+.jt-table th { text-align: left; font-weight: 600; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: ${T.muted}; padding: 11px 16px; border-bottom: 1px solid ${T.border}; background: ${T.tableHead}; }
 .jt-table td { padding: 11px 16px; color: ${T.subtext}; border-bottom: 1px solid ${T.border}; }
 .jt-table td:first-child { color: ${T.text}; font-weight: 600; white-space: nowrap; }
-.jt-table td:last-child { font-family: 'IBM Plex Mono', monospace; font-size: 12.5px; }
+.jt-table td:last-child { font-family: 'IBM Plex Mono', monospace; font-size: 12px; }
 .jt-table tbody tr:hover td { background: ${T.hover}; }
 .jt-table tr:last-child td { border-bottom: none; }
 .jt-note { margin-top: 14px; padding: 14px 16px; border-radius: 10px; border: 1px solid ${D ? "rgba(96,165,250,0.22)" : "rgba(37,99,235,0.22)"}; background: ${D ? "rgba(96,165,250,0.10)" : "rgba(37,99,235,0.06)"};
-  font-size: 13.5px; line-height: 1.7; color: ${T.text}; }
+  font-size: 13px; line-height: 1.7; color: ${T.text}; }
 .jt-gloss { margin: 0; border-top: 1px solid ${T.border}; }
 .jt-gloss-row { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 28px; padding: 14px 0; border-bottom: 1px solid ${T.border}; }
 .jt-gloss-row:last-child { border-bottom: none; padding-bottom: 0; }
-.jt-gloss dt { font-weight: 700; font-size: 14px; line-height: 1.65; color: ${T.text}; }
-.jt-gloss dd { margin: 0; font-size: 13.5px; line-height: 1.7; color: ${T.subtext}; max-width: 68ch; }
+.jt-gloss dt { font-weight: 600; font-size: 13px; line-height: 1.65; color: ${T.text}; }
+.jt-gloss dd { margin: 0; font-size: 13px; line-height: 1.7; color: ${T.subtext}; max-width: 68ch; }
 .jt-faq { border-top: 1px solid ${T.border}; }
 .jt-q { border-bottom: 1px solid ${T.border}; }
 .jt-q:last-child { border-bottom: none; }
-.jt-q summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 15px 0; font-size: 14.5px; font-weight: 600; color: ${T.text}; }
+.jt-q summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 15px 0; font-size: 15px; font-weight: 600; color: ${T.text}; }
 .jt-q summary::-webkit-details-marker { display: none; }
 .jt-q summary::after { content: '+'; font-size: 20px; font-weight: 300; color: ${T.muted}; flex-shrink: 0; }
 .jt-q[open] summary::after { content: '\\2212'; color: ${T.accent}; }
-.jt-q p { margin: 0 0 16px; font-size: 13.5px; line-height: 1.7; color: ${T.subtext}; max-width: 68ch; }
-.jt-cta { padding: 22px 24px; border: 1px solid ${T.border}; border-radius: 14px; background: ${T.card};
+.jt-q p { margin: 0 0 16px; font-size: 13px; line-height: 1.7; color: ${T.subtext}; max-width: 68ch; }
+.jt-cta { padding: 22px 24px; border: 1px solid ${T.border}; border-radius: 10px; background: ${T.card};
   box-shadow: ${D ? "0 8px 20px rgba(0,0,0,0.28)" : "0 1px 2px rgba(15,23,42,0.03), 0 8px 20px rgba(15,23,42,0.04)"}; display: flex; align-items: center; justify-content: space-between; gap: 20px; flex-wrap: wrap; }
-.jt-cta-t { font-size: 16px; font-weight: 700; color: ${T.text}; letter-spacing: -.01em; }
-.jt-cta-d { font-size: 13.5px; color: ${T.subtext}; margin-top: 4px; }
+.jt-cta-t { font-size: 16px; font-weight: 600; color: ${T.text}; letter-spacing: -.01em; }
+.jt-cta-d { font-size: 13px; color: ${T.subtext}; margin-top: 4px; }
 @media (max-width: 1000px) {
   .jt { grid-template-columns: minmax(0, 1fr); }
   .jt-rail { display: none; }
@@ -2035,7 +2095,7 @@ a:hover { text-decoration: underline; }
 @media (max-width: 720px) {
   .jt-hero { padding: 22px 18px 150px; }
   .jt-curve { width: 100%; right: 0; top: auto; bottom: 6px; height: 120px; opacity: .85; -webkit-mask-image: none; mask-image: none; }
-  .jt-hero-sub { font-size: 14px; margin-bottom: 18px; }
+  .jt-hero-sub { font-size: 13px; margin-bottom: 18px; }
   .jt-hero-actions .jt-btn { flex: 1; min-width: 0; }
   .jt-intro, .jt-sec { padding: 18px 16px; }
   .jt-intro h2 { font-size: 20px; }
@@ -2049,7 +2109,7 @@ a:hover { text-decoration: underline; }
 @media (max-width: 520px) { .tab-promo-shell { padding: 12px 10px 22px; } }
 .journal-toolbar {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-  padding: 14px 16px; border-radius: 14px; border: 1px solid ${T.border};
+  padding: 14px 16px; border-radius: 10px; border: 1px solid ${T.border};
   background: ${T.card};
 }
 @media (max-width: 1120px) {
@@ -2058,8 +2118,8 @@ a:hover { text-decoration: underline; }
 }
 @media (max-width: 768px) {
   .journal-main-inner { gap: 14px; }
-  .journal-hero-title { font-size: 22px; letter-spacing: -.04em; margin: 12px 0 8px; }
-  .journal-hero-subtitle { font-size: 12.5px; margin-bottom: 14px; }
+  .journal-hero-title { font-size: 20px; letter-spacing: -.04em; margin: 12px 0 8px; }
+  .journal-hero-subtitle { font-size: 12px; margin-bottom: 14px; }
   .journal-chip-row { display: none; }
   .journal-hero-aside { display: none; }
   .journal-hero-carousel-mobile { display: block; }
@@ -2069,9 +2129,14 @@ a:hover { text-decoration: underline; }
   .journal-main { padding: 12px 10px 22px; }
   .journal-hero { padding: 16px 14px; border-radius: 20px; gap: 12px; }
   .journal-hero-title { font-size: 20px; }
-  .journal-kicker { font-size: 9px; padding: 5px 9px; }
-  .journal-hero-carousel-card { padding: 18px 16px 20px; border-radius: 16px; }
-  .journal-hero-carousel-value { font-size: 24px; }
+  .journal-kicker { font-size: 11px; padding: 5px 9px; }
+  .journal-hero { padding: 14px 12px; }
+  .journal-hero-carousel-track { margin: 12px -12px 0; padding: 2px 12px; gap: 10px; scroll-padding: 0 12px; }
+  .journal-hero-carousel-card { flex: 0 0 88%; scroll-snap-align: start; padding: 14px 14px 16px; border-radius: 14px; }
+  .journal-hero-carousel-label { margin-bottom: 6px; }
+  .journal-hero-carousel-sub { max-width: 100%; }
+  .journal-hero-carousel-value { font-size: 20px; }
+  .an-panel { padding: 14px 12px 14px !important; border-radius: 16px !important; }
   .journal-action-row { flex-wrap: wrap; }
   .journal-action-row > * { flex: 1; min-width: 0; justify-content: center; }
   .journal-btn-ghost { font-size: 12px; padding: 9px 12px; }
@@ -2092,21 +2157,21 @@ a:hover { text-decoration: underline; }
 .ann-item:hover { background:${T.hover}; }
 .ann-item.selected { background:${D ? "rgba(5,150,105,.08)" : "rgba(5,150,105,.05)"}; }
 .ann-item-header { display:flex; align-items:center; gap:7px; margin-bottom:4px; }
-.ann-item-sym { font-size:12px; font-weight:700; color:${T.text}; }
+.ann-item-sym { font-size:12px; font-weight:600; color:${T.text}; }
 .ann-item-date { font-size:11px; color:${T.muted}; margin-left:auto; }
 .ann-item-title { font-size:12px; color:${T.subtext}; line-height:1.4; }
-.ann-tag { font-size:9px; font-weight:700; padding:1px 5px; border-radius:3px; flex-shrink:0; text-transform:uppercase; letter-spacing:.04em; }
+.ann-tag { font-size:11px; font-weight:600; padding:1px 5px; border-radius:6px; flex-shrink:0; text-transform:uppercase; letter-spacing:.04em; }
 .ann-tag.nse { background:${T.greenGlow}; color:${T.greenText}; }
 .ann-tag.bse { background:rgba(5,150,105,.1); color:#059669; }
 .ann-tag.scr { background:rgba(245,158,11,.1); color:${D ? "#fbbf24" : "#d97706"}; }
 .ann-empty { padding:44px 20px; text-align:center; color:${T.subtext}; font-size:13px; }
-.ann-lcard { background:${T.surface}; border:1px solid ${T.border}; border-radius:8px; padding:14px; }
-.ann-lcard-sym { font-size:13px; font-weight:700; color:${T.greenText}; margin-bottom:2px; }
+.ann-lcard { background:${T.surface}; border:1px solid ${T.border}; border-radius:6px; padding:14px; }
+.ann-lcard-sym { font-size:13px; font-weight:600; color:${T.greenText}; margin-bottom:2px; }
 .ann-lcard-name { font-size:11px; color:${T.subtext}; margin-bottom:9px; }
 .ann-llinks { display:flex; flex-direction:column; gap:5px; }
-.ann-ext { display:flex; align-items:center; gap:7px; padding:7px 10px; border-radius:7px; border:1px solid ${T.border}; color:${T.subtext}; text-decoration:none; font-size:12px; transition:.1s; }
+.ann-ext { display:flex; align-items:center; gap:7px; padding:7px 10px; border-radius:6px; border:1px solid ${T.border}; color:${T.subtext}; text-decoration:none; font-size:12px; transition:.1s; }
 .ann-ext:hover { border-color:${T.green}; color:${T.text}; background:${T.hover}; }
-.ann-ext-tag { font-size:9px; font-weight:700; padding:1px 4px; border-radius:3px; flex-shrink:0; }
+.ann-ext-tag { font-size:11px; font-weight:600; padding:1px 4px; border-radius:6px; flex-shrink:0; }
 .ann-ext-tag.nse { background:${T.greenGlow}; color:${T.greenText}; }
 .ann-ext-tag.bse { background:rgba(5,150,105,.1); color:#059669; }
 .ann-ext-tag.scr { background:rgba(245,158,11,.1); color:${D ? "#fbbf24" : "#d97706"}; }
@@ -2120,12 +2185,12 @@ a:hover { text-decoration: underline; }
 .fin-search-input::placeholder { text-transform:none; letter-spacing:0; font-size:13px; color:${T.muted}; font-weight:400; }
 .fin-search-input:hover { border-color:${T.borderStrong}; }
 .fin-search-input:focus { border-color:${T.accent || T.green}; box-shadow:0 0 0 3px ${T.accentFill || T.greenGlow}; background:${T.surface}; }
-.fin-search-btn { padding:9px 20px; background:${T.accent || T.green}; color:#fff; border:1px solid transparent; border-radius:10px; font-size:12.5px; font-weight:700; cursor:pointer; font-family:inherit; transition:background .14s, transform .08s, box-shadow .14s; white-space:nowrap; flex-shrink:0; letter-spacing:.03em; box-shadow:${T.shadowSm || "none"}; }
+.fin-search-btn { padding:9px 20px; background:${T.accent || T.green}; color:#fff; border:1px solid transparent; border-radius:10px; font-size:12px; font-weight:600; cursor:pointer; font-family:inherit; transition:background .14s, transform .08s, box-shadow .14s; white-space:nowrap; flex-shrink:0; letter-spacing:.03em; box-shadow:${T.shadowSm || "none"}; }
 .fin-search-btn:hover { background:${T.accentHover || T.accent || T.green}; box-shadow:${T.shadowMd || "none"}; }
 .fin-search-btn:active { transform:translateY(1px); }
 .fin-search-btn:disabled { opacity:.4; cursor:not-allowed; box-shadow:none; }
-.fin-recent-label { font-size:10px; color:${T.muted}; font-weight:700; letter-spacing:.12em; text-transform:uppercase; flex-shrink:0; }
-.fin-recent-chip { padding:4px 12px; background:${T.surface}; border:1px solid ${T.border}; border-radius:999px; color:${T.subtext}; font-size:11.5px; font-weight:600; cursor:pointer; font-family:inherit; transition:border-color .12s, color .12s, background .12s; letter-spacing:.02em; }
+.fin-recent-label { font-size:11px; color:${T.muted}; font-weight:600; letter-spacing:.12em; text-transform:uppercase; flex-shrink:0; }
+.fin-recent-chip { padding:4px 12px; background:${T.surface}; border:1px solid ${T.border}; border-radius:999px; color:${T.subtext}; font-size:11px; font-weight:600; cursor:pointer; font-family:inherit; transition:border-color .12s, color .12s, background .12s; letter-spacing:.02em; }
 .fin-recent-chip:hover { border-color:${T.borderStrong}; color:${T.text}; background:${T.hover}; }
 .fin-recent-chip.active { border-color:${T.accent || T.green}55; color:${T.accent || T.greenText}; background:${T.accentFill || T.greenGlow}; }
 .fin-recent-clear { padding:3px 6px; background:transparent; border:none; color:${T.muted}; font-size:11px; cursor:pointer; font-family:inherit; transition:color .1s; }
@@ -2134,11 +2199,11 @@ a:hover { text-decoration: underline; }
 .fin-sidebar { width:290px; min-width:290px; overflow-y:auto; border-right:1px solid ${T.border}; background:${T.surface}; flex-shrink:0; position:relative; }
 .fin-sidebar { scrollbar-width:thin; scrollbar-color:${T.borderStrong} transparent; }
 .fin-sidebar::-webkit-scrollbar { width:8px; }
-.fin-sidebar::-webkit-scrollbar-thumb { background:${T.borderStrong}; border-radius:8px; border:2px solid ${T.surface}; background-clip:padding-box; }
+.fin-sidebar::-webkit-scrollbar-thumb { background:${T.borderStrong}; border-radius:6px; border:2px solid ${T.surface}; background-clip:padding-box; }
 .fin-sb-section { padding:16px 18px; border-bottom:1px solid ${T.borderSubtle || T.border}; }
-.fin-sym-badge { font-size:11px; font-weight:700; color:${T.text}; letter-spacing:.08em; text-transform:uppercase; display:inline-block; font-family:inherit; }
+.fin-sym-badge { font-size:11px; font-weight:600; color:${T.text}; letter-spacing:.08em; text-transform:uppercase; display:inline-block; font-family:inherit; }
 .fin-co-name { font-size:13px; color:${T.text}; margin-top:7px; line-height:1.4; font-weight:500; }
-.fin-price-big { font-family:'IBM Plex Mono',monospace; font-size:24px; font-weight:700; color:${T.text}; margin:8px 0 2px; font-variant-numeric:tabular-nums; letter-spacing:-.02em; }
+.fin-price-big { font-family:'IBM Plex Mono',monospace; font-size:20px; font-weight:600; color:${T.text}; margin:8px 0 2px; font-variant-numeric:tabular-nums; letter-spacing:-.02em; }
 .fin-kv-grid { display:flex; flex-direction:column; gap:0; }
 .fin-kv { display:flex; justify-content:space-between; align-items:center; padding:7px 0; border-bottom:1px solid ${T.borderSubtle || T.border}; }
 .fin-kv:last-child { border-bottom:none; }
@@ -2148,20 +2213,20 @@ a:hover { text-decoration: underline; }
 .fin-content { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; background:transparent; min-width:0; display:flex; flex-direction:column; outline:none; scrollbar-width:thin; scrollbar-color:${T.borderStrong} transparent; }
 .fin-content::-webkit-scrollbar { width:12px; }
 .fin-content::-webkit-scrollbar-track { background:${T.tableHead}; border-left:1px solid ${T.border}; }
-.fin-content::-webkit-scrollbar-thumb { background:${T.borderStrong}; border-radius:8px; border:3px solid ${T.tableHead}; background-clip:padding-box; min-height:48px; }
+.fin-content::-webkit-scrollbar-thumb { background:${T.borderStrong}; border-radius:6px; border:3px solid ${T.tableHead}; background-clip:padding-box; min-height:48px; }
 .fin-content::-webkit-scrollbar-thumb:hover { background:${T.muted}; background-clip:padding-box; }
 
 /* Workspace nav: dark chrome rail, same language as the top navigation */
 .fin-content-tabs { display:flex; gap:6px; padding:12px 22px; border-bottom:1px solid ${T.chromeBorder || T.border}; background:linear-gradient(180deg, ${T.chromeBgAlt || T.surface} 0%, ${T.chromeBg || T.surface} 100%); flex-shrink:0; overflow-x:auto; position:sticky; top:0; z-index:6; box-shadow:${T.shadowMd || "none"}; scroll-snap-type:x proximity; }
 .fin-content-tabs::-webkit-scrollbar { display:none; }
-.fin-content-tab { position:relative; display:flex; flex-direction:column; align-items:flex-start; gap:3px; min-width:150px; padding:10px 14px 11px; border:1px solid transparent; border-radius:12px; background:transparent; color:${T.chromeTextMuted || T.subtext}; font-size:13px; font-weight:500; cursor:pointer; font-family:inherit; white-space:nowrap; text-align:left; transition:color .15s, border-color .15s, background .15s; scroll-snap-align:start; }
+.fin-content-tab { position:relative; display:flex; flex-direction:column; align-items:flex-start; gap:3px; min-width:150px; padding:10px 14px 11px; border:1px solid transparent; border-radius:10px; background:transparent; color:${T.chromeTextMuted || T.subtext}; font-size:13px; font-weight:500; cursor:pointer; font-family:inherit; white-space:nowrap; text-align:left; transition:color .15s, border-color .15s, background .15s; scroll-snap-align:start; }
 .fin-content-tab:hover:not(.active) { color:${T.chromeText || T.text}; background:${T.chromeHover || T.hover}; }
 .fin-content-tab:focus-visible { outline:2px solid ${T.navAccent || T.green}; outline-offset:2px; }
 .fin-content-tab.active { box-shadow:0 0 0 1px ${T.chromeActiveBorder || T.green}33, 0 8px 22px rgba(0,0,0,.28); color:${T.chromeActiveText || T.text}; border-color:${T.chromeActiveBorder || T.green + "55"}; background:${T.chromeActiveBg || T.greenGlow}; }
 .fin-content-tab.active::after { content:""; position:absolute; left:14px; right:14px; bottom:-1px; height:2px; border-radius:2px; background:${T.navAccent || T.green}; }
-.fin-content-tab-kicker { font-size:9px; font-weight:700; letter-spacing:.16em; text-transform:uppercase; color:inherit; opacity:.7; }
+.fin-content-tab-kicker { font-size:11px; font-weight:600; letter-spacing:.16em; text-transform:uppercase; color:inherit; opacity:.7; }
 .fin-content-tab.active .fin-content-tab-kicker { color:${T.navAccent || T.green}; opacity:1; }
-.fin-content-tab-label { font-size:13.5px; font-weight:700; line-height:1.15; color:inherit; letter-spacing:-.005em; }
+.fin-content-tab-label { font-size:13px; font-weight:600; line-height:1.15; color:inherit; letter-spacing:-.005em; }
 .fin-content-tab-meta { display:none; }
 .fin-content-body > * { flex-shrink:0; }
 .fin-content-body { padding:22px 22px 32px; flex:1 0 auto; display:flex; flex-direction:column; gap:16px; background:${T.bg}; width:100%; max-width:1500px; margin:0 auto; box-sizing:border-box; }
@@ -2171,29 +2236,29 @@ a:hover { text-decoration: underline; }
 .fin-tab-hero::after { content:""; position:absolute; left:30px; right:28px; bottom:0; height:1px; background:linear-gradient(90deg, ${T.gold || T.green}66 0%, transparent 60%); }
 .fin-tab-hero::before { content:""; position:absolute; left:0; top:0; bottom:0; width:4px; background:linear-gradient(180deg, ${T.green} 0%, ${T.gold || T.green} 100%); }
 .fin-tab-hero-copy { min-width:0; display:flex; flex-direction:column; gap:6px; }
-.fin-tab-hero-kicker { display:inline-flex; align-items:center; gap:8px; font-size:10px; font-weight:700; letter-spacing:.16em; text-transform:uppercase; color:${T.greenText}; }
+.fin-tab-hero-kicker { display:inline-flex; align-items:center; gap:8px; font-size:11px; font-weight:600; letter-spacing:.16em; text-transform:uppercase; color:${T.greenText}; }
 .fin-tab-hero-kicker::before { content:""; width:6px; height:6px; border-radius:50%; background:${T.green}; box-shadow:0 0 0 3px ${T.greenGlow}; }
-.fin-tab-hero-title { font-size:30px; font-weight:800; line-height:1.05; letter-spacing:-.035em; color:${T.text}; }
+.fin-tab-hero-title { font-size:28px; font-weight:600; line-height:1.05; letter-spacing:-.035em; color:${T.text}; }
 .fin-tab-hero-subtitle { font-size:13px; line-height:1.55; color:${T.subtext}; max-width:760px; }
 .fin-tab-hero-chips { display:flex; flex-wrap:wrap; gap:8px; justify-content:flex-end; align-content:flex-start; }
-.fin-tab-chip { display:inline-flex; align-items:center; padding:6px 12px; border-radius:999px; border:1px solid ${T.border}; background:${T.cardAlt || T.surface}; color:${T.subtext}; font-size:11px; font-weight:700; letter-spacing:.04em; white-space:nowrap; }
+.fin-tab-chip { display:inline-flex; align-items:center; padding:6px 12px; border-radius:999px; border:1px solid ${T.border}; background:${T.cardAlt || T.surface}; color:${T.subtext}; font-size:11px; font-weight:600; letter-spacing:.04em; white-space:nowrap; }
 .fin-tab-chip.primary { border-color:${T.green}44; background:${T.greenGlow}; color:${T.greenText}; }
 .fin-company-header { display:none; }
 
 /* Premium table headers: dark chrome band, same language as the top nav */
-.fin-content-body table thead th { background:linear-gradient(180deg, ${T.chromeBgAlt || T.tableHead} 0%, ${T.chromeBg || T.tableHead} 100%) !important; color:${T.chromeTextMuted || T.muted} !important; font-size:10px !important; font-weight:700 !important; letter-spacing:.14em !important; text-transform:uppercase; padding-top:13px !important; padding-bottom:13px !important; border-bottom:2px solid ${T.green} !important; font-family:'IBM Plex Sans',sans-serif; }
+.fin-content-body table thead th { background:linear-gradient(180deg, ${T.chromeBgAlt || T.tableHead} 0%, ${T.chromeBg || T.tableHead} 100%) !important; color:${T.chromeTextMuted || T.muted} !important; font-size:11px !important; font-weight:600 !important; letter-spacing:.14em !important; text-transform:uppercase; padding-top:13px !important; padding-bottom:13px !important; border-bottom:2px solid ${T.green} !important; font-family:'IBM Plex Sans',sans-serif; }
 .fin-content-body table thead th:first-child { color:${T.chromeText || T.text} !important; }
 .fin-content-body table thead th.ttm-col { color:${T.navAccent || T.green} !important; border-left:1px solid ${T.chromeBorder || T.border} !important; }
 .fin-content-body table thead tr:first-child th:first-child { border-top-left-radius:0; }
 /* Section / group rows (INCOME STATEMENT, ASSETS, OPERATING...) */
-.fin-content-body table tbody td[colspan] { background:linear-gradient(90deg, ${T.greenGlow} 0%, ${T.tableHead} 38%) !important; color:${T.greenText} !important; font-size:10px !important; font-weight:800 !important; letter-spacing:.16em !important; padding-top:11px !important; padding-bottom:9px !important; box-shadow:inset 3px 0 0 ${T.green}; border-top:1px solid ${T.border} !important; border-bottom:1px solid ${T.border} !important; }
+.fin-content-body table tbody td[colspan] { background:linear-gradient(90deg, ${T.greenGlow} 0%, ${T.tableHead} 38%) !important; color:${T.greenText} !important; font-size:11px !important; font-weight:600 !important; letter-spacing:.16em !important; padding-top:11px !important; padding-bottom:9px !important; box-shadow:inset 3px 0 0 ${T.green}; border-top:1px solid ${T.border} !important; border-bottom:1px solid ${T.border} !important; }
 /* Sections and tables */
-.fin-section { background:${T.card}; border:1px solid ${T.border}; border-radius:16px; margin-bottom:0; overflow:hidden; width:100%; box-shadow:${T.shadowMd || T.shadow}; }
-.fin-section-title { padding:14px 20px; font-size:10px; font-weight:800; text-transform:uppercase; letter-spacing:.16em; color:${T.greenText}; border-bottom:1px solid ${T.border}; background:${T.tableHead}; }
+.fin-section { background:${T.card}; border:1px solid ${T.border}; border-radius:10px; margin-bottom:0; overflow:hidden; width:100%; box-shadow:${T.shadowMd || T.shadow}; }
+.fin-section-title { padding:14px 20px; font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:.16em; color:${T.greenText}; border-bottom:1px solid ${T.border}; background:${T.tableHead}; }
 .fin-table-wrap { overflow-x:auto; position:relative; background:${T.card}; }
 .fin-table { width:100%; border-collapse:separate; border-spacing:0; font-size:13px; min-width:720px; font-family:'IBM Plex Mono',monospace; }
 .fin-table thead tr { background:${T.tableHead}; }
-.fin-table th { padding:12px 14px; text-align:right; font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:.12em; color:${T.muted}; white-space:nowrap; font-variant-numeric:tabular-nums; font-family:'IBM Plex Sans',sans-serif; position:sticky; top:0; z-index:1; background:${T.tableHead}; border-bottom:1px solid ${T.border}; }
+.fin-table th { padding:12px 14px; text-align:right; font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:.12em; color:${T.muted}; white-space:nowrap; font-variant-numeric:tabular-nums; font-family:'IBM Plex Sans',sans-serif; position:sticky; top:0; z-index:1; background:${T.tableHead}; border-bottom:1px solid ${T.border}; }
 .fin-table th:first-child { text-align:left; padding-left:20px; min-width:220px; }
 .fin-table th:last-child { padding-right:20px; }
 .fin-table td { padding:11px 14px; text-align:right; border-bottom:1px solid ${T.borderSubtle || T.border}; color:${T.text}; font-size:13px; white-space:nowrap; transition:background .12s; font-variant-numeric:tabular-nums; background:transparent; }
@@ -2201,51 +2266,51 @@ a:hover { text-decoration: underline; }
 .fin-table td:last-child { padding-right:20px; }
 .fin-table tr:last-child td { border-bottom:none; }
 .fin-table tbody tr:hover td { background:${T.hover}; }
-.fin-table .bold td { font-weight:700; color:${T.text}; background:${T.tableAlt || T.tableHead}; border-top:1px solid ${T.border}; }
+.fin-table .bold td { font-weight:600; color:${T.text}; background:${T.tableAlt || T.tableHead}; border-top:1px solid ${T.border}; }
 .fin-table tbody .bold:hover td { background:${T.hover}; }
 .fin-table .subrow td:first-child { padding-left:36px; color:${T.subtext}; font-size:12px; }
 .fin-table .subrow td { color:${T.subtext}; }
 .fin-table .pos { color:${T.pos}; font-weight:600; }
 .fin-table .neg { color:${T.neg}; font-weight:600; }
-.fin-table th.ttm-col { color:${T.greenText}; background:${T.tableHead}; border-left:1px solid ${T.border}; font-weight:800; }
-.fin-table td.ttm-col { color:${T.greenText}; font-weight:700; background:${T.greenGlow}; border-left:1px solid ${T.border}; }
-.fin-subtabs { display:inline-flex; gap:4px; padding:4px; margin-bottom:4px; overflow-x:auto; scroll-snap-type:x proximity; background:${T.mutedFill || T.tableHead}; border:1px solid ${T.border}; border-radius:12px; align-self:flex-start; max-width:100%; }
+.fin-table th.ttm-col { color:${T.greenText}; background:${T.tableHead}; border-left:1px solid ${T.border}; font-weight:600; }
+.fin-table td.ttm-col { color:${T.greenText}; font-weight:600; background:${T.greenGlow}; border-left:1px solid ${T.border}; }
+.fin-subtabs { display:inline-flex; gap:4px; padding:4px; margin-bottom:4px; overflow-x:auto; scroll-snap-type:x proximity; background:${T.mutedFill || T.tableHead}; border:1px solid ${T.border}; border-radius:10px; align-self:flex-start; max-width:100%; }
 .fin-subtabs::-webkit-scrollbar { display:none; }
-.fin-subtab { padding:8px 16px; border:1px solid transparent; border-radius:9px; background:transparent; color:${T.subtext}; font-size:12px; font-weight:700; letter-spacing:.02em; cursor:pointer; white-space:nowrap; transition:all .15s; font-family:inherit; scroll-snap-align:start; }
+.fin-subtab { padding:8px 16px; border:1px solid transparent; border-radius:10px; background:transparent; color:${T.subtext}; font-size:12px; font-weight:600; letter-spacing:.02em; cursor:pointer; white-space:nowrap; transition:all .15s; font-family:inherit; scroll-snap-align:start; }
 .fin-subtab:hover { color:${T.text}; }
 .fin-subtab.active { color:${T.text}; border-color:${T.border}; background:${T.card}; box-shadow:${T.shadowSm || "none"}; }
 .fin-chart-wrap { padding:16px 20px; }
 .fin-bar-chart { display:flex; align-items:flex-end; gap:5px; height:190px; padding:0 0 6px; }
 .fin-bar-grp { display:flex; flex-direction:column; align-items:center; flex:1; gap:5px; }
-.fin-bar { border-radius:4px 4px 0 0; transition:opacity .12s; cursor:default; min-width:14px; width:100%; }
+.fin-bar { border-radius:6px 4px 0 0; transition:opacity .12s; cursor:default; min-width:14px; width:100%; }
 .fin-bar:hover { opacity:.75; }
-.fin-bar-label { font-size:10px; color:${T.muted}; text-align:center; white-space:nowrap; letter-spacing:-.01em; }
+.fin-bar-label { font-size:11px; color:${T.muted}; text-align:center; white-space:nowrap; letter-spacing:-.01em; }
 .fin-legend { display:flex; gap:14px; margin-bottom:10px; flex-wrap:wrap; }
 .fin-leg-item { display:flex; align-items:center; gap:5px; font-size:12px; color:${T.subtext}; }
 .fin-leg-dot { width:8px; height:8px; border-radius:2px; flex-shrink:0; }
 
 /* Empty / loading / error */
 .fin-empty { text-align:center; padding:56px 20px; color:${T.subtext}; font-size:13px; }
-.fin-empty-card { margin:40px auto 0; max-width:520px; padding:40px 32px; text-align:center; border:1px dashed ${T.borderStrong}; border-radius:16px; background:${T.card}; box-shadow:${T.shadowMd || T.shadow}; }
-.fin-empty-icon { width:56px; height:56px; margin:0 auto 18px; border-radius:16px; display:flex; align-items:center; justify-content:center; background:${T.accentFill || T.greenGlow}; color:${T.accent || T.greenText}; }
-.fin-error { background:${T.redGlow}; border:1px solid ${T.red}44; border-radius:12px; padding:12px 16px; font-size:13px; color:${T.redText}; margin-bottom:12px; }
+.fin-empty-card { margin:40px auto 0; max-width:520px; padding:40px 32px; text-align:center; border:1px dashed ${T.borderStrong}; border-radius:10px; background:${T.card}; box-shadow:${T.shadowMd || T.shadow}; }
+.fin-empty-icon { width:56px; height:56px; margin:0 auto 18px; border-radius:10px; display:flex; align-items:center; justify-content:center; background:${T.accentFill || T.greenGlow}; color:${T.accent || T.greenText}; }
+.fin-error { background:${T.redGlow}; border:1px solid ${T.red}44; border-radius:10px; padding:12px 16px; font-size:13px; color:${T.redText}; margin-bottom:12px; }
 .fin-loading { display:flex; flex-direction:column; align-items:center; justify-content:center; padding:64px 20px; gap:12px; color:${T.subtext}; font-size:13px; }
 .fin-spinner { width:26px; height:26px; border:2px solid ${T.border}; border-top-color:${T.green}; border-radius:50%; animation:finspin .6s linear infinite; }
 .fin-chart-svg { width:100%; overflow:visible; }
 .fin-ytv-wrap { display:none; }
 .fin-ytv-iframe { width:100%; height:100%; border:none; }
-.fin-sugg { position:absolute; top:calc(100% + 6px); left:0; z-index:20; background:${T.surface}; border:1px solid ${T.border}; border-radius:12px; width:100%; min-width:280px; max-width:360px; box-shadow:${T.shadowLg || T.shadow}; overflow:hidden; animation:suggFadeIn .1s ease; }
+.fin-sugg { position:absolute; top:calc(100% + 6px); left:0; z-index:20; background:${T.surface}; border:1px solid ${T.border}; border-radius:10px; width:100%; min-width:280px; max-width:360px; box-shadow:${T.shadowLg || T.shadow}; overflow:hidden; animation:suggFadeIn .1s ease; }
 @keyframes suggFadeIn { from { opacity:0; transform:translateY(-4px); } to { opacity:1; transform:translateY(0); } }
-.fin-sugg-header { padding:7px 14px 6px; font-size:9.5px; font-weight:700; letter-spacing:.12em; text-transform:uppercase; color:${T.muted}; border-bottom:1px solid ${T.border}; background:${T.tableHead}; }
+.fin-sugg-header { padding:7px 14px 6px; font-size:11px; font-weight:600; letter-spacing:.12em; text-transform:uppercase; color:${T.muted}; border-bottom:1px solid ${T.border}; background:${T.tableHead}; }
 .fin-sugg-item { padding:10px 14px; cursor:pointer; display:flex; justify-content:space-between; align-items:center; gap:10px; border-bottom:1px solid ${T.borderSubtle || T.border}; transition:background .07s; }
 .fin-sugg-item:last-child { border-bottom:none; }
 .fin-sugg-item:hover, .fin-sugg-item.active { background:${T.hover}; }
 .fin-sugg-item.active .fin-sugg-sym { color:${T.greenText}; }
 .fin-sugg-left { display:flex; flex-direction:column; gap:2px; min-width:0; }
-.fin-sugg-sym { font-size:13px; font-weight:700; color:${T.text}; letter-spacing:.03em; white-space:nowrap; }
-.fin-sugg-name { font-size:11.5px; color:${T.subtext}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:200px; text-transform:capitalize; }
+.fin-sugg-sym { font-size:13px; font-weight:600; color:${T.text}; letter-spacing:.03em; white-space:nowrap; }
+.fin-sugg-name { font-size:11px; color:${T.subtext}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:200px; text-transform:capitalize; }
 .fin-sugg-right { display:flex; align-items:center; gap:6px; flex-shrink:0; }
-.fin-sugg-badge { font-size:9px; font-weight:700; padding:2px 6px; border-radius:4px; letter-spacing:.05em; flex-shrink:0; }
+.fin-sugg-badge { font-size:11px; font-weight:600; padding:2px 6px; border-radius:6px; letter-spacing:.05em; flex-shrink:0; }
 .fin-sugg-badge-nse { background:${T.greenGlow}; color:${T.greenText}; border:1px solid ${T.green}33; }
 .fin-sugg-badge-bse { background:rgba(33,150,243,0.10); color:#1976d2; border:1px solid rgba(33,150,243,0.2); }
 .fin-sugg-footer { padding:9px 14px; cursor:pointer; display:flex; align-items:center; gap:7px; color:${T.subtext}; font-size:12px; border-top:1px solid ${T.border}; background:${T.tableHead}; transition:background .07s; }
@@ -2266,7 +2331,7 @@ a:hover { text-decoration: underline; }
     .fin-content-tab { min-width:130px; padding:9px 12px 10px; }
     .fin-content-body { padding:14px 12px 22px; gap:14px; }
     .fin-tab-hero { padding:18px 18px 18px 20px; }
-    .fin-tab-hero-title { font-size:21px; }
+    .fin-tab-hero-title { font-size:20px; }
 }
 @media (max-width:640px) {
     .fin-topbar { align-items:stretch; }
@@ -2275,15 +2340,15 @@ a:hover { text-decoration: underline; }
     .fin-sb-section { padding:12px 14px; }
     .fin-content-tabs { padding:8px 10px; }
     .fin-content-tab { min-width:min(44vw, 150px); }
-    .fin-content-tab-label { font-size:12.5px; }
-    .fin-tab-hero { padding:16px 14px 16px 18px; border-radius:14px; }
-    .fin-tab-hero-kicker { font-size:9px; }
-    .fin-tab-hero-title { font-size:18px; }
+    .fin-content-tab-label { font-size:12px; }
+    .fin-tab-hero { padding:16px 14px 16px 18px; border-radius:10px; }
+    .fin-tab-hero-kicker { font-size:11px; }
+    .fin-tab-hero-title { font-size:20px; }
     .fin-tab-hero-subtitle { font-size:12px; }
-    .fin-tab-chip { padding:5px 10px; font-size:10px; }
-    .fin-section { border-radius:14px; }
+    .fin-tab-chip { padding:5px 10px; font-size:11px; }
+    .fin-section { border-radius:10px; }
     .fin-table { min-width:560px; font-size:12px; }
-    .fin-table th { padding:10px 10px; font-size:9px; }
+    .fin-table th { padding:10px 10px; font-size:11px; }
     .fin-table td { padding:10px 10px; font-size:12px; }
     .fin-table th:first-child { min-width:168px; padding-left:14px; }
     .fin-table td:first-child { padding-left:14px; }
@@ -2292,24 +2357,24 @@ a:hover { text-decoration: underline; }
 
    /* OVERVIEW TAB */
 .fin-overview-wrap { padding:20px 22px; display:flex; flex-direction:column; gap:20px; overflow-y:auto; height:100%; box-sizing:border-box; }
-.fin-ov-header { background:${T.surface}; border:1px solid ${T.border}; border-radius:14px; padding:20px 22px; display:flex; align-items:flex-start; justify-content:space-between; gap:16px; flex-wrap:wrap; box-shadow:0 1px 4px ${T.shadow}; }
+.fin-ov-header { background:${T.surface}; border:1px solid ${T.border}; border-radius:10px; padding:20px 22px; display:flex; align-items:flex-start; justify-content:space-between; gap:16px; flex-wrap:wrap; box-shadow:0 1px 4px ${T.shadow}; }
 .fin-ov-header-left { display:flex; flex-direction:column; gap:6px; min-width:0; }
-.fin-ov-company-name { font-size:18px; font-weight:700; color:${T.text}; line-height:1.25; text-transform:capitalize; letter-spacing:-.02em; }
+.fin-ov-company-name { font-size:20px; font-weight:600; color:${T.text}; line-height:1.25; text-transform:capitalize; letter-spacing:-.02em; }
 .fin-ov-sector { font-size:12px; color:${T.subtext}; }
 .fin-ov-badges { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:2px; }
 .fin-ov-nse-badge { display:inline-flex; align-items:center; border:1px solid ${T.green}55; border-radius:6px; overflow:hidden; font-size:11px; }
-.fin-ov-nse-badge .exch-label { padding:3px 7px; background:${T.greenGlow}; color:${T.greenText}; font-weight:700; font-size:9px; letter-spacing:.06em; text-transform:uppercase; }
+.fin-ov-nse-badge .exch-label { padding:3px 7px; background:${T.greenGlow}; color:${T.greenText}; font-weight:600; font-size:11px; letter-spacing:.06em; text-transform:uppercase; }
 .fin-ov-nse-badge .exch-code { padding:3px 8px; color:${T.text}; font-weight:600; font-variant-numeric:tabular-nums; letter-spacing:.03em; }
 .fin-ov-bse-badge { display:inline-flex; align-items:center; border:1px solid rgba(33,150,243,0.35); border-radius:6px; overflow:hidden; font-size:11px; }
-.fin-ov-bse-badge .exch-label { padding:3px 7px; background:rgba(33,150,243,0.12); color:#2196f3; font-weight:700; font-size:9px; letter-spacing:.06em; text-transform:uppercase; }
+.fin-ov-bse-badge .exch-label { padding:3px 7px; background:rgba(33,150,243,0.12); color:#2196f3; font-weight:600; font-size:11px; letter-spacing:.06em; text-transform:uppercase; }
 .fin-ov-bse-badge .exch-code { padding:3px 8px; color:${T.text}; font-weight:600; font-variant-numeric:tabular-nums; letter-spacing:.03em; }
-.fin-ov-stmt-badge { font-size:10px; padding:3px 10px; border-radius:20px; background:${T.pill}; color:${T.subtext}; font-weight:600; letter-spacing:.04em; }
+.fin-ov-stmt-badge { font-size:11px; padding:3px 10px; border-radius:20px; background:${T.pill}; color:${T.subtext}; font-weight:600; letter-spacing:.04em; }
 .fin-ov-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:16px; align-items:start; }
-.fin-ov-card { background:${T.surface}; border:1px solid ${T.border}; border-radius:14px; padding:18px 20px; box-shadow:0 1px 4px ${T.shadow}; transition:box-shadow .15s, border-color .15s; }
+.fin-ov-card { background:${T.surface}; border:1px solid ${T.border}; border-radius:10px; padding:18px 20px; box-shadow:0 1px 4px ${T.shadow}; transition:box-shadow .15s, border-color .15s; }
 .fin-ov-card:hover { box-shadow:0 4px 16px ${T.shadow}; border-color:${T.borderStrong}; }
-.fin-ov-card-title { font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:.1em; color:${T.muted}; margin-bottom:14px; }
-.fin-ov-price-main { font-size:28px; font-weight:700; color:${T.text}; letter-spacing:-.03em; line-height:1; margin-bottom:10px; font-variant-numeric:tabular-nums; }
-.fin-ov-price-change { display:inline-flex; align-items:center; gap:5px; padding:5px 10px; border-radius:8px; font-size:13px; font-weight:600; font-variant-numeric:tabular-nums; }
+.fin-ov-card-title { font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:.1em; color:${T.muted}; margin-bottom:14px; }
+.fin-ov-price-main { font-size:28px; font-weight:600; color:${T.text}; letter-spacing:-.03em; line-height:1; margin-bottom:10px; font-variant-numeric:tabular-nums; }
+.fin-ov-price-change { display:inline-flex; align-items:center; gap:5px; padding:5px 10px; border-radius:6px; font-size:13px; font-weight:600; font-variant-numeric:tabular-nums; }
 .fin-ov-price-change.pos { background:${T.posFill}; color:${T.posText}; border:1px solid ${T.posMid}33; }
 .fin-ov-price-change.neg { background:${T.negFill}; color:${T.negText}; border:1px solid ${T.negMid}33; }
 .fin-ov-price-sub { font-size:11px; color:${T.muted}; margin-top:10px; }
@@ -2319,25 +2384,25 @@ a:hover { text-decoration: underline; }
 .fin-ov-metrics-grid .fin-ov-metric:nth-last-child(-n+2) { border-bottom:none; }
 .fin-ov-metric:nth-child(odd)  { padding-right:12px; }
 .fin-ov-metric:nth-child(even) { padding-left:12px; border-left:1px solid ${T.borderSubtle}; }
-.fin-ov-metric-label { font-size:10px; color:${T.muted}; margin-bottom:3px; font-weight:600; text-transform:uppercase; letter-spacing:.05em; }
-.fin-ov-metric-val { font-size:14px; font-weight:700; color:${T.text}; font-variant-numeric:tabular-nums; }
+.fin-ov-metric-label { font-size:11px; color:${T.muted}; margin-bottom:3px; font-weight:600; text-transform:uppercase; letter-spacing:.05em; }
+.fin-ov-metric-val { font-size:13px; font-weight:600; color:${T.text}; font-variant-numeric:tabular-nums; }
 .fin-ov-metric-val.pos { color:${T.posText}; }
 .fin-ov-metric-val.neg { color:${T.negText}; }
 .fin-ov-info-row { display:flex; flex-direction:column; gap:12px; }
 .fin-ov-info-item { display:flex; flex-direction:column; gap:3px; }
-.fin-ov-info-label { font-size:10px; color:${T.muted}; font-weight:700; text-transform:uppercase; letter-spacing:.07em; }
+.fin-ov-info-label { font-size:11px; color:${T.muted}; font-weight:600; text-transform:uppercase; letter-spacing:.07em; }
 .fin-ov-info-val { font-size:13px; color:${T.text}; font-weight:500; }
-.fin-ov-website-link { display:flex; align-items:center; gap:9px; padding:9px 12px; border:1px solid ${T.border}; border-radius:8px; text-decoration:none; background:${T.bg}; transition:all .13s; margin-top:4px; }
+.fin-ov-website-link { display:flex; align-items:center; gap:9px; padding:9px 12px; border:1px solid ${T.border}; border-radius:6px; text-decoration:none; background:${T.bg}; transition:all .13s; margin-top:4px; }
 .fin-ov-website-link:hover { border-color:${T.green}88; background:${T.greenGlow}; text-decoration:none; }
 .fin-ov-website-icon { width:28px; height:28px; border-radius:6px; background:${T.greenGlow}; border:1px solid ${T.green}33; display:flex; align-items:center; justify-content:center; flex-shrink:0; }
 .fin-ov-website-text { flex:1; min-width:0; }
 .fin-ov-website-domain { font-size:12px; font-weight:600; color:${T.greenText}; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.fin-ov-website-sub { font-size:10px; color:${T.muted}; margin-top:1px; }
+.fin-ov-website-sub { font-size:11px; color:${T.muted}; margin-top:1px; }
 .fin-ov-links { display:flex; flex-direction:column; gap:7px; }
-.fin-ov-ext-link { display:flex; align-items:center; justify-content:space-between; padding:9px 11px; border:1px solid ${T.border}; border-radius:8px; color:${T.subtext}; text-decoration:none; font-size:12px; font-weight:500; background:${T.bg}; transition:all .12s; }
+.fin-ov-ext-link { display:flex; align-items:center; justify-content:space-between; padding:9px 11px; border:1px solid ${T.border}; border-radius:6px; color:${T.subtext}; text-decoration:none; font-size:12px; font-weight:500; background:${T.bg}; transition:all .12s; }
 .fin-ov-ext-link:hover { border-color:${T.green}88; color:${T.greenText}; background:${T.greenGlow}; text-decoration:none; }
 @media (max-width:1100px) { .fin-ov-grid { grid-template-columns:repeat(2,1fr); } }
-@media (max-width:680px) { .fin-ov-grid { grid-template-columns:1fr; } .fin-overview-wrap { padding:14px 12px; gap:14px; } .fin-ov-header { padding:14px 16px; border-radius:10px; } .fin-ov-card { padding:14px 16px; border-radius:10px; } .fin-ov-price-main { font-size:24px; } }
+@media (max-width:680px) { .fin-ov-grid { grid-template-columns:1fr; } .fin-overview-wrap { padding:14px 12px; gap:14px; } .fin-ov-header { padding:14px 16px; border-radius:10px; } .fin-ov-card { padding:14px 16px; border-radius:10px; } .fin-ov-price-main { font-size:20px; } }
 
 .stats-row { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:16px; }
 .stats-row-2 { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:20px; }
@@ -2355,52 +2420,52 @@ a:hover { text-decoration: underline; }
   box-shadow:${D ? "0 18px 40px rgba(2,6,23,.18)" : "0 16px 34px rgba(15,23,42,.05)"};
 }
 table { width:100%; border-collapse:collapse; }
-thead th { background:${T.tableHead}; padding:9px 13px; font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:.07em; color:${T.muted}; text-align:left; white-space:nowrap; position:sticky; top:0; border-bottom:1px solid ${T.border}; }
+thead th { background:${T.tableHead}; padding:9px 13px; font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:.07em; color:${T.muted}; text-align:left; white-space:nowrap; position:sticky; top:0; border-bottom:1px solid ${T.border}; }
 tbody tr { border-top:1px solid ${T.border}; transition:background .08s; }
 tbody tr:hover { background:${T.hover}; }
 td { padding:9px 13px; font-size:13px; white-space:nowrap; color:${T.text}; }
 .td-mono { font-family:'IBM Plex Mono',monospace; font-variant-numeric:tabular-nums; }
 .pnl-pos { color:${T.pos}; font-weight:600; }
 .pnl-neg { color:${T.neg}; font-weight:600; }
-.badge { display:inline-flex; align-items:center; padding:2px 8px; border-radius:5px; font-size:11px; font-weight:700; }
+.badge { display:inline-flex; align-items:center; padding:2px 8px; border-radius:6px; font-size:11px; font-weight:600; }
 .badge-win  { background:${D ? "rgba(52,211,153,.1)" : "rgba(16,185,129,.08)"}; color:${T.pos}; }
 .badge-loss { background:${T.redGlow}; color:${T.neg}; }
 .badge-open { background:rgba(245,158,11,.1); color:${D ? "#fbbf24" : "#d97706"}; }
 .action-btn { background:none; border:none; cursor:pointer; padding:6px 8px; border-radius:6px; font-size:16px; transition:all .15s; color:${T.subtext}; }
 .action-btn:hover { background:${T.pill}; color:${T.text}; transform: scale(1.1); }
 .btn-add {
-  display:flex; align-items:center; gap:6px; padding:10px 18px; background:linear-gradient(135deg,#059669,#047857);
-  color:#fff; border:none; border-radius:999px; cursor:pointer; font-size:12.5px; font-weight:700; font-family:inherit;
-  transition:opacity .15s, transform .15s, box-shadow .15s; box-shadow:0 12px 26px rgba(5,150,105,.24);
+  display:flex; align-items:center; gap:6px; padding:10px 18px; background:${D ? "#2563eb" : "#1e3a63"};
+  color:#fff; border:none; border-radius:999px; cursor:pointer; font-size:12px; font-weight:600; font-family:inherit;
+  transition:opacity .15s, transform .15s, box-shadow .15s; box-shadow:0 12px 26px rgba(30,58,99,.24);
 }
-.btn-add:hover { opacity:.94; transform: translateY(-1px); box-shadow:0 16px 30px rgba(5,150,105,.28); }
+.btn-add:hover { opacity:.94; transform: translateY(-1px); box-shadow:0 16px 30px rgba(30,58,99,.28); }
 .chart-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:14px; margin-bottom:20px; grid-auto-flow: dense; }
 .chart-grid .chart-card[style*="span 2"] { grid-column: span 2; }
 .chart-grid .chart-card { min-width: 0; }
 .chart-card {
   background:${T.card};
-  border:1px solid ${T.border}; border-radius:14px; padding:16px;
+  border:1px solid ${T.border}; border-radius:10px; padding:16px;
   box-shadow:${D ? "0 8px 20px rgba(0,0,0,0.28)" : "0 1px 2px rgba(15,23,42,0.03), 0 8px 20px rgba(15,23,42,0.04)"};
 }
-.chart-title { font-size:12px; font-weight:800; color:${T.muted}; margin-bottom:14px; text-transform:uppercase; letter-spacing:.11em; font-family:'IBM Plex Sans', -apple-system, sans-serif; }
+.chart-title { font-size:12px; font-weight:600; color:${T.muted}; margin-bottom:14px; text-transform:uppercase; letter-spacing:.11em; font-family:'IBM Plex Sans', -apple-system, sans-serif; }
 /* ── Journal dashboard (scoped) ── */
 .jd-scope .journal-hero { padding: 26px 28px; gap: 28px; }
 .jd-scope .journal-hero-title { margin: 0 0 6px; font-size: clamp(26px,3vw,34px); }
-.jd-scope .journal-hero-subtitle { font-size: 14px; margin-bottom: 22px; }
+.jd-scope .journal-hero-subtitle { font-size: 13px; margin-bottom: 22px; }
 .jd-scope .journal-chip-row { gap: 0; flex-wrap: nowrap; }
 .jd-scope .journal-chip { background: transparent; border: 0; border-left: 1px solid ${T.border}; border-radius: 0; padding: 2px 22px; }
 .jd-scope .journal-chip:first-child { border-left: 0; padding-left: 0; }
-.jd-scope .journal-chip-label { text-transform: none; letter-spacing: 0; font-weight: 500; font-size: 12.5px; color: ${T.subtext}; }
-.jd-scope .journal-chip-value { font-size: 22px; font-weight: 700; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
-.jd-scope .journal-hero-aside { background: ${D ? "rgba(52,211,153,0.07)" : "rgba(13,122,95,0.05)"}; border-color: ${D ? "rgba(52,211,153,0.22)" : "rgba(13,122,95,0.18)"}; border-radius: 12px; padding: 20px 22px; }
-.jd-scope .journal-hero-aside .journal-chip-label { text-transform: none; letter-spacing: 0; font-size: 12.5px; font-weight: 500; }
-.jd-scope .chart-title { text-transform: none; letter-spacing: 0; font-size: 14px; font-weight: 600; color: ${T.text}; }
-.jd-scope .chart-card { border-radius: 14px; padding: 18px 20px; }
-.jd-ledger { display: grid; grid-template-columns: minmax(250px,.8fr) 2.2fr; background: ${T.card}; border: 1px solid ${T.border}; border-radius: 14px; overflow: hidden; margin-bottom: 16px; box-shadow: ${D ? "0 8px 20px rgba(0,0,0,0.28)" : "0 1px 2px rgba(15,23,42,0.03), 0 8px 20px rgba(15,23,42,0.04)"}; }
+.jd-scope .journal-chip-label { text-transform: none; letter-spacing: 0; font-weight: 500; font-size: 12px; color: ${T.subtext}; }
+.jd-scope .journal-chip-value { font-size: 20px; font-weight: 600; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.jd-scope .journal-hero-aside { background: ${D ? "rgba(52,211,153,0.07)" : "rgba(13,122,95,0.05)"}; border-color: ${D ? "rgba(52,211,153,0.22)" : "rgba(13,122,95,0.18)"}; border-radius: 10px; padding: 20px 22px; }
+.jd-scope .journal-hero-aside .journal-chip-label { text-transform: none; letter-spacing: 0; font-size: 12px; font-weight: 500; }
+.jd-scope .chart-title { text-transform: none; letter-spacing: 0; font-size: 13px; font-weight: 600; color: ${T.text}; }
+.jd-scope .chart-card { border-radius: 10px; padding: 18px 20px; }
+.jd-ledger { display: grid; grid-template-columns: minmax(250px,.8fr) 2.2fr; background: ${T.card}; border: 1px solid ${T.border}; border-radius: 10px; overflow: hidden; margin-bottom: 16px; box-shadow: ${D ? "0 8px 20px rgba(0,0,0,0.28)" : "0 1px 2px rgba(15,23,42,0.03), 0 8px 20px rgba(15,23,42,0.04)"}; }
 .jd-lead { padding: 24px 26px; border-right: 1px solid ${T.border}; background: ${D ? "rgba(52,211,153,0.06)" : "rgba(13,122,95,0.045)"}; display: flex; flex-direction: column; justify-content: space-between; gap: 22px; }
 .jd-lead-label { font-size: 13px; font-weight: 600; color: ${T.subtext}; }
-.jd-lead-value { font-family: 'IBM Plex Mono', monospace; font-size: clamp(30px,3.2vw,40px); font-weight: 700; letter-spacing: -.045em; line-height: 1; margin-top: 10px; font-variant-numeric: tabular-nums; }
-.jd-split { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: ${T.subtext}; }
+.jd-lead-value { font-family: 'IBM Plex Mono', monospace; font-size: clamp(30px,3.2vw,40px); font-weight: 600; letter-spacing: -.045em; line-height: 1; margin-top: 10px; font-variant-numeric: tabular-nums; }
+.jd-split { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: ${T.subtext}; }
 .jd-split b { font-family: 'IBM Plex Mono', monospace; font-weight: 600; color: ${T.text}; float: right; }
 .jd-split > div { display: flex; justify-content: space-between; gap: 16px; border-top: 1px solid ${T.border}; padding-top: 6px; }
 .jd-grid { display: grid; grid-template-columns: repeat(4, 1fr); margin: 0; }
@@ -2408,9 +2473,9 @@ td { padding:9px 13px; font-size:13px; white-space:nowrap; color:${T.text}; }
 .jd-m:nth-child(4n) { border-right: 0; }
 .jd-m:nth-last-child(-n+4) { border-bottom: 0; }
 .jd-m dt { font-size: 12px; font-weight: 500; color: ${T.subtext}; margin: 0 0 6px; }
-.jd-m dd { margin: 0; font-family: 'IBM Plex Mono', monospace; font-size: 18px; font-weight: 600; letter-spacing: -.02em; color: ${T.text}; font-variant-numeric: tabular-nums; }
+.jd-m dd { margin: 0; font-family: 'IBM Plex Mono', monospace; font-size: 20px; font-weight: 600; letter-spacing: -.02em; color: ${T.text}; font-variant-numeric: tabular-nums; }
 .jd-m dd.pos { color: ${T.pos}; } .jd-m dd.neg { color: ${T.neg}; }
-.jd-m small { display: block; margin-top: 4px; font-size: 11.5px; color: ${T.muted}; }
+.jd-m small { display: block; margin-top: 4px; font-size: 11px; color: ${T.muted}; }
 .jd-chart-meta { display: flex; gap: 14px; font-size: 12px; color: ${T.subtext}; margin: -8px 0 12px; }
 .jd-chart-meta b { font-family: 'IBM Plex Mono', monospace; font-weight: 600; color: ${T.text}; }
 @media (max-width: 960px) {
@@ -2424,10 +2489,10 @@ td { padding:9px 13px; font-size:13px; white-space:nowrap; color:${T.text}; }
 
 .pf-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 1px; background: ${T.border}; }
 .pf-cell { background: ${T.card}; padding: 18px 22px; min-width: 0; }
-.pf-val { font-size: 20px; font-weight: 700; letter-spacing: -.02em; white-space: nowrap; }
+.pf-val { font-size: 20px; font-weight: 600; letter-spacing: -.02em; white-space: nowrap; }
 .pf-table th { text-transform: none !important; letter-spacing: 0 !important; font-size: 12px !important; font-weight: 600 !important; }
 .pf-table td { font-size: 13px; }
-.pf-table tfoot td { font-size: 12.5px !important; }
+.pf-table tfoot td { font-size: 12px !important; }
 @media (max-width: 640px) {
   .pf-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pf-cell { padding: 14px 14px; }
@@ -2436,65 +2501,65 @@ td { padding:9px 13px; font-size:13px; white-space:nowrap; color:${T.text}; }
 }
 
 .form-row { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px; }
-.form-divider { font-size:10px; text-transform:uppercase; letter-spacing:.07em; color:${T.muted}; margin:16px 0 10px; font-weight:700; display:flex; align-items:center; gap:8px; }
+.form-divider { font-size:11px; text-transform:uppercase; letter-spacing:.07em; color:${T.muted}; margin:16px 0 10px; font-weight:600; display:flex; align-items:center; gap:8px; }
 .form-divider::after { content:''; flex:1; height:1px; background:${T.border}; }
 .modal-actions { display:flex; gap:8px; margin-top:20px; }
-.btn-secondary { flex:1; padding:9px; background:transparent; border:1px solid ${T.border}; border-radius:7px; color:${T.subtext}; cursor:pointer; font-size:13px; font-family:inherit; transition:.15s; }
+.btn-secondary { flex:1; padding:9px; background:transparent; border:1px solid ${T.border}; border-radius:6px; color:${T.subtext}; cursor:pointer; font-size:13px; font-family:inherit; transition:.15s; }
 .btn-secondary:hover { border-color:${T.muted}; color:${T.text}; }
-.btn-save { flex:1; padding:9px; background:linear-gradient(135deg,#059669,#047857); color:#fff; border:none; border-radius:7px; cursor:pointer; font-size:13px; font-weight:700; font-family:inherit; transition:opacity .15s; box-shadow:0 3px 8px rgba(5,150,105,.25); }
+.btn-save { flex:1; padding:9px; background:${D ? "#2563eb" : "#1e3a63"}; color:#fff; border:none; border-radius:6px; cursor:pointer; font-size:13px; font-weight:600; font-family:inherit; transition:opacity .15s; box-shadow:0 3px 8px rgba(30,58,99,.25); }
 .btn-save:hover { opacity:.9; }
-.cg-wrap { overflow-x:auto; -webkit-overflow-scrolling:touch; border-radius:12px; }
+.cg-wrap { overflow-x:auto; -webkit-overflow-scrolling:touch; border-radius:10px; }
 .cg-table { width:100%; border-collapse:collapse; font-size:13px; min-width:620px; font-family:'IBM Plex Mono',monospace; }
 @media (max-width:640px) {
-  .cg-table { font-size:11.5px; min-width:520px; }
+  .cg-table { font-size:11px; min-width:520px; }
   .cg-year { font-size:11px; padding:7px 10px; }
-  .cg-cell { padding:7px 8px; font-size:11.5px; }
-  .cg-header-sub td { padding:5px 8px; font-size:9.5px; }
+  .cg-cell { padding:7px 8px; font-size:11px; }
+  .cg-header-sub td { padding:5px 8px; font-size:11px; }
   .cg-title-row td { padding:6px 0; font-size:12px; }
 }
-.cg-title-row td { background:${T.green}; color:#fff; text-align:center; font-weight:700; font-size:13px; letter-spacing:.03em; padding:7px 0; }
-.cg-header-group td { background:${T.greenGlow}; color:${T.greenText}; text-align:center; font-weight:700; font-size:10px; text-transform:uppercase; letter-spacing:.07em; padding:6px 12px; border-bottom:1px solid ${T.green}44; }
-.cg-header-sub td { background:${T.tableHead}; color:${T.muted}; text-align:right; font-weight:700; font-size:10px; text-transform:uppercase; letter-spacing:.07em; padding:6px 12px; border-bottom:1px solid ${T.border}; }
+.cg-title-row td { background:${T.green}; color:#fff; text-align:center; font-weight:600; font-size:13px; letter-spacing:.03em; padding:7px 0; }
+.cg-header-group td { background:${T.greenGlow}; color:${T.greenText}; text-align:center; font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:.07em; padding:6px 12px; border-bottom:1px solid ${T.green}44; }
+.cg-header-sub td { background:${T.tableHead}; color:${T.muted}; text-align:right; font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:.07em; padding:6px 12px; border-bottom:1px solid ${T.border}; }
 .cg-header-sub td:first-child { text-align:left; }
 .cg-row { border-bottom:1px solid ${T.border}; transition:background .08s; }
 .cg-row:hover { background:${T.hover}; }
-.cg-row.total-row { background:${T.greenGlow}; font-weight:700; }
+.cg-row.total-row { background:${T.greenGlow}; font-weight:600; }
 .cg-row.future-row { opacity:.4; }
 .cg-year { font-size:12px; padding:8px 12px; color:${T.text}; white-space:nowrap; background:${T.tableHead}; border-right:1px solid ${T.border}; font-weight:600; }
 .cg-cell { padding:8px 12px; text-align:right; white-space:nowrap; color:${T.text}; font-size:13px; }
 .cg-cell.pos { color:${T.pos}; font-weight:600; }
 .cg-cell.neg { color:${T.neg}; font-weight:600; }
 .cg-empty { text-align:center; padding:36px; color:${T.subtext}; font-size:13px; }
-.csv-preview-wrap { overflow-x:auto; max-height:200px; overflow-y:auto; border:1px solid ${T.border}; border-radius:7px; }
+.csv-preview-wrap { overflow-x:auto; max-height:200px; overflow-y:auto; border:1px solid ${T.border}; border-radius:6px; }
 .csv-preview-table { width:100%; border-collapse:collapse; }
-.csv-preview-table th { background:${T.tableHead}; padding:6px 10px; color:${T.muted}; text-align:left; font-size:10px; text-transform:uppercase; letter-spacing:.06em; white-space:nowrap; position:sticky; top:0; border-bottom:1px solid ${T.border}; font-family:'IBM Plex Sans',sans-serif; }
+.csv-preview-table th { background:${T.tableHead}; padding:6px 10px; color:${T.muted}; text-align:left; font-size:11px; text-transform:uppercase; letter-spacing:.06em; white-space:nowrap; position:sticky; top:0; border-bottom:1px solid ${T.border}; font-family:'IBM Plex Sans',sans-serif; }
 .csv-preview-table td { padding:6px 10px; border-top:1px solid ${T.border}; font-size:12px; white-space:nowrap; color:${T.text}; }
 .import-progress { height:3px; background:${T.border}; border-radius:2px; overflow:hidden; margin-top:12px; }
 .import-progress-bar { height:100%; background:linear-gradient(90deg,#059669,#047857); border-radius:2px; transition:width .3s; }
 .col-map-row { display:flex; align-items:center; gap:10px; margin-bottom:8px; }
 .col-map-label { font-size:12px; color:${T.subtext}; width:130px; flex-shrink:0; }
-.col-map-req { font-size:10px; color:${T.red}; }
-.col-map-select { flex:1; padding:7px 10px; background:${D ? "rgba(255,255,255,.04)" : T.inputBg}; border:1px solid ${T.border}; border-radius:7px; color:${T.text}; font-size:13px; font-family:inherit; outline:none; transition:border-color .15s; }
+.col-map-req { font-size:11px; color:${T.red}; }
+.col-map-select { flex:1; padding:7px 10px; background:${D ? "rgba(255,255,255,.04)" : T.inputBg}; border:1px solid ${T.border}; border-radius:6px; color:${T.text}; font-size:13px; font-family:inherit; outline:none; transition:border-color .15s; }
 .col-map-select:focus { border-color:${T.green}; }
-.import-result { padding:10px 14px; border-radius:7px; font-size:13px; margin-top:12px; }
+.import-result { padding:10px 14px; border-radius:6px; font-size:13px; margin-top:12px; }
 .import-result.success { background:${D ? "rgba(52,211,153,.08)" : "rgba(16,185,129,.06)"}; border:1px solid ${D ? "rgba(52,211,153,.25)" : "rgba(16,185,129,.2)"}; color:${T.pos}; }
 .import-result.error { background:${T.redGlow}; border:1px solid ${T.red}44; color:${T.redText}; }
 .port-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:12px; margin-bottom:20px; }
 .port-card { background:${T.card}; border:1px solid ${T.border}; border-radius:10px; padding:14px 16px; transition:border-color .12s, box-shadow .12s; }
 .port-card:hover { border-color:${T.subtext}; box-shadow:0 2px 8px ${T.shadow}; }
-.port-sym { font-size:13px; font-weight:700; color:${T.text}; }
+.port-sym { font-size:13px; font-weight:600; color:${T.text}; }
 .port-name { font-size:12px; color:${T.subtext}; margin-bottom:9px; }
 .port-row { display:flex; justify-content:space-between; align-items:center; margin-bottom:4px; }
 .port-label { font-size:12px; color:${T.muted}; }
 .port-val { font-size:13px; font-weight:500; color:${T.text}; font-family:'IBM Plex Mono',monospace; }
 .page-header { margin-bottom:20px; }
-.page-title { font-family:'IBM Plex Sans', -apple-system, sans-serif; font-size:20px; font-weight:800; color:${T.text}; letter-spacing:-.03em; margin-bottom:3px; }
+.page-title { font-family:'IBM Plex Sans', -apple-system, sans-serif; font-size:20px; font-weight:600; color:${T.text}; letter-spacing:-.03em; margin-bottom:3px; }
 .page-sub { color:${T.subtext}; font-size:13px; margin-top:3px; }
 .stat-value.green { color:${T.pos}; }
 .stat-value.red   { color:${T.neg}; }
 .module-shell { flex:1; overflow-y:auto; background:${T.bg}; display:flex; flex-direction:column; }
 .module-topbar { background:${T.surface}; border-bottom:1px solid ${T.border}; padding:0 24px; display:flex; align-items:center; height:46px; gap:12px; flex-shrink:0; }
-.module-topbar-title { font-size:13px; font-weight:700; color:${T.text}; }
+.module-topbar-title { font-size:13px; font-weight:600; color:${T.text}; }
 .module-topbar-sub { font-size:12px; color:${T.subtext}; }
 
 :root {
@@ -2523,25 +2588,25 @@ td { padding:9px 13px; font-size:13px; white-space:nowrap; color:${T.text}; }
   display: inline-flex; align-items: center;
   background: rgba(34,197,94,0.15); color: #22c55e;
   padding: 3px 8px; border-radius: 6px;
-  font-size: 11px; font-weight: 700; letter-spacing: .03em;
+  font-size: 11px; font-weight: 600; letter-spacing: .03em;
 }
 .badge-red {
   display: inline-flex; align-items: center;
   background: rgba(239,68,68,0.15); color: #ef4444;
   padding: 3px 8px; border-radius: 6px;
-  font-size: 11px; font-weight: 700; letter-spacing: .03em;
+  font-size: 11px; font-weight: 600; letter-spacing: .03em;
 }
 .badge-yellow {
   display: inline-flex; align-items: center;
   background: rgba(245,158,11,0.15); color: #f59e0b;
   padding: 3px 8px; border-radius: 6px;
-  font-size: 11px; font-weight: 700; letter-spacing: .03em;
+  font-size: 11px; font-weight: 600; letter-spacing: .03em;
 }
 .badge-blue {
   display: inline-flex; align-items: center;
   background: rgba(59,130,246,0.15); color: #3b82f6;
   padding: 3px 8px; border-radius: 6px;
-  font-size: 11px; font-weight: 700; letter-spacing: .03em;
+  font-size: 11px; font-weight: 600; letter-spacing: .03em;
 }
 
 .btn-secondary {
@@ -2714,7 +2779,7 @@ function Sparkline({ data, series, T }) {
                         left, top,
                         background: T.card,
                         border: `1px solid ${tooltipColor}55`,
-                        borderRadius: 7,
+                        borderRadius: 6,
                         padding: "5px 10px",
                         pointerEvents: "none",
                         boxShadow: `0 4px 14px ${T.shadow}`,
@@ -2723,7 +2788,7 @@ function Sparkline({ data, series, T }) {
                         zIndex: 10,
                     }}>
                         <div style={{ fontSize: 11, color: T.muted, fontWeight: 600, letterSpacing: ".05em", textTransform: "uppercase", marginBottom: 1 }}>{tipLabel}</div>
-                        <div style={{ fontSize: 14, fontWeight: 700, fontFamily: "'IBM Plex Mono', monospace", color: tooltipColor }}>
+                        <div style={{ fontSize: 13, fontWeight: 600, fontFamily: "'IBM Plex Mono', monospace", color: tooltipColor }}>
                             {hover.value >= 0 ? "+" : ""}{Math.abs(hover.value).toLocaleString("en-IN", { maximumFractionDigits: 0 })}
                         </div>
                     </div>
@@ -2855,7 +2920,7 @@ function CSVImportModal({ onClose, onImport, T }) {
                             </div>
                             <button className="template-btn" onClick={downloadTemplate}> Download Template</button>
                         </div>
-                        <div style={{ marginTop: 12, padding: 14, background: T.pill, borderRadius: 8, border: `1px solid ${T.border}` }}>
+                        <div style={{ marginTop: 12, padding: 14, background: T.pill, borderRadius: 6, border: `1px solid ${T.border}` }}>
                             <div style={{ fontSize: 11, fontWeight: 600, color: T.subtext, marginBottom: 8, textTransform: "uppercase", letterSpacing: ".08em" }}>Expected columns (any name is fine)</div>
                             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "5px 16px", fontSize: 12 }}>
                                 {[["Ticker", "TATAMOTORS, RELIANCE"], ["Entry Date", "13/03/2018 or 2018-03-13"], ["Buy Qty", "Number of shares"], ["Buy Price", "Price per share"], ["Exit Date", "Leave blank if open"], ["Sell Qty", "Shares sold"], ["Sell Price", "Exit price per share"]].map(([k, v]) => (
@@ -2897,7 +2962,7 @@ function CSVImportModal({ onClose, onImport, T }) {
                                 <tbody>
                                     {preview.map((t, i) => {
                                         const pnl = t.exit_date && t.sell_price ? (t.sell_qty * t.sell_price) - (t.buy_qty * t.buy_price) : null;
-                                        return <tr key={i}><td style={{ color: T.muted }}>{i + 1}</td><td style={{ fontWeight: 700, color: T.text }}>{t.ticker}</td><td>{t.entry_date}</td><td>{t.buy_qty}</td><td>{t.buy_price}</td><td style={{ color: T.subtext }}>{t.exit_date || ""}</td><td>{t.sell_price ? `${t.sell_price}` : ""}</td><td>{pnl !== null ? <span style={{ color: pnl >= 0 ? T.greenText : T.redText }}>{pnl >= 0 ? "+" : ""}{pnl.toFixed(0)}</span> : ""}</td></tr>;
+                                        return <tr key={i}><td style={{ color: T.muted }}>{i + 1}</td><td style={{ fontWeight: 600, color: T.text }}>{t.ticker}</td><td>{t.entry_date}</td><td>{t.buy_qty}</td><td>{t.buy_price}</td><td style={{ color: T.subtext }}>{t.exit_date || ""}</td><td>{t.sell_price ? `${t.sell_price}` : ""}</td><td>{pnl !== null ? <span style={{ color: pnl >= 0 ? T.greenText : T.redText }}>{pnl >= 0 ? "+" : ""}{pnl.toFixed(0)}</span> : ""}</td></tr>;
                                     })}
                                 </tbody>
                             </table>
@@ -2922,7 +2987,7 @@ function CSVImportModal({ onClose, onImport, T }) {
                     <div style={{ textAlign: "center", padding: "20px 0" }}>
                         <div style={{ fontSize: 48, marginBottom: 14 }}></div>
                         <div className="import-result success" style={{ textAlign: "left" }}>
-                            <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 6 }}>Import Complete!</div>
+                            <div style={{ fontWeight: 600, fontSize: 15, marginBottom: 6 }}>Import Complete!</div>
                             <div> {result.success} trades imported successfully</div>
                             {result.failed > 0 && <div style={{ marginTop: 4 }}> {result.failed} trades failed</div>}
                         </div>
@@ -3206,11 +3271,394 @@ function safeNumber(value) {
 }
 
 
+// ── Trade journal context: setups, plan, review and mistakes ────────────────
+// Backed by journal_tags / trade_journal / trade_journal_mistakes (see
+// trade_journal_context.sql). If those tables are missing, load() reports
+// ready:false and every journal-context control stays hidden.
+const JNL_EXIT_REASONS = [
+    ["target", "Hit target"], ["stop", "Stopped out"], ["trailing_stop", "Trailing stop"],
+    ["time_exit", "Time exit"], ["signal_exit", "Signal exit"], ["discretionary", "Discretionary"], ["other", "Other"],
+];
+const JNL_EMPTY_CTX = {
+    setup_id: "", entry_reason: "", planned_stop: "", planned_target: "", conviction: 0,
+    exit_reason: "", execution_rating: 0, review_notes: "", mistake_ids: [],
+};
+
+function jnlHasContext(c) {
+    if (!c) return false;
+    return !!(c.setup_id || (c.entry_reason && c.entry_reason.trim()) || c.planned_stop || c.planned_target || c.conviction ||
+        c.exit_reason || c.execution_rating || (c.review_notes && c.review_notes.trim()) || (c.mistake_ids && c.mistake_ids.length));
+}
+
+function jnlCtxFromEntry(e) {
+    if (!e) return { ...JNL_EMPTY_CTX };
+    return {
+        setup_id: e.setup_id ? String(e.setup_id) : "",
+        entry_reason: e.entry_reason || "",
+        planned_stop: e.planned_stop != null ? String(e.planned_stop) : "",
+        planned_target: e.planned_target != null ? String(e.planned_target) : "",
+        conviction: e.conviction || 0,
+        exit_reason: e.exit_reason || "",
+        execution_rating: e.execution_rating || 0,
+        review_notes: e.review_notes || "",
+        mistake_ids: Array.isArray(e.mistake_ids) ? e.mistake_ids.slice() : [],
+    };
+}
+
+const journalApi = {
+    async _getAll(token, query) {
+        const h = supabase._h(token);
+        const out = [];
+        for (let offset = 0; offset < 50000; offset += 1000) {
+            const res = await fetch(`${SUPABASE_URL}/rest/v1/${query}&limit=1000&offset=${offset}`, { headers: h });
+            if (!res.ok) return null;
+            const page = await res.json();
+            if (!Array.isArray(page)) return null;
+            out.push(...page);
+            if (page.length < 1000) break;
+        }
+        return out;
+    },
+    async load(token) {
+        try {
+            const [tags, entries, links] = await Promise.all([
+                this._getAll(token, "journal_tags?select=*&is_archived=eq.false&order=kind.asc,sort_order.asc,name.asc"),
+                this._getAll(token, "trade_journal?select=*&equity_trade_id=not.is.null&order=id.asc"),
+                this._getAll(token, "trade_journal_mistakes?select=journal_id,tag_id&order=journal_id.asc"),
+            ]);
+            if (!tags || !entries) return { ready: false, tags: [], entries: {} };
+            const byJournal = {};
+            (links || []).forEach(l => { (byJournal[l.journal_id] = byJournal[l.journal_id] || []).push(l.tag_id); });
+            const map = {};
+            entries.forEach(e => { map[e.equity_trade_id] = { ...e, mistake_ids: byJournal[e.id] || [] }; });
+            return { ready: true, tags, entries: map };
+        } catch {
+            return { ready: false, tags: [], entries: {} };
+        }
+    },
+    async seed(token) {
+        try { await fetch(`${SUPABASE_URL}/rest/v1/rpc/journal_seed_default_tags`, { method: "POST", headers: supabase._h(token), body: "{}" }); } catch { /* best effort */ }
+    },
+    async createTag(token, userId, kind, name) {
+        try {
+            const res = await fetch(`${SUPABASE_URL}/rest/v1/journal_tags`, {
+                method: "POST", headers: { ...supabase._h(token), Prefer: "return=representation" },
+                body: JSON.stringify({ user_id: userId, kind, name }),
+            });
+            const rows = await res.json();
+            return res.ok && Array.isArray(rows) && rows[0] ? rows[0] : null;
+        } catch { return null; }
+    },
+    async saveEntry(token, userId, tradeId, ctx) {
+        const h = supabase._h(token);
+        const num = (v) => { const n = parseFloat(v); return Number.isFinite(n) && n > 0 ? n : null; };
+        const body = {
+            user_id: userId,
+            equity_trade_id: tradeId,
+            setup_id: ctx.setup_id ? Number(ctx.setup_id) : null,
+            entry_reason: (ctx.entry_reason || "").trim() || null,
+            planned_stop: num(ctx.planned_stop),
+            planned_target: num(ctx.planned_target),
+            conviction: ctx.conviction || null,
+            exit_reason: ctx.exit_reason || null,
+            execution_rating: ctx.execution_rating || null,
+            review_notes: (ctx.review_notes || "").trim() || null,
+        };
+        try {
+            const res = await fetch(`${SUPABASE_URL}/rest/v1/trade_journal?on_conflict=equity_trade_id`, {
+                method: "POST", headers: { ...h, Prefer: "resolution=merge-duplicates,return=representation" }, body: JSON.stringify(body),
+            });
+            const rows = await res.json();
+            if (!res.ok || !Array.isArray(rows) || !rows[0]) return { ok: false, error: (rows && rows.message) || "save failed" };
+            const jid = rows[0].id;
+            await fetch(`${SUPABASE_URL}/rest/v1/trade_journal_mistakes?journal_id=eq.${jid}`, { method: "DELETE", headers: h });
+            if (ctx.mistake_ids && ctx.mistake_ids.length) {
+                const lr = await fetch(`${SUPABASE_URL}/rest/v1/trade_journal_mistakes`, {
+                    method: "POST", headers: { ...h, Prefer: "return=minimal" },
+                    body: JSON.stringify(ctx.mistake_ids.map(tag_id => ({ journal_id: jid, tag_id }))),
+                });
+                if (!lr.ok) return { ok: false, error: "mistake tags could not be saved" };
+            }
+            return { ok: true };
+        } catch (e) { return { ok: false, error: e.message || "network error" }; }
+    },
+    async clonePlan(token, fromId, toId) {
+        try {
+            await fetch(`${SUPABASE_URL}/rest/v1/rpc/journal_clone_plan`, {
+                method: "POST", headers: supabase._h(token),
+                body: JSON.stringify({ p_from_equity_id: fromId, p_to_equity_id: toId }),
+            });
+        } catch { /* best effort */ }
+    },
+};
+
+// Groups closed trades by setup and by mistake. Pure function (no React).
+function jnlAggregate(closed, journal) {
+    const entries = journal.entries || {};
+    const tagName = new Map((journal.tags || []).map(t => [t.id, t.name]));
+    const setups = new Map(), mistakes = new Map();
+    let tagged = 0;
+    const withM = { n: 0, net: 0 }, clean = { n: 0, net: 0 };
+    const bump = (map, key, name, t, r) => {
+        const g = map.get(key) || { key, name, n: 0, wins: 0, net: 0, gp: 0, gl: 0, rSum: 0, rN: 0 };
+        g.n += 1; g.net += t.pnl;
+        if (t.pnl > 0) { g.wins += 1; g.gp += t.pnl; } else { g.gl += t.pnl; }
+        if (r != null) { g.rSum += r; g.rN += 1; }
+        map.set(key, g);
+    };
+    closed.forEach(t => {
+        const e = entries[t.id];
+        const stop = e ? Number(e.planned_stop) : 0;
+        const qty = Number(t.sell_qty || t.buy_qty) || 0;
+        const risk = stop > 0 && stop < t.buy_price && qty ? (t.buy_price - stop) * qty : null;
+        const r = risk ? t.pnl / risk : null;
+        const sid = e && e.setup_id;
+        if (sid) tagged += 1;
+        bump(setups, sid ? String(sid) : "none", sid ? (tagName.get(sid) || "Removed setup") : "Untagged", t, r);
+        const mids = (e && e.mistake_ids) || [];
+        mids.forEach(id => bump(mistakes, String(id), tagName.get(id) || "Removed tag", t, r));
+        const reviewed = e && (e.exit_reason || e.execution_rating || e.review_notes || mids.length);
+        if (mids.length) { withM.n += 1; withM.net += t.pnl; }
+        else if (reviewed) { clean.n += 1; clean.net += t.pnl; }
+    });
+    const fin = (g) => ({
+        ...g,
+        winRate: g.n ? (g.wins / g.n) * 100 : 0,
+        exp: g.n ? g.net / g.n : 0,
+        avgR: g.rN ? g.rSum / g.rN : null,
+    });
+    const setupRows = [...setups.values()].map(fin).sort((a, b) => ((a.key === "none") - (b.key === "none")) || (b.net - a.net));
+    const mistakeRows = [...mistakes.values()].map(fin).sort((a, b) => a.net - b.net);
+    return { setupRows, mistakeRows, tagged, total: closed.length, withM, clean };
+}
+
+function JnlDots({ value, onChange, T, color }) {
+    return (
+        <div style={{ display: "flex", gap: 6 }}>
+            {[1, 2, 3, 4, 5].map(n => {
+                const on = n <= value;
+                return (
+                    <button key={n} type="button" aria-label={`${n} of 5`} onClick={() => onChange(value === n ? 0 : n)}
+                        style={{
+                            width: 28, height: 28, borderRadius: "50%", cursor: "pointer", fontFamily: "inherit", fontSize: 11, fontWeight: 700,
+                            border: `1px solid ${on ? color : T.border}`, background: on ? color : "transparent", color: on ? "#fff" : T.muted,
+                        }}>{n}</button>
+                );
+            })}
+        </div>
+    );
+}
+
+// Plan (buy tab) and review (sell tab) fields shown inside the trade modal.
+function TradeContextFields({ T, journal, tab, form, ctx, setCtx, inputStyle, labelStyle, accent }) {
+    const [open, setOpen] = useState(true);
+    const [adding, setAdding] = useState(null);
+    const [newName, setNewName] = useState("");
+    const isBuy = tab === "buy";
+    const setups = journal.tags.filter(t => t.kind === "setup");
+    const mistakes = journal.tags.filter(t => t.kind === "mistake");
+    const upd = (k, v) => setCtx(c => ({ ...c, [k]: v }));
+
+    const entry = parseFloat(form.buy_price), stop = parseFloat(ctx.planned_stop), target = parseFloat(ctx.planned_target);
+    const qty = parseFloat(isBuy ? form.buy_qty : (form.sell_qty || form.buy_qty));
+    const stopBad = stop > 0 && entry > 0 && stop >= entry;
+    const perShare = stop > 0 && entry > 0 && stop < entry ? entry - stop : null;
+    const risk = perShare && qty > 0 ? perShare * qty : null;
+    const rr = perShare && target > entry ? (target - entry) / perShare : null;
+    const sellPx = parseFloat(form.sell_price);
+    const rMult = !isBuy && perShare && sellPx > 0 ? (sellPx - entry) / perShare : null;
+    const fmtInr = (v) => RUPEE + Math.round(v).toLocaleString("en-IN");
+
+    const commitTag = async () => {
+        const name = newName.trim();
+        if (!name || !adding) return;
+        const row = await journal.createTag(adding, name);
+        if (row) {
+            if (adding === "setup") upd("setup_id", String(row.id));
+            else setCtx(c => (c.mistake_ids.includes(row.id) ? c : { ...c, mistake_ids: [...c.mistake_ids, row.id] }));
+        }
+        setAdding(null); setNewName("");
+    };
+    const chip = (on, color) => ({
+        padding: "5px 11px", borderRadius: 999, fontSize: 12, fontWeight: 600, fontFamily: "inherit", cursor: "pointer",
+        border: `1px solid ${on ? color : T.border}`, background: on ? color + "22" : "transparent", color: on ? color : T.subtext,
+    });
+    const addRow = (kind) => adding === kind && (
+        <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+            <input autoFocus value={newName} onChange={e => setNewName(e.target.value)} placeholder={kind === "setup" ? "New setup name" : "New mistake name"}
+                onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); commitTag(); } else if (e.key === "Escape") { setAdding(null); setNewName(""); } }}
+                style={{ ...inputStyle, flex: 1 }} maxLength={60} />
+            <button type="button" onClick={commitTag} style={{ ...chip(true, accent), padding: "0 14px" }}>Add</button>
+        </div>
+    );
+    const note = (txt, color) => <div style={{ marginTop: 8, fontSize: 12, color: color || T.subtext, lineHeight: 1.5 }}>{txt}</div>;
+
+    return (
+        <div style={{ marginTop: 16, paddingTop: 14, borderTop: `1px solid ${T.border}` }}>
+            <button type="button" onClick={() => setOpen(o => !o)} style={{
+                display: "flex", width: "100%", justifyContent: "space-between", alignItems: "center", background: "transparent", border: "none",
+                padding: 0, cursor: "pointer", fontFamily: "inherit", color: T.text, marginBottom: open ? 12 : 0,
+            }}>
+                <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: ".12em", textTransform: "uppercase", color: T.muted }}>{isBuy ? "Trade plan" : "Trade review"}</span>
+                <span style={{ fontSize: 11, color: T.muted }}>{open ? "Hide" : "Show"}</span>
+            </button>
+            {open && (<>
+                <div style={{ marginBottom: 12 }}>
+                    <label style={labelStyle}>Setup</label>
+                    <select value={ctx.setup_id} style={inputStyle}
+                        onChange={e => { if (e.target.value === "__new") { setAdding("setup"); } else upd("setup_id", e.target.value); }}>
+                        <option value="">No setup</option>
+                        {setups.map(s => <option key={s.id} value={String(s.id)}>{s.name}</option>)}
+                        <option value="__new">+ New setup...</option>
+                    </select>
+                    {addRow("setup")}
+                </div>
+
+                {isBuy && (
+                    <div style={{ marginBottom: 12 }}>
+                        <label style={labelStyle}>Why this trade?</label>
+                        <textarea rows={2} value={ctx.entry_reason} onChange={e => upd("entry_reason", e.target.value)}
+                            placeholder="Trigger, level, what you saw" style={{ ...inputStyle, resize: "vertical", lineHeight: 1.45 }} />
+                    </div>
+                )}
+
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 4 }}>
+                    <div>
+                        <label style={labelStyle}>Planned stop ({RUPEE})</label>
+                        <input type="number" step="0.01" value={ctx.planned_stop} onChange={e => upd("planned_stop", e.target.value)} placeholder="Stop price"
+                            style={{ ...inputStyle, borderColor: stopBad ? T.negText : inputStyle.borderColor }} />
+                    </div>
+                    {isBuy && (
+                        <div>
+                            <label style={labelStyle}>Target ({RUPEE})</label>
+                            <input type="number" step="0.01" value={ctx.planned_target} onChange={e => upd("planned_target", e.target.value)} placeholder="Target price" style={inputStyle} />
+                        </div>
+                    )}
+                </div>
+                {stopBad && note("The stop should be below your buy price.", T.negText)}
+                {isBuy && risk && note(`Risk ${fmtInr(risk)} (${((perShare / entry) * 100).toFixed(1)}% below entry)${rr ? ` | reward to risk ${rr.toFixed(1)} : 1` : ""}`)}
+
+                {isBuy && (
+                    <div style={{ marginTop: 14 }}>
+                        <label style={labelStyle}>Conviction</label>
+                        <JnlDots value={ctx.conviction} onChange={v => upd("conviction", v)} T={T} color={accent} />
+                    </div>
+                )}
+
+                {!isBuy && (<>
+                    {rMult != null && note(`Result in R: ${rMult >= 0 ? "+" : ""}${rMult.toFixed(2)}R against your planned stop`, rMult >= 0 ? T.posText : T.negText)}
+                    <div style={{ marginTop: 14 }}>
+                        <label style={labelStyle}>How did it end?</label>
+                        <select value={ctx.exit_reason} onChange={e => upd("exit_reason", e.target.value)} style={inputStyle}>
+                            <option value="">Not set</option>
+                            {JNL_EXIT_REASONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                        </select>
+                    </div>
+                    <div style={{ marginTop: 14 }}>
+                        <label style={labelStyle}>Mistakes</label>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                            {mistakes.map(m => {
+                                const on = ctx.mistake_ids.includes(m.id);
+                                return (
+                                    <button key={m.id} type="button" style={chip(on, T.negText)}
+                                        onClick={() => setCtx(c => ({ ...c, mistake_ids: on ? c.mistake_ids.filter(x => x !== m.id) : [...c.mistake_ids, m.id] }))}>{m.name}</button>
+                                );
+                            })}
+                            <button type="button" style={chip(false, T.subtext)} onClick={() => setAdding("mistake")}>+ New</button>
+                        </div>
+                        {addRow("mistake")}
+                    </div>
+                    <div style={{ marginTop: 14 }}>
+                        <label style={labelStyle}>Did you follow your plan?</label>
+                        <JnlDots value={ctx.execution_rating} onChange={v => upd("execution_rating", v)} T={T} color={accent} />
+                    </div>
+                    <div style={{ marginTop: 14 }}>
+                        <label style={labelStyle}>Review notes</label>
+                        <textarea rows={3} value={ctx.review_notes} onChange={e => upd("review_notes", e.target.value)}
+                            placeholder="What worked, what to do differently" style={{ ...inputStyle, resize: "vertical", lineHeight: 1.45 }} />
+                    </div>
+                </>)}
+            </>)}
+        </div>
+    );
+}
+
+// Analytics: which setups pay, and what mistakes cost.
+function AnSetupMistakes({ T, closed, journal, twoCol }) {
+    const agg = useMemo(() => (journal && journal.ready ? jnlAggregate(closed, journal) : null), [closed, journal && journal.entries, journal && journal.tags]);
+    if (!agg) return null;
+    const colsS = "1.6fr .6fr .7fr 1fr 1fr .7fr";
+    const colsM = "1.6fr .6fr 1fr 1fr";
+    const th = { fontSize: 11, fontWeight: 600, letterSpacing: ".1em", textTransform: "uppercase", color: T.muted };
+    const num = { textAlign: "right", fontFamily: AN_MONO, fontSize: 12, color: T.subtext };
+    const tone = (v) => (v >= 0 ? T.pos : T.neg);
+    const hasSetups = agg.tagged > 0;
+    const hasMistakes = agg.mistakeRows.length > 0;
+    const diff = agg.withM.n && agg.clean.n ? (agg.withM.net / agg.withM.n) - (agg.clean.net / agg.clean.n) : null;
+    return (
+        <div style={twoCol}>
+            <AnPanel T={T} title="Setup performance" subtitle={`${agg.tagged} of ${agg.total} closed trades have a setup. Tag the rest when you edit a trade.`}>
+                {!hasSetups ? (
+                    <div style={{ padding: "22px 0", textAlign: "center", color: T.muted, fontSize: 13 }}>Choose a setup when you record or edit a trade to see which ones make money.</div>
+                ) : (
+                    <div style={{ overflowX: "auto" }}>
+                        <div style={{ minWidth: 470 }}>
+                            <div style={{ display: "grid", gridTemplateColumns: colsS, gap: 10, paddingBottom: 8, borderBottom: `1px solid ${T.border}` }}>
+                                <div style={th}>Setup</div><div style={{ ...th, textAlign: "right" }}>Trades</div><div style={{ ...th, textAlign: "right" }}>Win</div>
+                                <div style={{ ...th, textAlign: "right" }}>Net P&amp;L</div><div style={{ ...th, textAlign: "right" }}>Per trade</div><div style={{ ...th, textAlign: "right" }}>Avg R</div>
+                            </div>
+                            {agg.setupRows.map(g => (
+                                <div key={g.key} style={{ display: "grid", gridTemplateColumns: colsS, gap: 10, alignItems: "center", padding: "11px 0", borderBottom: `1px solid ${T.borderSubtle}` }}>
+                                    <div style={{ fontSize: 12, fontWeight: 600, color: g.key === "none" ? T.muted : T.text, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{g.name}</div>
+                                    <div style={num}>{g.n}</div>
+                                    <div style={num}>{g.winRate.toFixed(0)}%</div>
+                                    <div style={{ ...num, fontWeight: 600, color: tone(g.net) }}>{anCompact(g.net, true)}</div>
+                                    <div style={{ ...num, color: tone(g.exp) }}>{anCompact(g.exp, true)}</div>
+                                    <div style={num}>{g.avgR != null ? `${g.avgR >= 0 ? "+" : ""}${g.avgR.toFixed(2)}R` : "--"}</div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                )}
+            </AnPanel>
+            <AnPanel T={T} title="What mistakes cost" subtitle="Net result and total losses on trades carrying each mistake tag.">
+                {!hasMistakes ? (
+                    <div style={{ padding: "22px 0", textAlign: "center", color: T.muted, fontSize: 13 }}>Tag mistakes in the review step when you close a trade to see their cost.</div>
+                ) : (<>
+                    <div style={{ overflowX: "auto" }}>
+                        <div style={{ minWidth: 360 }}>
+                            <div style={{ display: "grid", gridTemplateColumns: colsM, gap: 10, paddingBottom: 8, borderBottom: `1px solid ${T.border}` }}>
+                                <div style={th}>Mistake</div><div style={{ ...th, textAlign: "right" }}>Trades</div>
+                                <div style={{ ...th, textAlign: "right" }}>Net P&amp;L</div><div style={{ ...th, textAlign: "right" }}>Losses</div>
+                            </div>
+                            {agg.mistakeRows.map(g => (
+                                <div key={g.key} style={{ display: "grid", gridTemplateColumns: colsM, gap: 10, alignItems: "center", padding: "11px 0", borderBottom: `1px solid ${T.borderSubtle}` }}>
+                                    <div style={{ fontSize: 12, fontWeight: 600, color: T.text, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{g.name}</div>
+                                    <div style={num}>{g.n}</div>
+                                    <div style={{ ...num, fontWeight: 600, color: tone(g.net) }}>{anCompact(g.net, true)}</div>
+                                    <div style={{ ...num, color: T.neg }}>{g.gl < 0 ? anCompact(g.gl) : "--"}</div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                    {diff != null && (
+                        <div style={{ marginTop: 12, fontSize: 12, color: T.subtext, lineHeight: 1.6 }}>
+                            Reviewed trades with a mistake average <b style={{ fontFamily: AN_MONO, color: tone(agg.withM.net / agg.withM.n) }}>{anCompact(agg.withM.net / agg.withM.n, true)}</b> per
+                            trade, against <b style={{ fontFamily: AN_MONO, color: tone(agg.clean.net / agg.clean.n) }}>{anCompact(agg.clean.net / agg.clean.n, true)}</b> without one.
+                        </div>
+                    )}
+                </>)}
+            </AnPanel>
+        </div>
+    );
+}
+
 //  TRADE MODAL 
-function TradeModal({ trade, onClose, onSave, T }) {
+function TradeModal({ trade, journal, onClose, onSave, T }) {
     const [form, setForm] = useState(trade || { ticker: "", entry_date: "", buy_qty: "", buy_price: "", exit_date: "", sell_qty: "", sell_price: "" });
     const [autofilling, setAutofilling] = useState(null); // "buy" | "sell" | null
     const [sellQtyErr, setSellQtyErr] = useState("");
+    const [ctx, setCtx] = useState(() => ({ ...JNL_EMPTY_CTX, ...((journal && journal.entryCtx) || {}) }));
     const set = k => e => setForm(f => ({ ...f, [k]: e.target.value }));
 
     // Validate sell qty on change
@@ -3386,10 +3834,10 @@ function TradeModal({ trade, onClose, onSave, T }) {
 
     return (
         <div className="modal-overlay" onClick={e => e.target === e.currentTarget && onClose()}>
-            <div className="modal" style={{ padding: 0, overflow: "hidden", borderRadius: 10, minWidth: 420, maxWidth: 460 }}>
+            <div className="modal" style={{ padding: 0, overflow: "hidden", borderRadius: 10, minWidth: 420, maxWidth: 460, maxHeight: "92vh", display: "flex", flexDirection: "column" }}>
 
                 {/*  TAB SWITCHER  */}
-                <div style={{ display: "flex", borderBottom: `1px solid ${T.border}` }}>
+                <div style={{ display: "flex", borderBottom: `1px solid ${T.border}`, flexShrink: 0 }}>
                     {[["buy", " Buy"], ["sell", " Sell"]].map(([tab, label]) => {
                         const isActive = tradeTab === tab;
                         const color = tab === "buy" ? buyColor : sellColor;
@@ -3400,7 +3848,7 @@ function TradeModal({ trade, onClose, onSave, T }) {
                             <button key={tab} onClick={() => !disabled && setTradeTab(tab)} style={{
                                 flex: 1, padding: "14px 0", border: "none",
                                 cursor: disabled ? "not-allowed" : "pointer",
-                                fontFamily: "inherit", fontSize: 14, fontWeight: 700, letterSpacing: ".02em",
+                                fontFamily: "inherit", fontSize: 13, fontWeight: 600, letterSpacing: ".02em",
                                 background: isActive ? glow : T.surface,
                                 color: disabled ? T.border : (isActive ? color : T.muted),
                                 borderBottom: isActive ? `2.5px solid ${color}` : "2.5px solid transparent",
@@ -3411,11 +3859,11 @@ function TradeModal({ trade, onClose, onSave, T }) {
                     })}
                     <button onClick={onClose} style={{
                         padding: "0 16px", border: "none", background: "transparent",
-                        color: T.muted, cursor: "pointer", fontSize: 18, fontFamily: "inherit",
+                        color: T.muted, cursor: "pointer", fontSize: 20, fontFamily: "inherit",
                     }}>x</button>
                 </div>
 
-                <div style={{ padding: "20px 22px 22px" }}>
+                <div style={{ padding: "20px 22px 22px", overflowY: "auto", minHeight: 0 }}>
 
                     {/*  TICKER + DATE (shared top row)  */}
                     <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 14 }}>
@@ -3428,7 +3876,7 @@ function TradeModal({ trade, onClose, onSave, T }) {
                                 onFocus={() => { if (tickerSuggs.length > 0) setShowTickerSuggs(true); }}
                                 placeholder="e.g. TATAMOTORS"
                                 autoComplete="off"
-                                style={{ ...inputStyle, textTransform: "uppercase", fontWeight: 700 }}
+                                style={{ ...inputStyle, textTransform: "uppercase", fontWeight: 600 }}
                             />
                             {TickerDropdown}
                         </div>
@@ -3454,7 +3902,7 @@ function TradeModal({ trade, onClose, onSave, T }) {
                                     <span>Buy Price ()</span>
                                     {form.ticker && form.entry_date && (
                                         <button type="button" onClick={() => autofillPrice("buy")} disabled={autofilling === "buy"} style={{
-                                            fontSize: 10, padding: "1px 7px", borderRadius: 4,
+                                            fontSize: 11, padding: "1px 7px", borderRadius: 6,
                                             border: `1px solid ${buyBorder}`, background: buyGlow,
                                             color: buyColor, cursor: "pointer", fontFamily: "inherit", fontWeight: 600,
                                         }}>{autofilling === "buy" ? "" : ""}</button>
@@ -3464,9 +3912,9 @@ function TradeModal({ trade, onClose, onSave, T }) {
                             </div>
                         </div>
                         {tradeAmt > 0 && (
-                            <div style={{ padding: "10px 14px", borderRadius: 7, background: buyGlow, border: `1px solid ${buyBorder}`, marginBottom: 4, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                            <div style={{ padding: "10px 14px", borderRadius: 6, background: buyGlow, border: `1px solid ${buyBorder}`, marginBottom: 4, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                                 <span style={{ fontSize: 12, color: T.subtext }}>Total Buy Amount</span>
-                                <span style={{ fontWeight: 700, fontSize: 15, color: buyColor, fontVariantNumeric: "tabular-nums" }}>{tradeAmt.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
+                                <span style={{ fontWeight: 600, fontSize: 15, color: buyColor, fontVariantNumeric: "tabular-nums" }}>{tradeAmt.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
                             </div>
                         )}
                     </>)}
@@ -3490,7 +3938,7 @@ function TradeModal({ trade, onClose, onSave, T }) {
                                     <span>Sell Price ()</span>
                                     {form.ticker && form.exit_date && (
                                         <button type="button" onClick={() => autofillPrice("sell")} disabled={autofilling === "sell"} style={{
-                                            fontSize: 10, padding: "1px 7px", borderRadius: 4,
+                                            fontSize: 11, padding: "1px 7px", borderRadius: 6,
                                             border: `1px solid ${sellBorder}`, background: sellGlow,
                                             color: sellColor, cursor: "pointer", fontFamily: "inherit", fontWeight: 600,
                                         }}>{autofilling === "sell" ? "" : " "}</button>
@@ -3514,13 +3962,13 @@ function TradeModal({ trade, onClose, onSave, T }) {
                         {/* P&L preview */}
                         {pnl !== null && (
                             <div style={{
-                                padding: "10px 14px", borderRadius: 7, marginBottom: 10,
+                                padding: "10px 14px", borderRadius: 6, marginBottom: 10,
                                 background: pnl >= 0 ? buyGlow : sellGlow,
                                 border: `1px solid ${pnl >= 0 ? buyBorder : sellBorder}`,
                                 display: "flex", justifyContent: "space-between", alignItems: "center"
                             }}>
                                 <span style={{ fontSize: 12, color: T.subtext }}>P&amp;L Preview</span>
-                                <span style={{ fontWeight: 700, fontSize: 16, color: pnl >= 0 ? buyColor : sellColor, fontVariantNumeric: "tabular-nums" }}>
+                                <span style={{ fontWeight: 600, fontSize: 16, color: pnl >= 0 ? buyColor : sellColor, fontVariantNumeric: "tabular-nums" }}>
                                     {pnl >= 0 ? "+" : ""}{pnl.toFixed(2)}
                                 </span>
                             </div>
@@ -3540,22 +3988,31 @@ function TradeModal({ trade, onClose, onSave, T }) {
                         )}
                     </>)}
 
+                    {journal && journal.ready && (
+
+                        <TradeContextFields T={T} journal={journal} tab={tradeTab} form={form} ctx={ctx} setCtx={setCtx}
+
+                            inputStyle={inputStyle} labelStyle={labelStyle} accent={activeColor} />
+
+                    )}
+
+
                     {/*  ACTION BUTTONS  */}
                     <div style={{ display: "flex", gap: 10, marginTop: 18 }}>
                         <button onClick={onClose} style={{
                             flex: "0 0 80px", padding: "10px 0", background: "transparent",
-                            border: `1px solid ${T.border}`, borderRadius: 7,
+                            border: `1px solid ${T.border}`, borderRadius: 6,
                             color: T.subtext, cursor: "pointer", fontSize: 13, fontFamily: "inherit", transition: ".15s",
                         }}>Cancel</button>
                         <button
-                            onClick={() => !sellQtyErr && onSave({ ...form, _tab: tradeTab })}
+                            onClick={() => !sellQtyErr && onSave({ ...form, _tab: tradeTab, _ctx: ctx })}
                             disabled={isSell && !!sellQtyErr}
                             style={{
                                 flex: 1, padding: "10px 0",
                                 background: (isSell && sellQtyErr) ? T.muted : activeColor,
-                                border: "none", borderRadius: 7, color: "#fff",
+                                border: "none", borderRadius: 6, color: "#fff",
                                 cursor: (isSell && sellQtyErr) ? "not-allowed" : "pointer",
-                                fontSize: 14, fontWeight: 700,
+                                fontSize: 13, fontWeight: 600,
                                 fontFamily: "inherit", letterSpacing: ".02em", transition: ".15s",
                                 boxShadow: (isSell && sellQtyErr) ? "none" : `0 2px 10px ${activeGlow}`,
                                 opacity: (isSell && sellQtyErr) ? 0.5 : 1,
@@ -3598,17 +4055,25 @@ function HeroMobileCarousel({ cards, T }) {
 
     if (!cards.length) return null;
 
+    const cardStep = (el) => {
+        const card = el && el.firstElementChild;
+        if (!card) return el ? el.clientWidth : 0;
+        const gap = parseFloat(window.getComputedStyle(el).columnGap) || 0;
+        return card.offsetWidth + gap;
+    };
+
     const handleScroll = () => {
         const el = trackRef.current;
-        if (!el || !el.clientWidth) return;
-        const idx = Math.round(el.scrollLeft / el.clientWidth);
+        const step = cardStep(el);
+        if (!el || !step) return;
+        const idx = Math.round(el.scrollLeft / step);
         setActive(Math.max(0, Math.min(cards.length - 1, idx)));
     };
 
     const goTo = (i) => {
         const el = trackRef.current;
         if (!el) return;
-        el.scrollTo({ left: i * el.clientWidth, behavior: "smooth" });
+        el.scrollTo({ left: i * cardStep(el), behavior: "smooth" });
     };
 
     return (
@@ -3678,10 +4143,10 @@ function JournalHero({ T, kicker, title, subtitle, metrics = [], mobileMetrics =
                 <div className="journal-hero-aside">
                     <div>
                         <div className="journal-chip-label" style={{ marginBottom: 10 }}>{asideTitle}</div>
-                        <div style={{ fontSize: 30, fontWeight: 800, lineHeight: 1, letterSpacing: "-.05em", color: asideColor, fontFamily: "'IBM Plex Mono', monospace", marginBottom: 12 }}>
+                        <div style={{ fontSize: 28, fontWeight: 600, lineHeight: 1, letterSpacing: "-.05em", color: asideColor, fontFamily: "'IBM Plex Mono', monospace", marginBottom: 12 }}>
                             {asideValue}
                         </div>
-                        <div style={{ fontSize: 12.5, lineHeight: 1.7, color: T.subtext }}>{asideBody}</div>
+                        <div style={{ fontSize: 12, lineHeight: 1.7, color: T.subtext }}>{asideBody}</div>
                     </div>
                 </div>
             )}
@@ -4460,7 +4925,7 @@ function Trades({ trades, tradeRows, onAdd, onEdit, onDelete, onImportCSV, T }) 
                             {filtered.map((t, i) => (
                                 <tr key={t.id}>
                                     <td className="td-mono" style={{ color: T.muted }}>{i + 1}</td>
-                                    <td style={{ fontWeight: 700 }}>{t.ticker}</td>
+                                    <td style={{ fontWeight: 600 }}>{t.ticker}</td>
                                     <td className="td-mono" style={{ color: T.subtext }}>{t.entry_date}</td>
                                     <td className="td-mono">{t.buy_qty}</td>
                                     <td className="td-mono">{t.buy_price}</td>
@@ -4519,7 +4984,11 @@ function anTicks(min, max, n) {
     const step = (norm < 1.5 ? 1 : norm < 3 ? 2 : norm < 7 ? 5 : 10) * mag;
     const start = Math.floor(min / step) * step;
     const out = [];
-    for (let v = start; v <= max + step * 0.001; v += step) out.push(Math.abs(v) < step * 1e-6 ? 0 : v);
+    // keep adding ticks until one reaches/exceeds max, so the axis always covers the data
+    for (let i = 0, v = start; i < 200; i++, v = start + step * i) {
+        out.push(Math.abs(v) < step * 1e-6 ? 0 : v);
+        if (v >= max - step * 1e-6) break;
+    }
     return out;
 }
 function anMonthLabel(key, withYear) {
@@ -4551,11 +5020,11 @@ function useElWidth(ref, fallback) {
 
 function AnPanel({ T, title, subtitle, right, children, style }) {
     return (
-        <section style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 22, padding: "20px 22px 22px", boxShadow: T.shadowMd, minWidth: 0, ...style }}>
+        <section className="an-panel" style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 22, padding: "20px 22px 22px", boxShadow: T.shadowMd, minWidth: 0, ...style }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 14, flexWrap: "wrap", marginBottom: 16 }}>
                 <div style={{ minWidth: 0 }}>
-                    <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: ".14em", textTransform: "uppercase", color: T.muted }}>{title}</div>
-                    {subtitle ? <div style={{ fontSize: 12.5, color: T.subtext, marginTop: 5, lineHeight: 1.5 }}>{subtitle}</div> : null}
+                    <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: ".14em", textTransform: "uppercase", color: T.muted }}>{title}</div>
+                    {subtitle ? <div style={{ fontSize: 12, color: T.subtext, marginTop: 5, lineHeight: 1.5 }}>{subtitle}</div> : null}
                 </div>
                 {right ? <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>{right}</div> : null}
             </div>
@@ -4571,7 +5040,7 @@ function AnSeg({ T, options, value, onChange }) {
                 const on = o.k === value;
                 return (
                     <button key={o.k} onClick={() => onChange(o.k)} style={{
-                        border: "none", cursor: "pointer", fontFamily: "inherit", fontSize: 11.5, fontWeight: 700,
+                        border: "none", cursor: "pointer", fontFamily: "inherit", fontSize: 11, fontWeight: 600,
                         padding: "6px 12px", borderRadius: 999, transition: "all .15s ease",
                         background: on ? T.card : "transparent", color: on ? T.text : T.subtext,
                         boxShadow: on ? T.shadowSm : "none",
@@ -4587,9 +5056,9 @@ function AnKpi({ T, label, value, sub, tone }) {
     const strip = tone === "pos" ? T.green : tone === "neg" ? T.red : tone === "gold" ? T.gold : T.borderStrong;
     return (
         <div style={{ position: "relative", overflow: "hidden", background: T.card, border: `1px solid ${T.border}`, borderRadius: 18, padding: "16px 18px 15px 20px", boxShadow: T.shadowSm, minWidth: 0 }}>
-            <div style={{ position: "absolute", left: 0, top: 14, bottom: 14, width: 3, borderRadius: 3, background: strip }} />
-            <div style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: ".13em", textTransform: "uppercase", color: T.muted, marginBottom: 9 }}>{label}</div>
-            <div style={{ fontFamily: AN_MONO, fontSize: 21, fontWeight: 800, letterSpacing: "-.03em", color, lineHeight: 1.1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{value}</div>
+            <div style={{ position: "absolute", left: 0, top: 14, bottom: 14, width: 3, borderRadius: 6, background: strip }} />
+            <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: ".13em", textTransform: "uppercase", color: T.muted, marginBottom: 9 }}>{label}</div>
+            <div style={{ fontFamily: AN_MONO, fontSize: 20, fontWeight: 600, letterSpacing: "-.03em", color, lineHeight: 1.1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{value}</div>
             {sub ? <div style={{ fontSize: 12, color: T.subtext, marginTop: 7, lineHeight: 1.45 }}>{sub}</div> : null}
         </div>
     );
@@ -4602,7 +5071,7 @@ function AnTooltip({ T, left, top, width, children }) {
     return (
         <div style={{
             position: "absolute", left: x, top: Math.max(top, 4), width: tw, pointerEvents: "none", zIndex: 6,
-            background: T.chromeBg, color: T.chromeText, border: `1px solid ${T.chromeBorder}`, borderRadius: 12,
+            background: T.chromeBg, color: T.chromeText, border: `1px solid ${T.chromeBorder}`, borderRadius: 10,
             padding: "10px 12px", fontSize: 12, lineHeight: 1.55, boxShadow: T.shadowLg,
         }}>{children}</div>
     );
@@ -4611,7 +5080,7 @@ function AnTipRow({ T, k, v, color }) {
     return (
         <div style={{ display: "flex", justifyContent: "space-between", gap: 10 }}>
             <span style={{ color: T.chromeTextMuted }}>{k}</span>
-            <span style={{ fontFamily: AN_MONO, fontWeight: 700, color: color || T.chromeText }}>{v}</span>
+            <span style={{ fontFamily: AN_MONO, fontWeight: 600, color: color || T.chromeText }}>{v}</span>
         </div>
     );
 }
@@ -4710,7 +5179,7 @@ function AnEquityChart({ pts, T }) {
             </svg>
             {hp && (
                 <AnTooltip T={T} left={X(hp.t)} top={Y1(hp.cum) - 70} width={w}>
-                    <div style={{ fontWeight: 800, marginBottom: 4 }}>{anDateLabel(hp.date)}</div>
+                    <div style={{ fontWeight: 600, marginBottom: 4 }}>{anDateLabel(hp.date)}</div>
                     <AnTipRow T={T} k="Cumulative" v={anFull(hp.cum, true)} color={hp.cum >= 0 ? "#34d399" : "#fb7185"} />
                     <AnTipRow T={T} k="That day" v={anFull(hp.day, true)} color={hp.day >= 0 ? "#34d399" : "#fb7185"} />
                     <AnTipRow T={T} k="Drawdown" v={hp.dd < 0 ? anFull(hp.dd) : "At peak"} />
@@ -4778,7 +5247,7 @@ function AnMonthlyChart({ months, T }) {
                     </svg>
                     {hi != null && months[hi] && (
                         <AnTooltip T={T} left={padL + slot * hi + slot / 2} top={Math.min(Y(months[hi].pnl), zeroY) - 78} width={svgW}>
-                            <div style={{ fontWeight: 800, marginBottom: 4 }}>{anMonthLabel(months[hi].key, false)} {months[hi].key.slice(0, 4)}</div>
+                            <div style={{ fontWeight: 600, marginBottom: 4 }}>{anMonthLabel(months[hi].key, false)} {months[hi].key.slice(0, 4)}</div>
                             <AnTipRow T={T} k="Net P&L" v={anFull(months[hi].pnl, true)} color={months[hi].pnl >= 0 ? "#34d399" : "#fb7185"} />
                             <AnTipRow T={T} k="Trades" v={months[hi].n} />
                             <AnTipRow T={T} k="Win rate" v={`${Math.round((months[hi].wins / months[hi].n) * 100)}%`} />
@@ -4805,8 +5274,8 @@ function AnHeatmap({ months, T }) {
         const base = v >= 0 ? T.green : T.red;
         return { background: anAlpha(base, a), color: a > 0.52 ? "#fff" : (v >= 0 ? T.pos : T.neg) };
     };
-    const cellBase = { height: 38, borderRadius: 9, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: AN_MONO, fontSize: 11, fontWeight: 700, letterSpacing: "-.02em" };
-    const head = { fontSize: 10, fontWeight: 800, letterSpacing: ".1em", color: T.muted, textTransform: "uppercase", textAlign: "center" };
+    const cellBase = { height: 38, borderRadius: 10, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: AN_MONO, fontSize: 11, fontWeight: 600, letterSpacing: "-.02em" };
+    const head = { fontSize: 11, fontWeight: 600, letterSpacing: ".1em", color: T.muted, textTransform: "uppercase", textAlign: "center" };
     return (
         <div style={{ overflowX: "auto", WebkitOverflowScrolling: "touch", paddingBottom: 4 }}>
             <div style={{ minWidth: 900, display: "grid", gridTemplateColumns: cols, gap: 5, alignItems: "center" }}>
@@ -4817,20 +5286,20 @@ function AnHeatmap({ months, T }) {
                     const total = Object.values(grid[y] || {}).reduce((s, m) => s + m.pnl, 0);
                     return (
                         <Fragment key={y}>
-                            <div style={{ fontFamily: AN_MONO, fontSize: 12, fontWeight: 800, color: T.subtext }}>{y}</div>
+                            <div style={{ fontFamily: AN_MONO, fontSize: 12, fontWeight: 600, color: T.subtext }}>{y}</div>
                             {AN_MON.map((_, i) => {
                                 const m = grid[y] && grid[y][i];
                                 return m
                                     ? <div key={i} title={`${AN_MON[i]} ${y}: ${anFull(m.pnl, true)} | ${m.n} trades`} style={{ ...cellBase, ...cellStyle(m.pnl) }}>{anCompact(m.pnl)}</div>
                                     : <div key={i} style={{ ...cellBase, background: T.mutedFill, color: T.muted, fontWeight: 500 }}>{"\u00B7"}</div>;
                             })}
-                            <div style={{ ...cellBase, background: "transparent", border: `1px solid ${T.border}`, color: total >= 0 ? T.pos : T.neg, fontSize: 11.5 }}>{anCompact(total, true)}</div>
+                            <div style={{ ...cellBase, background: "transparent", border: `1px solid ${T.border}`, color: total >= 0 ? T.pos : T.neg, fontSize: 11 }}>{anCompact(total, true)}</div>
                         </Fragment>
                     );
                 })}
-                <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: ".1em", color: T.muted, textTransform: "uppercase" }}>All</div>
+                <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: ".1em", color: T.muted, textTransform: "uppercase" }}>All</div>
                 {colTotals.map((v, i) => (
-                    <div key={i} style={{ ...cellBase, height: 32, background: "transparent", border: `1px dashed ${T.borderStrong}`, color: v >= 0 ? T.pos : T.neg, fontSize: 10.5 }}>{anCompact(v, true)}</div>
+                    <div key={i} style={{ ...cellBase, height: 32, background: "transparent", border: `1px dashed ${T.borderStrong}`, color: v >= 0 ? T.pos : T.neg, fontSize: 11 }}>{anCompact(v, true)}</div>
                 ))}
                 <div />
             </div>
@@ -4856,14 +5325,14 @@ function AnTradeList({ T, rows, tone, emptyText }) {
                 const ret = t.buyAmt ? (t.pnl / t.buyAmt) * 100 : null;
                 return (
                     <div key={`${t.id || t.ticker}-${i}`} style={{ display: "flex", alignItems: "center", gap: 12, padding: "11px 0", borderTop: i ? `1px solid ${T.borderSubtle}` : "none" }}>
-                        <div style={{ width: 26, height: 26, flexShrink: 0, borderRadius: 8, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: AN_MONO, fontSize: 11, fontWeight: 800, background: tone === "pos" ? T.posFill : T.negFill, color: tone === "pos" ? T.pos : T.neg }}>{i + 1}</div>
+                        <div style={{ width: 26, height: 26, flexShrink: 0, borderRadius: 6, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: AN_MONO, fontSize: 11, fontWeight: 600, background: tone === "pos" ? T.posFill : T.negFill, color: tone === "pos" ? T.pos : T.neg }}>{i + 1}</div>
                         <div style={{ flex: 1, minWidth: 0 }}>
-                            <div style={{ fontWeight: 800, fontSize: 13.5, color: T.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{t.ticker}</div>
-                            <div style={{ fontSize: 11.5, color: T.muted, fontFamily: AN_MONO }}>{anDateLabel(t.entry_date)} {"\u2192"} {anDateLabel(t.exit_date)} {"\u00B7"} {t.days}d</div>
+                            <div style={{ fontWeight: 600, fontSize: 13, color: T.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{t.ticker}</div>
+                            <div style={{ fontSize: 11, color: T.muted, fontFamily: AN_MONO }}>{anDateLabel(t.entry_date)} {"\u2192"} {anDateLabel(t.exit_date)} {"\u00B7"} {t.days}d</div>
                         </div>
                         <div style={{ textAlign: "right", flexShrink: 0 }}>
-                            <div style={{ fontFamily: AN_MONO, fontWeight: 800, fontSize: 13.5, color: tone === "pos" ? T.pos : T.neg }}>{anFull(t.pnl, true)}</div>
-                            {ret != null && <div style={{ fontFamily: AN_MONO, fontSize: 11.5, color: T.subtext }}>{ret >= 0 ? "+" : ""}{ret.toFixed(1)}%</div>}
+                            <div style={{ fontFamily: AN_MONO, fontWeight: 600, fontSize: 13, color: tone === "pos" ? T.pos : T.neg }}>{anFull(t.pnl, true)}</div>
+                            {ret != null && <div style={{ fontFamily: AN_MONO, fontSize: 11, color: T.subtext }}>{ret >= 0 ? "+" : ""}{ret.toFixed(1)}%</div>}
                         </div>
                     </div>
                 );
@@ -4872,7 +5341,7 @@ function AnTradeList({ T, rows, tone, emptyText }) {
     );
 }
 
-function Analytics({ trades, tradeRows, stats: providedStats, T }) {
+function Analytics({ trades, tradeRows, stats: providedStats, journal, T }) {
     const stats = providedStats || calcStatsFromRows(tradeRows || buildTradeRows(trades));
     const [basis, setBasis] = useState("exit");
     const [yearFilter, setYearFilter] = useState("all");
@@ -4973,7 +5442,7 @@ function Analytics({ trades, tradeRows, stats: providedStats, T }) {
                     { label: "Net Realised P&L", value: anFull(stats.totalPnl, true), tone: stats.totalPnl >= 0 ? "positive" : "negative", sub: `${d.n} closed trades` },
                     { label: "Win Rate", value: `${stats.winRate.toFixed(1)}%`, sub: `${stats.wins.length} wins / ${stats.losses.length} losses` },
                     { label: "Profit Factor", value: d.pf ? d.pf.toFixed(2) : "--", sub: "Gross profit / gross loss" },
-                    { label: "Max Drawdown", value: equity.maxDD < 0 ? anCompact(equity.maxDD) : "--", tone: equity.maxDD < 0 ? "negative" : undefined, sub: "Peak to trough, realised" },
+                    { label: "Max Drawdown", value: equity.maxDD < 0 ? anCompact(equity.maxDD) : "--", tone: equity.maxDD < 0 ? "negative" : undefined, sub: equity.curDD < 0 ? `Now ${anCompact(equity.curDD)} below peak` : "Equity is at its peak" },
                 ]}
                 asideTitle="Profitable months"
                 asideValue={months.length ? `${Math.round((d.profMonths / months.length) * 100)}%` : "--"}
@@ -4986,7 +5455,7 @@ function Analytics({ trades, tradeRows, stats: providedStats, T }) {
                 <AnKpi T={T} tone="neg" label="Worst trade" value={d.worst ? anFull(d.worst.pnl) : "--"} sub={d.worst ? `${d.worst.ticker} ${"\u00B7"} ${retOf(d.worst)}` : "No losers yet"} />
                 <AnKpi T={T} tone={d.expectancy >= 0 ? "pos" : "neg"} label="Expectancy / trade" value={anFull(d.expectancy, true)} sub="Average outcome per closed trade" />
                 <AnKpi T={T} tone="gold" label="Payoff ratio" value={d.payoff ? `${d.payoff.toFixed(2)}x` : "--"} sub={`Avg win ${anCompact(d.avgWinAmt)} vs avg loss ${anCompact(d.avgLossAmt)}`} />
-                <AnKpi T={T} tone="neg" label="Max drawdown" value={equity.maxDD < 0 ? anFull(equity.maxDD) : "--"} sub={equity.curDD < 0 ? `Currently ${anCompact(equity.curDD)} below peak` : "Equity is at its peak"} />
+                <AnKpi T={T} tone={equity.maxDD < 0 && stats.totalPnl >= 0 ? "pos" : undefined} label="Recovery factor" value={equity.maxDD < 0 ? `${(stats.totalPnl / Math.abs(equity.maxDD)).toFixed(2)}x` : "--"} sub="Net P&L / max drawdown" />
                 <AnKpi T={T} label="Longest streaks" value={`${equity.wStreak}W / ${equity.lStreak}L`} sub="Consecutive winners / losers" />
                 <AnKpi T={T} tone="pos" label="Best month" value={d.bestMonth ? anFull(d.bestMonth.pnl, true) : "--"} sub={d.bestMonth ? `${anMonthLabel(d.bestMonth.key, true)} ${"\u00B7"} ${d.bestMonth.n} trades` : ""} />
                 <AnKpi T={T} tone="neg" label="Worst month" value={d.worstMonth ? anFull(d.worstMonth.pnl) : "--"} sub={d.worstMonth ? `${anMonthLabel(d.worstMonth.key, true)} ${"\u00B7"} ${d.worstMonth.n} trades` : ""} />
@@ -4997,8 +5466,8 @@ function Analytics({ trades, tradeRows, stats: providedStats, T }) {
             {/* Equity curve */}
             <AnPanel T={T} style={{ marginBottom: 16 }} title="Equity curve" subtitle="Cumulative realised P&L by exit date, with the drawdown from the running peak underneath."
                 right={<>
-                    <span style={{ fontSize: 11.5, color: T.subtext }}>Peak <b style={{ fontFamily: AN_MONO, color: T.pos }}>{anCompact(equity.peak, true)}</b></span>
-                    <span style={{ fontSize: 11.5, color: T.subtext }}>Net <b style={{ fontFamily: AN_MONO, color: stats.totalPnl >= 0 ? T.pos : T.neg }}>{anCompact(stats.totalPnl, true)}</b></span>
+                    <span style={{ fontSize: 11, color: T.subtext }}>Peak <b style={{ fontFamily: AN_MONO, color: T.pos }}>{anCompact(equity.peak, true)}</b></span>
+                    <span style={{ fontSize: 11, color: T.subtext }}>Net <b style={{ fontFamily: AN_MONO, color: stats.totalPnl >= 0 ? T.pos : T.neg }}>{anCompact(stats.totalPnl, true)}</b></span>
                 </>}>
                 <AnEquityChart pts={equity.pts} T={T} />
             </AnPanel>
@@ -5023,11 +5492,11 @@ function Analytics({ trades, tradeRows, stats: providedStats, T }) {
                     <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
                         {d.dist.map(b => (
                             <div key={b.l} style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                                <div style={{ width: 104, fontSize: 11.5, color: T.subtext, fontFamily: AN_MONO, textAlign: "right", flexShrink: 0 }}>{b.l}</div>
-                                <div style={{ flex: 1, height: 20, background: T.mutedFill, borderRadius: 7, overflow: "hidden" }}>
-                                    <div style={{ width: `${(b.count / distMax) * 100}%`, minWidth: b.count ? 6 : 0, height: "100%", borderRadius: 7, background: b.hi <= 0 ? T.red : T.green, opacity: b.count ? 0.92 : 0, transition: "width .4s cubic-bezier(.4,0,.2,1)" }} />
+                                <div style={{ width: 104, fontSize: 11, color: T.subtext, fontFamily: AN_MONO, textAlign: "right", flexShrink: 0 }}>{b.l}</div>
+                                <div style={{ flex: 1, height: 20, background: T.mutedFill, borderRadius: 6, overflow: "hidden" }}>
+                                    <div style={{ width: `${(b.count / distMax) * 100}%`, minWidth: b.count ? 6 : 0, height: "100%", borderRadius: 6, background: b.hi <= 0 ? T.red : T.green, opacity: b.count ? 0.92 : 0, transition: "width .4s cubic-bezier(.4,0,.2,1)" }} />
                                 </div>
-                                <div style={{ width: 34, fontFamily: AN_MONO, fontSize: 12, fontWeight: 800, color: T.text, textAlign: "right" }}>{b.count}</div>
+                                <div style={{ width: 34, fontFamily: AN_MONO, fontSize: 12, fontWeight: 600, color: T.text, textAlign: "right" }}>{b.count}</div>
                             </div>
                         ))}
                     </div>
@@ -5036,17 +5505,17 @@ function Analytics({ trades, tradeRows, stats: providedStats, T }) {
                 <AnPanel T={T} title="Holding period" subtitle="How results change with how long you stay in a trade.">
                     <div style={{ overflowX: "auto" }}>
                         <div style={{ minWidth: 420 }}>
-                            <div style={{ display: "grid", gridTemplateColumns: "1.15fr .6fr .9fr 1.5fr", gap: 10, paddingBottom: 8, borderBottom: `1px solid ${T.border}`, fontSize: 10, fontWeight: 800, letterSpacing: ".1em", textTransform: "uppercase", color: T.muted }}>
+                            <div style={{ display: "grid", gridTemplateColumns: "1.15fr .6fr .9fr 1.5fr", gap: 10, paddingBottom: 8, borderBottom: `1px solid ${T.border}`, fontSize: 11, fontWeight: 600, letterSpacing: ".1em", textTransform: "uppercase", color: T.muted }}>
                                 <div>Held</div><div style={{ textAlign: "right" }}>Trades</div><div style={{ textAlign: "right" }}>Win rate</div><div style={{ textAlign: "right" }}>Net P&L</div>
                             </div>
                             {d.hold.map(b => (
                                 <div key={b.l} style={{ display: "grid", gridTemplateColumns: "1.15fr .6fr .9fr 1.5fr", gap: 10, alignItems: "center", padding: "11px 0", borderBottom: `1px solid ${T.borderSubtle}` }}>
-                                    <div style={{ fontSize: 12.5, fontWeight: 700, color: T.text }}>{b.l}</div>
-                                    <div style={{ textAlign: "right", fontFamily: AN_MONO, fontSize: 12.5, color: T.subtext }}>{b.n}</div>
-                                    <div style={{ textAlign: "right", fontFamily: AN_MONO, fontSize: 12.5, color: T.subtext }}>{b.n ? `${b.winRate.toFixed(0)}%` : "--"}</div>
+                                    <div style={{ fontSize: 12, fontWeight: 600, color: T.text }}>{b.l}</div>
+                                    <div style={{ textAlign: "right", fontFamily: AN_MONO, fontSize: 12, color: T.subtext }}>{b.n}</div>
+                                    <div style={{ textAlign: "right", fontFamily: AN_MONO, fontSize: 12, color: T.subtext }}>{b.n ? `${b.winRate.toFixed(0)}%` : "--"}</div>
                                     <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 4 }}>
-                                        <span style={{ fontFamily: AN_MONO, fontSize: 12.5, fontWeight: 800, color: b.net >= 0 ? T.pos : T.neg }}>{b.n ? anCompact(b.net, true) : "--"}</span>
-                                        <div style={{ width: "100%", height: 4, borderRadius: 4, background: T.mutedFill, overflow: "hidden" }}>
+                                        <span style={{ fontFamily: AN_MONO, fontSize: 12, fontWeight: 600, color: b.net >= 0 ? T.pos : T.neg }}>{b.n ? anCompact(b.net, true) : "--"}</span>
+                                        <div style={{ width: "100%", height: 4, borderRadius: 6, background: T.mutedFill, overflow: "hidden" }}>
                                             <div style={{ width: `${(Math.abs(b.net) / holdMax) * 100}%`, height: "100%", background: b.net >= 0 ? T.green : T.red }} />
                                         </div>
                                     </div>
@@ -5056,6 +5525,8 @@ function Analytics({ trades, tradeRows, stats: providedStats, T }) {
                     </div>
                 </AnPanel>
             </div>
+
+            <AnSetupMistakes T={T} closed={closed} journal={journal} twoCol={twoCol} />
 
             {/* Top winners / losers */}
             <div style={twoCol}>
@@ -5150,16 +5621,16 @@ function CapitalGains({ trades, tradeRows, rows: providedRows, T, session, isDem
         fontSize: cellFs, tableLayout: "fixed",
     };
     const headerGreen = {
-        background: T.green, color: "#fff", fontWeight: 700, fontSize: isMobileTable ? 11 : 13,
+        background: T.green, color: "#fff", fontWeight: 600, fontSize: isMobileTable ? 11 : 13,
         letterSpacing: ".06em", textAlign: "center", padding: isMobileTable ? "8px 0" : "11px 0"
     };
     const subHeader = {
-        background: T.surface, color: T.subtext, fontWeight: 700, fontSize: isMobileTable ? 9.5 : 11,
+        background: T.surface, color: T.subtext, fontWeight: 600, fontSize: isMobileTable ? 11 : 11,
         textTransform: "uppercase", letterSpacing: ".08em", textAlign: "right",
         padding: cellPad, borderBottom: `2px solid ${T.border}`
     };
     const yearCell = {
-        fontWeight: 700, fontSize: isMobileTable ? 11 : 13, padding: cellPad, color: T.text,
+        fontWeight: 600, fontSize: isMobileTable ? 11 : 13, padding: cellPad, color: T.text,
         background: T.surface, borderRight: `1px solid ${T.border}`, whiteSpace: "nowrap"
     };
     const numCell = (v, extra = {}) => ({
@@ -5202,7 +5673,7 @@ function CapitalGains({ trades, tradeRows, rows: providedRows, T, session, isDem
             {isFutTab ? <FutTaxTable T={T} rows={futFY} curFY={curFY} /> : (<>
 
             {/* Main table */}
-            <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 12, overflow: "auto", WebkitOverflowScrolling: "touch", boxShadow: `0 2px 8px ${T.shadow}` }}>
+            <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, overflow: "auto", WebkitOverflowScrolling: "touch", boxShadow: `0 2px 8px ${T.shadow}` }}>
                 <table style={{ ...tableStyle, minWidth: 700 }}>
                     <colgroup>
                         <col style={{ width: "10%" }} />
@@ -5944,7 +6415,7 @@ function Portfolio({ trades, T, session, embedded = false }) {
     const mono = { fontFamily: "'IBM Plex Mono', monospace", fontVariantNumeric: "tabular-nums" };
 
     const thBase = {
-        padding: "10px 14px", fontSize: 10, fontWeight: 700, textTransform: "uppercase",
+        padding: "10px 14px", fontSize: 11, fontWeight: 600, textTransform: "uppercase",
         letterSpacing: ".08em", background: T.surface, whiteSpace: "nowrap", cursor: "pointer",
         userSelect: "none", position: "sticky", top: 0
     };
@@ -5962,7 +6433,7 @@ function Portfolio({ trades, T, session, embedded = false }) {
     const Badge = ({ v, suffix = "%" }) => v == null ? <span style={{ color: T.muted }}></span> : (
         <span style={{
             display: "inline-flex", alignItems: "center", justifyContent: "center", padding: "2px 8px", borderRadius: 100,
-            fontSize: 11, fontWeight: 700, background: v >= 0 ? T.greenGlow : T.redGlow, color: pnlColor(v)
+            fontSize: 11, fontWeight: 600, background: v >= 0 ? T.greenGlow : T.redGlow, color: pnlColor(v)
         }}>
             {v >= 0 ? "+" : ""}{v.toFixed(2)}{suffix}
         </span>
@@ -5979,8 +6450,8 @@ function Portfolio({ trades, T, session, embedded = false }) {
                     marginBottom: 14,
                 }}>
                     <div>
-                        <div style={{ fontSize: 17, fontWeight: 700, letterSpacing: "-.02em", color: T.text, marginBottom: 4 }}>Open holdings</div>
-                        <div style={{ fontSize: 12.5, color: T.subtext }}>
+                        <div style={{ fontSize: 15, fontWeight: 600, letterSpacing: "-.02em", color: T.text, marginBottom: 4 }}>Open holdings</div>
+                        <div style={{ fontSize: 12, color: T.subtext }}>
                             {rows.length} position{rows.length === 1 ? "" : "s"}{fmtRefresh(pricesAsOf) ? `, prices as of ${fmtRefresh(pricesAsOf)}` : ""}
                         </div>
                     </div>
@@ -6020,7 +6491,7 @@ function Portfolio({ trades, T, session, embedded = false }) {
                         <div style={{
                             background: T.card,
                             border: `1px solid ${T.border}`,
-                            borderRadius: 14,
+                            borderRadius: 10,
                             overflow: "hidden",
                             marginBottom: 16,
                             boxShadow: `0 1px 2px ${T.shadow}`,
@@ -6053,8 +6524,8 @@ function Portfolio({ trades, T, session, embedded = false }) {
                 })()}
 
                 {fetchError && (
-                    <div style={{ background: T.redGlow, border: `1px solid ${T.red}22`, borderRadius: 14, padding: "12px 16px", marginBottom: 16 }}>
-                        <div style={{ fontWeight: 700, fontSize: 13, color: T.redText }}>{fetchError}</div>
+                    <div style={{ background: T.redGlow, border: `1px solid ${T.red}22`, borderRadius: 10, padding: "12px 16px", marginBottom: 16 }}>
+                        <div style={{ fontWeight: 600, fontSize: 13, color: T.redText }}>{fetchError}</div>
                     </div>
                 )}
 
@@ -6068,7 +6539,7 @@ function Portfolio({ trades, T, session, embedded = false }) {
                     <div style={{
                         background: T.card,
                         border: `1px solid ${T.border}`,
-                        borderRadius: 14,
+                        borderRadius: 10,
                         overflow: "hidden",
                         boxShadow: `0 1px 2px ${T.shadow}`,
                     }}>
@@ -6113,18 +6584,18 @@ function Portfolio({ trades, T, session, embedded = false }) {
                                                     <td style={td({ textAlign: "left", padding: "14px 16px" })}>
                                                         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                                                             <span style={{
-                                                                fontSize: 9,
+                                                                fontSize: 11,
                                                                 color: T.subtext,
                                                                 transform: isExpanded ? "rotate(90deg)" : "none",
                                                                 transition: "transform .12s ease",
                                                                 display: "inline-block",
                                                                 width: 8,
                                                             }}>{"\u25B8"}</span>
-                                                            <span style={{ fontWeight: 700, color: T.text, ...mono, fontSize: 13, letterSpacing: ".01em" }}>{r.ticker}</span>
+                                                            <span style={{ fontWeight: 600, color: T.text, ...mono, fontSize: 13, letterSpacing: ".01em" }}>{r.ticker}</span>
                                                         </div>
                                                     </td>
-                                                    <td style={td({ textAlign: "left", padding: "14px 16px", maxWidth: 180, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 12.5, color: T.text, fontWeight: 600 })}>{r.name}</td>
-                                                    <td style={td({ textAlign: "right", padding: "14px 16px", ...mono, fontWeight: 800, color: r.currentPrice != null ? T.text : T.muted })}>
+                                                    <td style={td({ textAlign: "left", padding: "14px 16px", maxWidth: 180, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 12, color: T.text, fontWeight: 600 })}>{r.name}</td>
+                                                    <td style={td({ textAlign: "right", padding: "14px 16px", ...mono, fontWeight: 600, color: r.currentPrice != null ? T.text : T.muted })}>
                                                         {r.currentPrice != null ? r.currentPrice.toLocaleString("en-IN", { maximumFractionDigits: 2 }) : "--"}
                                                     </td>
                                                     <td style={td({ textAlign: "right", padding: "14px 16px", ...mono, color: T.subtext })}>
@@ -6148,12 +6619,12 @@ function Portfolio({ trades, T, session, embedded = false }) {
                                                                     background: r.apprc >= 0 ? T.posFill : T.negFill,
                                                                     color: r.apprc >= 0 ? T.greenText : T.redText,
                                                                     fontSize: 11,
-                                                                    fontWeight: 800,
+                                                                    fontWeight: 600,
                                                                     letterSpacing: ".01em",
                                                                 }}>
                                                                     {r.apprc >= 0 ? "+" : "\u2212"}{Math.abs(r.apprc).toFixed(2)}%
                                                                 </span>
-                                                                <div style={{ ...mono, fontSize: 11.5, fontWeight: 500, color: T.subtext, marginTop: 4 }}>
+                                                                <div style={{ ...mono, fontSize: 11, fontWeight: 500, color: T.subtext, marginTop: 4 }}>
                                                                     {r.unrealPnl >= 0 ? "+" : "\u2212"}{"\u20B9"}{inr(Math.abs(r.unrealPnl))}
                                                                 </div>
                                                             </div>
@@ -6171,17 +6642,17 @@ function Portfolio({ trades, T, session, embedded = false }) {
                                                 {isExpanded && (
                                                     <tr style={{ background: T.surface }}>
                                                         <td colSpan={8} style={{ padding: "16px 24px 20px 42px", borderTop: `1px solid ${T.border}` }}>
-                                                            <div style={{ fontSize: 12.5, fontWeight: 600, color: T.text, marginBottom: 10 }}>
+                                                            <div style={{ fontSize: 12, fontWeight: 600, color: T.text, marginBottom: 10 }}>
                                                                 Trade history
                                                             </div>
                                                             {tickerTrades.length === 0 ? (
-                                                                <div style={{ fontSize: 12.5, color: T.muted }}>No matching entries in your trade log for this ticker.</div>
+                                                                <div style={{ fontSize: 12, color: T.muted }}>No matching entries in your trade log for this ticker.</div>
                                                             ) : (
                                                                 <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 12 }}>
                                                                     {tickerTrades.map(t => (
-                                                                        <div key={t.id} style={{ display: "flex", gap: 14, fontSize: 12.5, ...mono, color: T.text }}>
+                                                                        <div key={t.id} style={{ display: "flex", gap: 14, fontSize: 12, ...mono, color: T.text }}>
                                                                             <span style={{ color: T.subtext, minWidth: 90 }}>{new Date(t.entry_date).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}</span>
-                                                                            <span style={{ color: T.greenText, fontWeight: 700 }}>Buy</span>
+                                                                            <span style={{ color: T.greenText, fontWeight: 600 }}>Buy</span>
                                                                             <span>{Number(t.buy_qty).toLocaleString("en-IN")} @ {Number(t.buy_price).toLocaleString("en-IN", { maximumFractionDigits: 2 })}</span>
                                                                             {t.exit_date && (
                                                                                 <span style={{ color: T.muted }}>
@@ -6193,10 +6664,10 @@ function Portfolio({ trades, T, session, embedded = false }) {
                                                                 </div>
                                                             )}
                                                             <div style={{ display: "flex", gap: 24, fontSize: 12, flexWrap: "wrap" }}>
-                                                                <div><span style={{ color: T.subtext }}>Position: </span><span style={{ ...mono, fontWeight: 700 }}>{r.openQty.toLocaleString("en-IN")} shares</span></div>
-                                                                <div><span style={{ color: T.subtext }}>Invested: </span><span style={{ ...mono, fontWeight: 700 }}>{inr(r.invVal)}</span></div>
-                                                                <div><span style={{ color: T.subtext }}>Current: </span><span style={{ ...mono, fontWeight: 700 }}>{inr(r.curVal)}</span></div>
-                                                                <div><span style={{ color: T.subtext }}>Unrealized: </span><span style={{ ...mono, fontWeight: 700, color: r.unrealPnl >= 0 ? T.greenText : T.redText }}>{r.unrealPnl >= 0 ? "+" : ""}{inr(r.unrealPnl)}{r.apprc != null ? ` (${r.apprc >= 0 ? "+" : ""}${r.apprc.toFixed(2)}%)` : ""}</span></div>
+                                                                <div><span style={{ color: T.subtext }}>Position: </span><span style={{ ...mono, fontWeight: 600 }}>{r.openQty.toLocaleString("en-IN")} shares</span></div>
+                                                                <div><span style={{ color: T.subtext }}>Invested: </span><span style={{ ...mono, fontWeight: 600 }}>{inr(r.invVal)}</span></div>
+                                                                <div><span style={{ color: T.subtext }}>Current: </span><span style={{ ...mono, fontWeight: 600 }}>{inr(r.curVal)}</span></div>
+                                                                <div><span style={{ color: T.subtext }}>Unrealized: </span><span style={{ ...mono, fontWeight: 600, color: r.unrealPnl >= 0 ? T.greenText : T.redText }}>{r.unrealPnl >= 0 ? "+" : ""}{inr(r.unrealPnl)}{r.apprc != null ? ` (${r.apprc >= 0 ? "+" : ""}${r.apprc.toFixed(2)}%)` : ""}</span></div>
                                                             </div>
                                                         </td>
                                                     </tr>
@@ -6207,9 +6678,9 @@ function Portfolio({ trades, T, session, embedded = false }) {
                                 </tbody>
                                 <tfoot>
                                     <tr style={{ background: T.tableHead }}>
-                                        <td colSpan={5} style={td({ padding: "13px 16px", fontWeight: 600, fontSize: 12.5, color: T.subtext })}>Total, {rows.length} positions</td>
-                                        <td style={td({ textAlign: "right", padding: "13px 16px", ...mono, fontWeight: 700 })}>{"\u20B9"}{inr(totalCurrent)}</td>
-                                        <td style={td({ textAlign: "right", padding: "13px 16px", ...mono, fontWeight: 700, color: pnlColor(totalUnrealized) })}>{totalUnrealized >= 0 ? "+" : "\u2212"}{"\u20B9"}{inr(Math.abs(totalUnrealized))}</td>
+                                        <td colSpan={5} style={td({ padding: "13px 16px", fontWeight: 600, fontSize: 12, color: T.subtext })}>Total, {rows.length} positions</td>
+                                        <td style={td({ textAlign: "right", padding: "13px 16px", ...mono, fontWeight: 600 })}>{"\u20B9"}{inr(totalCurrent)}</td>
+                                        <td style={td({ textAlign: "right", padding: "13px 16px", ...mono, fontWeight: 600, color: pnlColor(totalUnrealized) })}>{totalUnrealized >= 0 ? "+" : "\u2212"}{"\u20B9"}{inr(Math.abs(totalUnrealized))}</td>
                                         <td style={td({ textAlign: "right", padding: "13px 16px", ...mono, color: T.subtext })}>100%</td>
                                     </tr>
                                 </tfoot>
@@ -6239,17 +6710,17 @@ function Portfolio({ trades, T, session, embedded = false }) {
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 14, marginBottom: 24 }}>
                 <div className="stat-card hero">
                     <div className="stat-label">Portfolio Value</div>
-                    <div className="stat-value hero green" style={{ fontSize: 18 }}>{inr(totalCurrent)}</div>
+                    <div className="stat-value hero green" style={{ fontSize: 20 }}>{inr(totalCurrent)}</div>
                     <div className="stat-sub">{rows.length} stocks held</div>
                 </div>
                 <div className="stat-card">
                     <div className="stat-label">Invested Value</div>
-                    <div className="stat-value" style={{ fontSize: 18, ...mono }}>{inr(totalInvested)}</div>
+                    <div className="stat-value" style={{ fontSize: 20, ...mono }}>{inr(totalInvested)}</div>
                     <div className="stat-sub">Avg cost basis</div>
                 </div>
                 <div className="stat-card" style={{ borderColor: totalUnrealized >= 0 ? T.green + "88" : T.red + "55" }}>
                     <div className="stat-label">Unrealized P&amp;L</div>
-                    <div className="stat-value" style={{ fontSize: 18, color: pnlColor(totalUnrealized), ...mono }}>
+                    <div className="stat-value" style={{ fontSize: 20, color: pnlColor(totalUnrealized), ...mono }}>
                         {totalUnrealized >= 0 ? "+" : ""}{inr(totalUnrealized)}
                     </div>
                     <div className="stat-sub" style={{ color: pnlColor(totalUnrealized) }}>
@@ -6262,7 +6733,7 @@ function Portfolio({ trades, T, session, embedded = false }) {
             {/* Fetch error banner */}
             {fetchError && (
                 <div style={{ background: T.redGlow, border: `1px solid ${T.red}44`, borderRadius: 10, padding: "12px 16px", marginBottom: 16 }}>
-                    <div style={{ fontWeight: 700, fontSize: 13, color: T.redText }}>{fetchError}</div>
+                    <div style={{ fontWeight: 600, fontSize: 13, color: T.redText }}>{fetchError}</div>
                 </div>
             )}
 
@@ -6273,7 +6744,7 @@ function Portfolio({ trades, T, session, embedded = false }) {
                     <div style={{ color: T.muted, fontSize: 13, marginTop: 6 }}>Add rows to the portfolio table to see holdings here.</div>
                 </div>
             ) : (
-                <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 12, overflow: "hidden", boxShadow: `0 2px 8px ${T.shadow}` }}>
+                <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, overflow: "hidden", boxShadow: `0 2px 8px ${T.shadow}` }}>
                     <div style={{ overflowX: "auto", overflowY: "hidden", WebkitOverflowScrolling: "touch", touchAction: "pan-x" }}>
                         <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 920 }}>
                             <thead>
@@ -6298,8 +6769,8 @@ function Portfolio({ trades, T, session, embedded = false }) {
                                             {/* Symbol */}
                                             <td style={td({ textAlign: "left" })}>
                                                 <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                                                    <span style={{ fontWeight: 700, color: T.greenText, ...mono, fontSize: 12 }}>{r.ticker}</span>
-                                                    {!r.loaded && <span style={{ fontSize: 9, color: T.redText, background: T.redGlow, padding: "1px 5px", borderRadius: 4 }}>!</span>}
+                                                    <span style={{ fontWeight: 600, color: T.greenText, ...mono, fontSize: 12 }}>{r.ticker}</span>
+                                                    {!r.loaded && <span style={{ fontSize: 11, color: T.redText, background: T.redGlow, padding: "1px 5px", borderRadius: 6 }}>!</span>}
                                                 </div>
                                             </td>
                                             {/* Name */}
@@ -6307,7 +6778,7 @@ function Portfolio({ trades, T, session, embedded = false }) {
                                                 {r.name}
                                             </td>
                                             {/* Current Price */}
-                                            <td style={td({ textAlign: "right", ...mono, fontWeight: 700, color: r.currentPrice ? T.text : T.muted })}>
+                                            <td style={td({ textAlign: "right", ...mono, fontWeight: 600, color: r.currentPrice ? T.text : T.muted })}>
                                                 {r.currentPrice ? `${r.currentPrice.toFixed(2)}` : ""}
                                             </td>
                                             {/* Avg Buy Price */}
@@ -6317,7 +6788,7 @@ function Portfolio({ trades, T, session, embedded = false }) {
                                             {/* Shares */}
                                             <td style={td({ textAlign: "right", ...mono })}>{r.openQty.toLocaleString("en-IN")}</td>
                                             {/* Current Value */}
-                                            <td style={td({ textAlign: "right", ...mono, fontWeight: 700 })}>{inr(r.curVal)}</td>
+                                            <td style={td({ textAlign: "right", ...mono, fontWeight: 600 })}>{inr(r.curVal)}</td>
                                             {/* Appreciation % badge */}
                                             <td style={td({ textAlign: "right" })}><Badge v={r.apprc} /></td>
                                             {/* Allocation mini bar */}
@@ -6400,7 +6871,7 @@ function FundModal({ fund, onClose, onSave, T }) {
 
     const inputStyle = {
         width: "100%", padding: "11px 14px", background: T.inputBg, border: `1px solid ${T.border}`,
-        borderRadius: 8, color: T.text, fontSize: 14, fontFamily: "inherit", outline: "none",
+        borderRadius: 6, color: T.text, fontSize: 13, fontFamily: "inherit", outline: "none",
     };
     const selectStyle = { ...inputStyle };
 
@@ -6805,7 +7276,7 @@ function Funds({ funds, onAdd, onEdit, onDelete, onBulkDelete, trades, onSave, o
             />
             {importStatus && (
                 <div style={{
-                    marginBottom: 14, padding: "10px 16px", borderRadius: 8, fontSize: 13, fontWeight: 500, margintop: 12,
+                    marginBottom: 14, padding: "10px 16px", borderRadius: 6, fontSize: 13, fontWeight: 500, margintop: 12,
                     background: importStatus.type === "success" ? T.greenGlow : T.redGlow,
                     border: `1px solid ${importStatus.type === "success" ? T.green + "55" : T.red + "44"}`,
                     color: importStatus.type === "success" ? T.greenText : T.redText,
@@ -6817,16 +7288,16 @@ function Funds({ funds, onAdd, onEdit, onDelete, onBulkDelete, trades, onSave, o
 
             {/* DP Breakdown */}
             {dpBreakdown.length > 0 && (
-                <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 12, padding: "18px 20px", marginBottom: 20, boxShadow: `0 2px 8px ${T.shadow}` }}>
-                    <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".08em", color: T.subtext, marginBottom: 14 }}>Broker-wise Breakdown</div>
+                <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, padding: "18px 20px", marginBottom: 20, boxShadow: `0 2px 8px ${T.shadow}` }}>
+                    <div style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: ".08em", color: T.subtext, marginBottom: 14 }}>Broker-wise Breakdown</div>
                     <div style={{ display: "flex", gap: 24, flexWrap: "wrap" }}>
                         {dpBreakdown.map(({ dp, deposit, withdrawal, charges, net }) => (
                             <div key={dp} style={{ minWidth: 140 }}>
-                                <div style={{ fontSize: 12, fontWeight: 700, color: T.text, marginBottom: 4 }}>{dp}</div>
+                                <div style={{ fontSize: 12, fontWeight: 600, color: T.text, marginBottom: 4 }}>{dp}</div>
                                 <div style={{ fontSize: 11, color: T.subtext, marginBottom: 2 }}>Deposited: <span style={{ color: T.greenText, ...mono }}>{inr(deposit)}</span></div>
                                 {withdrawal > 0 && <div style={{ fontSize: 11, color: T.subtext, marginBottom: 2 }}>Withdrawn: <span style={{ color: T.redText, ...mono }}>{inr(withdrawal)}</span></div>}
                                 {charges > 0 && <div style={{ fontSize: 11, color: T.subtext, marginBottom: 2 }}>Charges & Taxes: <span style={{ color: T.amber, ...mono }}>{inr(charges)}</span></div>}
-                                <div style={{ fontSize: 11, color: T.subtext }}>Net: <span style={{ fontWeight: 700, ...mono, color: net >= 0 ? T.pos : T.neg }}>{inr(net)}</span></div>
+                                <div style={{ fontSize: 11, color: T.subtext }}>Net: <span style={{ fontWeight: 600, ...mono, color: net >= 0 ? T.pos : T.neg }}>{inr(net)}</span></div>
                                 <div style={{ marginTop: 6, height: 3, background: T.border, borderRadius: 2, overflow: "hidden" }}>
                                     <div style={{ height: "100%", width: `${Math.min((net / netInvested) * 100, 100)}%`, background: T.green, borderRadius: 2 }} />
                                 </div>
@@ -6859,7 +7330,7 @@ function Funds({ funds, onAdd, onEdit, onDelete, onBulkDelete, trades, onSave, o
                     {someSelected && (
                         <div style={{
                             display: "flex", alignItems: "center", gap: 12, marginBottom: 10,
-                            padding: "10px 16px", borderRadius: 8,
+                            padding: "10px 16px", borderRadius: 6,
                             background: T.redGlow, border: `1px solid ${T.red + "44"}`,
                         }}>
                             <span style={{ fontSize: 13, color: T.redText, fontWeight: 600 }}>
@@ -6869,8 +7340,8 @@ function Funds({ funds, onAdd, onEdit, onDelete, onBulkDelete, trades, onSave, o
                                 onClick={handleBulkDelete}
                                 disabled={deleting}
                                 style={{
-                                    padding: "6px 14px", borderRadius: 7, cursor: "pointer", fontFamily: "inherit",
-                                    fontSize: 12, fontWeight: 700, background: T.red, border: "none", color: "#fff",
+                                    padding: "6px 14px", borderRadius: 6, cursor: "pointer", fontFamily: "inherit",
+                                    fontSize: 12, fontWeight: 600, background: T.red, border: "none", color: "#fff",
                                     opacity: deleting ? 0.6 : 1, transition: ".15s", display: "flex", alignItems: "center", gap: 6,
                                 }}>
                                 {deleting ? "Deleting" : "Delete Selected"}
@@ -6878,7 +7349,7 @@ function Funds({ funds, onAdd, onEdit, onDelete, onBulkDelete, trades, onSave, o
                             <button
                                 onClick={() => setSelectedIds(new Set())}
                                 style={{
-                                    padding: "6px 14px", borderRadius: 7, cursor: "pointer", fontFamily: "inherit",
+                                    padding: "6px 14px", borderRadius: 6, cursor: "pointer", fontFamily: "inherit",
                                     fontSize: 12, fontWeight: 600, background: "transparent",
                                     border: `1px solid ${T.border}`, color: T.subtext, transition: ".15s",
                                 }}>
@@ -6886,7 +7357,7 @@ function Funds({ funds, onAdd, onEdit, onDelete, onBulkDelete, trades, onSave, o
                             </button>
                         </div>
                     )}
-                    <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 12, overflow: "auto", boxShadow: `0 2px 8px ${T.shadow}` }}>
+                    <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, overflow: "auto", boxShadow: `0 2px 8px ${T.shadow}` }}>
                         <table style={{ width: "100%", borderCollapse: "collapse" }}>
                             <thead>
                                 <tr>
@@ -6902,7 +7373,7 @@ function Funds({ funds, onAdd, onEdit, onDelete, onBulkDelete, trades, onSave, o
                                     </th>
                                     {["#", "Date", "Type", "Amount ()", "Broker / DP", "Running Balance", "Note", ""].map((h, i) => (
                                         <th key={i} style={{
-                                            padding: "11px 16px", fontSize: 10, fontWeight: 700, textTransform: "uppercase",
+                                            padding: "11px 16px", fontSize: 11, fontWeight: 600, textTransform: "uppercase",
                                             letterSpacing: ".08em", color: T.subtext, background: T.surface,
                                             textAlign: i <= 1 || i === 4 || i === 6 ? "left" : "right",
                                             borderBottom: `2px solid ${T.border}`, whiteSpace: "nowrap", position: "sticky", top: 0
@@ -6941,7 +7412,7 @@ function Funds({ funds, onAdd, onEdit, onDelete, onBulkDelete, trades, onSave, o
                                             </td>
                                             <td style={{ padding: "10px 16px" }}>
                                                 <span style={{
-                                                    display: "inline-flex", alignItems: "center", gap: 6, padding: "3px 10px", borderRadius: 100, fontSize: 11, fontWeight: 700,
+                                                    display: "inline-flex", alignItems: "center", gap: 6, padding: "3px 10px", borderRadius: 100, fontSize: 11, fontWeight: 600,
                                                     background: typeBg,
                                                     color: typeColor,
                                                     border: `1px solid ${typeBorder}`
@@ -6950,7 +7421,7 @@ function Funds({ funds, onAdd, onEdit, onDelete, onBulkDelete, trades, onSave, o
                                                 </span>
                                             </td>
                                             <td style={{
-                                                padding: "10px 16px", textAlign: "right", ...mono, fontSize: 13, fontWeight: 700,
+                                                padding: "10px 16px", textAlign: "right", ...mono, fontSize: 13, fontWeight: 600,
                                                 color: amountColor
                                             }}>
                                                 {isDeposit ? "+" : "-"}{inr(f.amount)}
@@ -6979,8 +7450,8 @@ function Funds({ funds, onAdd, onEdit, onDelete, onBulkDelete, trades, onSave, o
                             <tfoot>
                                 <tr style={{ background: T.greenGlow, borderTop: `2px solid ${T.green}` }}>
                                     <td />
-                                    <td colSpan={3} style={{ padding: "10px 16px", fontSize: 12, fontWeight: 700, color: T.greenText }}>TOTAL</td>
-                                    <td style={{ padding: "10px 16px", textAlign: "right", ...mono, fontSize: 13, fontWeight: 700, color: T.greenText }}>
+                                    <td colSpan={3} style={{ padding: "10px 16px", fontSize: 12, fontWeight: 600, color: T.greenText }}>TOTAL</td>
+                                    <td style={{ padding: "10px 16px", textAlign: "right", ...mono, fontSize: 13, fontWeight: 600, color: T.greenText }}>
                                         {inr(netInvested)}
                                     </td>
                                     <td colSpan={4} />
@@ -6992,8 +7463,8 @@ function Funds({ funds, onAdd, onEdit, onDelete, onBulkDelete, trades, onSave, o
             )}
 
             {/* XIRR explanation */}
-            <div style={{ marginTop: 14, padding: "12px 16px", background: T.pill, border: `1px solid ${T.border}`, borderRadius: 8, fontSize: 12, color: T.subtext, lineHeight: 1.7 }}>
-                <strong style={{ color: T.text }}>How XIRR is calculated:</strong> Each deposit is a negative cashflow and each withdrawal is positive. Charges & Taxes aren't a separate cashflow  they reduce Net Invested directly, the same way brokerage or STT quietly eats into your capital. The terminal cashflow is <em>Net Invested + Realised P&L (Dashboard) + Unrealised P&L (holdings section)</em>  i.e. what you put in, plus everything you've made. Live prices from the holdings section are used for unrealised P&L when available, otherwise cost basis is used. The rate is solved identically to Excel's <code style={{ background: T.surface, padding: "1px 5px", borderRadius: 4 }}>=XIRR()</code>.
+            <div style={{ marginTop: 14, padding: "12px 16px", background: T.pill, border: `1px solid ${T.border}`, borderRadius: 6, fontSize: 12, color: T.subtext, lineHeight: 1.7 }}>
+                <strong style={{ color: T.text }}>How XIRR is calculated:</strong> Each deposit is a negative cashflow and each withdrawal is positive. Charges & Taxes aren't a separate cashflow  they reduce Net Invested directly, the same way brokerage or STT quietly eats into your capital. The terminal cashflow is <em>Net Invested + Realised P&L (Dashboard) + Unrealised P&L (holdings section)</em>  i.e. what you put in, plus everything you've made. Live prices from the holdings section are used for unrealised P&L when available, otherwise cost basis is used. The rate is solved identically to Excel's <code style={{ background: T.surface, padding: "1px 5px", borderRadius: 6 }}>=XIRR()</code>.
             </div>
 
             {showModal && (
@@ -7033,15 +7504,15 @@ function DividendModal({ dividend, onClose, onSave, T }) {
     };
 
     const ovStyle = { position: "fixed", inset: 0, background: "rgba(0,0,0,0.7)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000 };
-    const cardStyle = { background: T.card, border: `1px solid ${T.border}`, borderRadius: 16, padding: 28, width: 420, maxWidth: "95vw", boxShadow: `0 8px 40px ${T.shadow}` };
-    const labelStyle = { display: "block", fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".06em", color: T.subtext, marginBottom: 6 };
-    const inputStyle = { width: "100%", background: T.inputBg, border: `1px solid ${T.border}`, borderRadius: 8, padding: "9px 12px", color: T.text, fontSize: 13, fontFamily: "inherit", boxSizing: "border-box", outline: "none" };
+    const cardStyle = { background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, padding: 28, width: 420, maxWidth: "95vw", boxShadow: `0 8px 40px ${T.shadow}` };
+    const labelStyle = { display: "block", fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: ".06em", color: T.subtext, marginBottom: 6 };
+    const inputStyle = { width: "100%", background: T.inputBg, border: `1px solid ${T.border}`, borderRadius: 6, padding: "9px 12px", color: T.text, fontSize: 13, fontFamily: "inherit", boxSizing: "border-box", outline: "none" };
 
     return (
         <div style={ovStyle} onClick={e => e.target === e.currentTarget && onClose()}>
             <div style={cardStyle}>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 20 }}>
-                    <div style={{ fontSize: 15, fontWeight: 700, color: T.text }}>{dividend ? "Edit Dividend" : "Add Dividend"}</div>
+                    <div style={{ fontSize: 15, fontWeight: 600, color: T.text }}>{dividend ? "Edit Dividend" : "Add Dividend"}</div>
                     <button onClick={onClose} style={{ background: "none", border: "none", color: T.muted, fontSize: 20, cursor: "pointer", lineHeight: 1 }}>x</button>
                 </div>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, marginBottom: 14 }}>
@@ -7067,8 +7538,8 @@ function DividendModal({ dividend, onClose, onSave, T }) {
                     <input style={inputStyle} value={form.note} onChange={e => set("note", e.target.value)} placeholder="e.g. Final dividend" />
                 </div>
                 <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
-                    <button onClick={onClose} style={{ padding: "9px 20px", borderRadius: 8, border: `1px solid ${T.border}`, background: "transparent", color: T.subtext, cursor: "pointer", fontFamily: "inherit", fontSize: 13 }}>Cancel</button>
-                    <button onClick={handleSave} style={{ padding: "9px 20px", borderRadius: 8, border: "none", background: T.green, color: "#fff", cursor: "pointer", fontFamily: "inherit", fontSize: 13, fontWeight: 700 }}>
+                    <button onClick={onClose} style={{ padding: "9px 20px", borderRadius: 6, border: `1px solid ${T.border}`, background: "transparent", color: T.subtext, cursor: "pointer", fontFamily: "inherit", fontSize: 13 }}>Cancel</button>
+                    <button onClick={handleSave} style={{ padding: "9px 20px", borderRadius: 6, border: "none", background: T.green, color: "#fff", cursor: "pointer", fontFamily: "inherit", fontSize: 13, fontWeight: 600 }}>
                         {dividend ? "Save Changes" : "Add Dividend"}
                     </button>
                 </div>
@@ -7249,7 +7720,7 @@ function Dividends({ dividends, onSave, onDelete, onImportCSV, T }) {
 
             {importStatus && (
                 <div style={{
-                    marginBottom: 14, padding: "10px 16px", borderRadius: 8, fontSize: 13, fontWeight: 500,
+                    marginBottom: 14, padding: "10px 16px", borderRadius: 6, fontSize: 13, fontWeight: 500,
                     background: importStatus.type === "success" ? T.greenGlow : T.redGlow,
                     border: `1px solid ${importStatus.type === "success" ? T.green + "55" : T.red + "44"}`,
                     color: importStatus.type === "success" ? T.greenText : T.redText, display: "flex", alignItems: "center", gap: 8
@@ -7260,8 +7731,8 @@ function Dividends({ dividends, onSave, onDelete, onImportCSV, T }) {
 
             {/* FY Breakdown bar chart */}
             {fyBreakdown.length > 0 && (
-                <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 12, padding: "18px 20px", marginBottom: 20, boxShadow: `0 2px 8px ${T.shadow}` }}>
-                    <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".08em", color: T.subtext, marginBottom: 14 }}>Year-wise Breakdown</div>
+                <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, padding: "18px 20px", marginBottom: 20, boxShadow: `0 2px 8px ${T.shadow}` }}>
+                    <div style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: ".08em", color: T.subtext, marginBottom: 14 }}>Year-wise Breakdown</div>
                     <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "flex-end" }}>
                         {fyBreakdown.map(([fy, amt]) => {
                             const max = Math.max(...fyBreakdown.map(x => x[1]));
@@ -7271,10 +7742,10 @@ function Dividends({ dividends, onSave, onDelete, onImportCSV, T }) {
                                 <div key={fy} onClick={() => setFilterFY(isSelected ? "ALL" : fy)}
                                     style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 6, cursor: "pointer", opacity: filterFY !== "ALL" && !isSelected ? 0.4 : 1, transition: ".15s" }}>
                                     <div style={{ fontSize: 11, ...mono, color: T.greenText, fontWeight: 600 }}>{inr(amt)}</div>
-                                    <div style={{ width: 44, height: 80, background: T.border, borderRadius: 4, overflow: "hidden", display: "flex", alignItems: "flex-end" }}>
-                                        <div style={{ width: "100%", height: `${pct}%`, background: isSelected ? T.green : T.greenDim, borderRadius: 4, transition: ".2s" }} />
+                                    <div style={{ width: 44, height: 80, background: T.border, borderRadius: 6, overflow: "hidden", display: "flex", alignItems: "flex-end" }}>
+                                        <div style={{ width: "100%", height: `${pct}%`, background: isSelected ? T.green : T.greenDim, borderRadius: 6, transition: ".2s" }} />
                                     </div>
-                                    <div style={{ fontSize: 10, color: T.subtext, fontWeight: 600, whiteSpace: "nowrap" }}>{fy}</div>
+                                    <div style={{ fontSize: 11, color: T.subtext, fontWeight: 600, whiteSpace: "nowrap" }}>{fy}</div>
                                 </div>
                             );
                         })}
@@ -7295,12 +7766,12 @@ function Dividends({ dividends, onSave, onDelete, onImportCSV, T }) {
 
             {/* Bulk delete toolbar */}
             {someSelected && (
-                <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 10, padding: "10px 16px", borderRadius: 8, background: T.redGlow, border: `1px solid ${T.red + "44"}` }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 10, padding: "10px 16px", borderRadius: 6, background: T.redGlow, border: `1px solid ${T.red + "44"}` }}>
                     <span style={{ fontSize: 13, color: T.redText, fontWeight: 600 }}>{selectedIds.size} row{selectedIds.size !== 1 ? "s" : ""} selected</span>
-                    <button onClick={handleBulkDelete} disabled={deleting} style={{ padding: "6px 14px", borderRadius: 7, cursor: "pointer", fontFamily: "inherit", fontSize: 12, fontWeight: 700, background: T.red, border: "none", color: "#fff", opacity: deleting ? 0.6 : 1 }}>
+                    <button onClick={handleBulkDelete} disabled={deleting} style={{ padding: "6px 14px", borderRadius: 6, cursor: "pointer", fontFamily: "inherit", fontSize: 12, fontWeight: 600, background: T.red, border: "none", color: "#fff", opacity: deleting ? 0.6 : 1 }}>
                         {deleting ? "Deleting" : "Delete Selected"}
                     </button>
-                    <button onClick={() => setSelectedIds(new Set())} style={{ padding: "6px 14px", borderRadius: 7, cursor: "pointer", fontFamily: "inherit", fontSize: 12, fontWeight: 600, background: "transparent", border: `1px solid ${T.border}`, color: T.subtext }}>
+                    <button onClick={() => setSelectedIds(new Set())} style={{ padding: "6px 14px", borderRadius: 6, cursor: "pointer", fontFamily: "inherit", fontSize: 12, fontWeight: 600, background: "transparent", border: `1px solid ${T.border}`, color: T.subtext }}>
                         Clear
                     </button>
                 </div>
@@ -7314,7 +7785,7 @@ function Dividends({ dividends, onSave, onDelete, onImportCSV, T }) {
                     <div style={{ color: T.muted, fontSize: 13, marginTop: 6 }}>Add your first dividend or import from CSV.</div>
                 </div>
             ) : (
-                <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 12, overflow: "auto", boxShadow: `0 2px 8px ${T.shadow}` }}>
+                <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, overflow: "auto", boxShadow: `0 2px 8px ${T.shadow}` }}>
                     <table style={{ width: "100%", borderCollapse: "collapse" }}>
                         <thead>
                             <tr>
@@ -7325,7 +7796,7 @@ function Dividends({ dividends, onSave, onDelete, onImportCSV, T }) {
                                 </th>
                                 {["#", "Ticker", "Date of Credit", "Amount ()", "FY", "Note", ""].map((h, i) => (
                                     <th key={i} style={{
-                                        padding: "11px 16px", fontSize: 10, fontWeight: 700, textTransform: "uppercase",
+                                        padding: "11px 16px", fontSize: 11, fontWeight: 600, textTransform: "uppercase",
                                         letterSpacing: ".08em", color: T.subtext, background: T.surface,
                                         textAlign: i === 3 ? "right" : "left",
                                         borderBottom: `2px solid ${T.border}`, whiteSpace: "nowrap", position: "sticky", top: 0
@@ -7346,15 +7817,15 @@ function Dividends({ dividends, onSave, onDelete, onImportCSV, T }) {
                                                 style={{ cursor: "pointer", accentColor: T.green, width: 15, height: 15 }} />
                                         </td>
                                         <td style={{ padding: "10px 16px", fontSize: 12, color: T.muted, ...mono }}>{i + 1}</td>
-                                        <td style={{ padding: "10px 16px", fontSize: 13, fontWeight: 700, color: T.text, ...mono }}>{d.ticker}</td>
+                                        <td style={{ padding: "10px 16px", fontSize: 13, fontWeight: 600, color: T.text, ...mono }}>{d.ticker}</td>
                                         <td style={{ padding: "10px 16px", fontSize: 13, color: T.subtext, ...mono }}>
                                             {new Date(d.date + "T00:00:00").toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}
                                         </td>
-                                        <td style={{ padding: "10px 16px", textAlign: "right", fontWeight: 700, fontSize: 13, color: Number(d.amount) >= 0 ? T.pos : T.neg, ...mono }}>
+                                        <td style={{ padding: "10px 16px", textAlign: "right", fontWeight: 600, fontSize: 13, color: Number(d.amount) >= 0 ? T.pos : T.neg, ...mono }}>
                                             {Number(d.amount) >= 0 ? "+" : ""}{inr(Number(d.amount))}
                                         </td>
                                         <td style={{ padding: "10px 16px" }}>
-                                            <span style={{ padding: "3px 10px", borderRadius: 100, fontSize: 11, fontWeight: 700, background: T.greenGlow, color: T.greenText, border: `1px solid ${T.green}44` }}>
+                                            <span style={{ padding: "3px 10px", borderRadius: 100, fontSize: 11, fontWeight: 600, background: T.greenGlow, color: T.greenText, border: `1px solid ${T.green}44` }}>
                                                 {d.fy || getFY(d.date)}
                                             </span>
                                         </td>
@@ -7374,8 +7845,8 @@ function Dividends({ dividends, onSave, onDelete, onImportCSV, T }) {
                         <tfoot>
                             <tr style={{ background: T.greenGlow, borderTop: `2px solid ${T.green}` }}>
                                 <td /><td />
-                                <td colSpan={2} style={{ padding: "10px 16px", fontSize: 12, fontWeight: 700, color: T.greenText }}>TOTAL ({filterFY})</td>
-                                <td style={{ padding: "10px 16px", textAlign: "right", ...mono, fontSize: 13, fontWeight: 700, color: T.greenText }}>
+                                <td colSpan={2} style={{ padding: "10px 16px", fontSize: 12, fontWeight: 600, color: T.greenText }}>TOTAL ({filterFY})</td>
+                                <td style={{ padding: "10px 16px", textAlign: "right", ...mono, fontSize: 13, fontWeight: 600, color: T.greenText }}>
                                     +{inr(filteredTotal)}
                                 </td>
                                 <td colSpan={3} />
@@ -7511,7 +7982,7 @@ function InlineBarChart({ row, data, ttmCol, T, extraCols = 0 }) {
             verticalAlign: "middle",
             background: T.tableHead,
         }}>
-            <span style={{ fontSize: 10, color: T.muted, fontWeight: 600, letterSpacing: ".04em", textTransform: "uppercase" }}>
+            <span style={{ fontSize: 11, color: T.muted, fontWeight: 600, letterSpacing: ".04em", textTransform: "uppercase" }}>
                 {row.label}
             </span>
         </td>
@@ -7555,7 +8026,7 @@ function InlineBarChart({ row, data, ttmCol, T, extraCols = 0 }) {
                         {(v != null && isPos) && (
                             <>
                                 <div style={{
-                                    fontSize: 9, fontWeight: 700, color: isTtm ? T.posText : T.subtext,
+                                    fontSize: 11, fontWeight: 600, color: isTtm ? T.posText : T.subtext,
                                     marginBottom: 3, whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums",
                                     letterSpacing: "-.01em",
                                 }}>{fmt}</div>
@@ -7569,7 +8040,7 @@ function InlineBarChart({ row, data, ttmCol, T, extraCols = 0 }) {
                             </>
                         )}
                         {(v == null) && (
-                            <div style={{ fontSize: 9, color: T.muted }}></div>
+                            <div style={{ fontSize: 11, color: T.muted }}></div>
                         )}
                     </div>
 
@@ -7598,7 +8069,7 @@ function InlineBarChart({ row, data, ttmCol, T, extraCols = 0 }) {
                                         transition: "height .2s ease",
                                     }} />
                                     <div style={{
-                                        fontSize: 9, fontWeight: 700, color: isTtm ? T.negText : T.neg,
+                                        fontSize: 11, fontWeight: 600, color: isTtm ? T.negText : T.neg,
                                         marginTop: 3, whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums",
                                         letterSpacing: "-.01em", opacity: isTtm ? 1 : 0.8,
                                     }}>{fmt}</div>
@@ -7609,9 +8080,9 @@ function InlineBarChart({ row, data, ttmCol, T, extraCols = 0 }) {
 
                     {/* Period label */}
                     <div style={{
-                        fontSize: 9, marginTop: 5,
+                        fontSize: 11, marginTop: 5,
                         color: isTtm ? T.posText : T.muted,
-                        fontWeight: isTtm ? 700 : 400,
+                        fontWeight: isTtm ? 600 : 400,
                         whiteSpace: "nowrap",
                         letterSpacing: isTtm ? ".03em" : 0,
                     }}>{col.label}</div>
@@ -7729,8 +8200,8 @@ function FinTable({ title, rows, cols, data, highlightRows = [], ttmCol = null, 
                                                         style={{ display: "inline-flex", alignItems: "center", gap: 5, cursor: "pointer" }}>
                                                         <span style={{
                                                             display: "inline-flex", alignItems: "center", justifyContent: "center",
-                                                            width: "14px", height: "14px", borderRadius: "3px",
-                                                            background: "rgba(128,128,128,0.15)", fontSize: "9px", lineHeight: 1,
+                                                            width: "14px", height: "14px", borderRadius: "6px",
+                                                            background: "rgba(128,128,128,0.15)", fontSize: "11px", lineHeight: 1,
                                                             transition: "transform 0.15s",
                                                             transform: isCollapsed ? "rotate(-90deg)" : "rotate(0deg)", flexShrink: 0,
                                                         }}></span>
@@ -8200,24 +8671,24 @@ function DetailedComparisonView({ initialStocks, onBack, computeRatiosFn, T }) {
                 }}
                     onClick={() => setShowColPicker(false)}>
                     <div onClick={e => e.stopPropagation()} style={{
-                        background: T.card, border: `1px solid ${T.border}`, borderRadius: 8,
+                        background: T.card, border: `1px solid ${T.border}`, borderRadius: 6,
                         padding: 20, minWidth: 560, maxWidth: 700, maxHeight: "82vh", overflowY: "auto",
                         boxShadow: "0 8px 32px rgba(0,0,0,0.2)"
                     }}>
                         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
-                            <div style={{ fontSize: 14, fontWeight: 700, color: T.text }}>Edit Columns</div>
+                            <div style={{ fontSize: 13, fontWeight: 600, color: T.text }}>Edit Columns</div>
                             <div style={{ display: "flex", gap: 8 }}>
                                 <button onClick={() => saveAndSetCols(DEFAULT_COLS)}
                                     style={{
                                         padding: "4px 12px", background: T.pill, border: `1px solid ${T.border}`,
-                                        borderRadius: 3, color: T.subtext, fontSize: 12, cursor: "pointer", fontFamily: "inherit"
+                                        borderRadius: 6, color: T.subtext, fontSize: 12, cursor: "pointer", fontFamily: "inherit"
                                     }}>
                                     Reset
                                 </button>
                                 <button onClick={() => setShowColPicker(false)}
                                     style={{
                                         padding: "4px 12px", background: T.green, border: "none",
-                                        borderRadius: 3, color: "#fff", fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: "inherit"
+                                        borderRadius: 6, color: "#fff", fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: "inherit"
                                     }}>
                                     Done
                                 </button>
@@ -8228,7 +8699,7 @@ function DetailedComparisonView({ initialStocks, onBack, computeRatiosFn, T }) {
                             return (
                                 <div key={group} style={{ marginBottom: 20 }}>
                                     <div style={{
-                                        fontSize: 10, fontWeight: 600, color: T.muted, textTransform: "uppercase",
+                                        fontSize: 11, fontWeight: 600, color: T.muted, textTransform: "uppercase",
                                         letterSpacing: ".08em", marginBottom: 7
                                     }}>{group}</div>
                                     <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
@@ -8236,7 +8707,7 @@ function DetailedComparisonView({ initialStocks, onBack, computeRatiosFn, T }) {
                                             const on = visibleCols.includes(c.key);
                                             return (
                                                 <button key={c.key} onClick={() => toggleCol(c.key)} style={{
-                                                    padding: "4px 11px", borderRadius: 3, cursor: "pointer",
+                                                    padding: "4px 11px", borderRadius: 6, cursor: "pointer",
                                                     fontFamily: "inherit", fontSize: 12, transition: ".1s",
                                                     border: `1px solid ${on ? T.text : T.border}`,
                                                     background: on ? T.surface : "transparent",
@@ -8263,7 +8734,7 @@ function DetailedComparisonView({ initialStocks, onBack, computeRatiosFn, T }) {
                 {/* Back */}
                 <button onClick={onBack} style={{
                     display: "flex", alignItems: "center", gap: 5, padding: "5px 12px",
-                    background: "transparent", border: `1px solid ${T.border}`, borderRadius: 3,
+                    background: "transparent", border: `1px solid ${T.border}`, borderRadius: 6,
                     color: T.subtext, fontSize: 12, cursor: "pointer", fontFamily: "inherit"
                 }}> Peer Table</button>
 
@@ -8285,7 +8756,7 @@ function DetailedComparisonView({ initialStocks, onBack, computeRatiosFn, T }) {
                             onBlur={() => setTimeout(() => setAddSugg([]), 200)}
                             placeholder="Add stock, e.g. WIPRO"
                             style={{
-                                padding: "6px 10px", borderRadius: 3, border: `1px solid ${T.border}`,
+                                padding: "6px 10px", borderRadius: 6, border: `1px solid ${T.border}`,
                                 background: T.inputBg, color: T.text, fontSize: 12,
                                 width: 180, outline: "none", fontFamily: "inherit"
                             }}
@@ -8294,14 +8765,14 @@ function DetailedComparisonView({ initialStocks, onBack, computeRatiosFn, T }) {
                             disabled={addLoading || !addQ.trim()}
                             style={{
                                 padding: "6px 14px", background: T.green, color: "#fff", border: "none",
-                                borderRadius: 3, fontSize: 12, fontWeight: 600, cursor: "pointer",
+                                borderRadius: 6, fontSize: 12, fontWeight: 600, cursor: "pointer",
                                 fontFamily: "inherit", opacity: addLoading || !addQ.trim() ? 0.5 : 1
                             }}>
                             {addLoading ? "" : "+ Add"}
                         </button>
                         <button onClick={() => setShowColPicker(true)} style={{
                             padding: "6px 12px", background: "transparent", color: T.subtext,
-                            border: `1px solid ${T.border}`, borderRadius: 3,
+                            border: `1px solid ${T.border}`, borderRadius: 6,
                             fontSize: 12, cursor: "pointer", fontFamily: "inherit",
                             display: "flex", alignItems: "center", gap: 4
                         }}> Columns</button>
@@ -8310,7 +8781,7 @@ function DetailedComparisonView({ initialStocks, onBack, computeRatiosFn, T }) {
                     {addSugg.length > 0 && (
                         <div style={{
                             position: "absolute", top: "110%", right: 0, zIndex: 500,
-                            background: T.card, border: `1px solid ${T.border}`, borderRadius: 4,
+                            background: T.card, border: `1px solid ${T.border}`, borderRadius: 6,
                             boxShadow: "0 4px 16px rgba(0,0,0,0.15)", minWidth: 240
                         }}>
                             {addSugg.map(s => (
@@ -8321,7 +8792,7 @@ function DetailedComparisonView({ initialStocks, onBack, computeRatiosFn, T }) {
                                     }}
                                     onMouseOver={e => e.currentTarget.style.background = T.tableHead}
                                     onMouseOut={e => e.currentTarget.style.background = "transparent"}>
-                                    <span style={{ fontWeight: 700, color: ANCHOR_COL, minWidth: 72 }}>{s.ticker}</span>
+                                    <span style={{ fontWeight: 600, color: ANCHOR_COL, minWidth: 72 }}>{s.ticker}</span>
                                     <span style={{ color: T.subtext, fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{s.name}</span>
                                 </div>
                             ))}
@@ -8341,10 +8812,10 @@ function DetailedComparisonView({ initialStocks, onBack, computeRatiosFn, T }) {
                         display: "flex", alignItems: "center", gap: 6, padding: "4px 10px 4px 12px",
                         background: i === 0 ? `${ANCHOR_COL}14` : "transparent",
                         border: `1px solid ${i === 0 ? ANCHOR_COL + "55" : T.border}`,
-                        borderRadius: 3, fontSize: 12,
+                        borderRadius: 6, fontSize: 12,
                     }}>
                         {i === 0 && <span style={{ width: 6, height: 6, borderRadius: "50%", background: ANCHOR_COL, flexShrink: 0 }} />}
-                        <span style={{ fontWeight: 700, color: i === 0 ? ANCHOR_COL : T.text }}>{s.ticker}</span>
+                        <span style={{ fontWeight: 600, color: i === 0 ? ANCHOR_COL : T.text }}>{s.ticker}</span>
                         <span style={{ color: T.subtext, fontSize: 11, maxWidth: 130, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                             {s.name?.split(" ").slice(0, 3).join(" ")}
                         </span>
@@ -8378,9 +8849,9 @@ function DetailedComparisonView({ initialStocks, onBack, computeRatiosFn, T }) {
                             }}>Metric</th>
                             {stocks.map((s, si) => (
                                 <th key={s.ticker} style={thStyle(si)}>
-                                    <div style={{ fontSize: 13, fontWeight: 700, color: si === 0 ? ANCHOR_COL : T.text }}>
+                                    <div style={{ fontSize: 13, fontWeight: 600, color: si === 0 ? ANCHOR_COL : T.text }}>
                                         {s.ticker}
-                                        {si === 0 && <span style={{ fontSize: 9, marginLeft: 5, color: ANCHOR_COL, fontWeight: 600, opacity: .8 }}></span>}
+                                        {si === 0 && <span style={{ fontSize: 11, marginLeft: 5, color: ANCHOR_COL, fontWeight: 600, opacity: .8 }}></span>}
                                     </div>
                                     <div style={{
                                         fontSize: 11, fontWeight: 400, color: T.muted, marginTop: 2,
@@ -8389,7 +8860,7 @@ function DetailedComparisonView({ initialStocks, onBack, computeRatiosFn, T }) {
                                     }}>
                                         {s.name}
                                     </div>
-                                    <div style={{ fontSize: 10, color: si === 0 ? ANCHOR_COL : T.subtext, marginTop: 1, fontWeight: 400, letterSpacing: 0, textTransform: "none" }}>
+                                    <div style={{ fontSize: 11, color: si === 0 ? ANCHOR_COL : T.subtext, marginTop: 1, fontWeight: 400, letterSpacing: 0, textTransform: "none" }}>
                                         {s.industry || ""}
                                     </div>
                                 </th>
@@ -8406,7 +8877,7 @@ function DetailedComparisonView({ initialStocks, onBack, computeRatiosFn, T }) {
                                     <tr>
                                         <td colSpan={stocks.length + 1} style={{
                                             padding: "6px 16px",
-                                            fontSize: 10, fontWeight: 600, textTransform: "uppercase",
+                                            fontSize: 11, fontWeight: 600, textTransform: "uppercase",
                                             letterSpacing: ".08em", color: T.muted,
                                             background: T.bg, borderBottom: `1px solid ${T.border}`,
                                             borderTop: `1px solid ${T.border}`,
@@ -8446,7 +8917,7 @@ function DetailedComparisonView({ initialStocks, onBack, computeRatiosFn, T }) {
                                                             <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 5 }}>
                                                                 {isBest && stocks.length > 1 && (
                                                                     <span style={{
-                                                                        fontSize: 9, padding: "1px 5px", borderRadius: 2,
+                                                                        fontSize: 11, padding: "1px 5px", borderRadius: 2,
                                                                         background: T.tableHead, color: T.subtext,
                                                                         fontWeight: 600, letterSpacing: ".06em",
                                                                         border: `1px solid ${T.border}`, flexShrink: 0
@@ -8846,12 +9317,12 @@ function P2PTab({ currentData, sidebarRatiosRef, T }) {
     };
 
     const thBase = {
-        padding: "9px 12px", fontSize: 10, fontWeight: 700, textTransform: "uppercase",
+        padding: "9px 12px", fontSize: 11, fontWeight: 600, textTransform: "uppercase",
         letterSpacing: ".06em", whiteSpace: "nowrap", cursor: "pointer", userSelect: "none",
         background: T.tableHead, borderBottom: `2px solid ${T.border}`
     };
     const tdBase = {
-        padding: "8px 12px", fontSize: 12.5, borderBottom: `1px solid ${T.border}`,
+        padding: "8px 12px", fontSize: 12, borderBottom: `1px solid ${T.border}`,
         whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums"
     };
 
@@ -8891,7 +9362,7 @@ function P2PTab({ currentData, sidebarRatiosRef, T }) {
                 <div style={{ position: "fixed", inset: 0, zIndex: 1000, background: "rgba(0,0,0,0.45)", display: "flex", alignItems: "center", justifyContent: "center" }}
                     onClick={() => setShowColPicker(false)}>
                     <div onClick={e => e.stopPropagation()} style={{
-                        background: T.card, border: `1px solid ${T.border}`, borderRadius: 12,
+                        background: T.card, border: `1px solid ${T.border}`, borderRadius: 10,
                         padding: isP2PPhone ? 16 : 20,
                         minWidth: isP2PMobile ? "min(92vw, 560px)" : 560,
                         width: isP2PMobile ? "92vw" : "auto",
@@ -8899,27 +9370,27 @@ function P2PTab({ currentData, sidebarRatiosRef, T }) {
                         boxShadow: "0 8px 32px rgba(0,0,0,0.2)"
                     }}>
                         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
-                            <div style={{ fontSize: 14, fontWeight: 700, color: T.text }}>Edit Columns</div>
+                            <div style={{ fontSize: 13, fontWeight: 600, color: T.text }}>Edit Columns</div>
                             <div style={{ display: "flex", gap: 8 }}>
                                 <button onClick={() => { setVisibleCols(DEFAULT_COLS); try { localStorage.setItem("p2p_visible_cols", JSON.stringify(DEFAULT_COLS)); } catch { } }}
-                                    style={{ padding: "4px 12px", background: T.pill, border: `1px solid ${T.border}`, borderRadius: 5, color: T.subtext, fontSize: 11, cursor: "pointer", fontFamily: "inherit" }}>
+                                    style={{ padding: "4px 12px", background: T.pill, border: `1px solid ${T.border}`, borderRadius: 6, color: T.subtext, fontSize: 11, cursor: "pointer", fontFamily: "inherit" }}>
                                     Reset
                                 </button>
                                 <button onClick={() => setShowColPicker(false)}
-                                    style={{ padding: "4px 12px", background: T.green, border: "none", borderRadius: 5, color: "#fff", fontSize: 11, cursor: "pointer", fontFamily: "inherit", fontWeight: 600 }}>
+                                    style={{ padding: "4px 12px", background: T.green, border: "none", borderRadius: 6, color: "#fff", fontSize: 11, cursor: "pointer", fontFamily: "inherit", fontWeight: 600 }}>
                                     Done
                                 </button>
                             </div>
                         </div>
                         {Object.entries(colGroups).map(([group, cols]) => (
                             <div key={group} style={{ marginBottom: 16 }}>
-                                <div style={{ fontSize: 10, fontWeight: 700, color: T.muted, textTransform: "uppercase", letterSpacing: ".07em", marginBottom: 8 }}>{group}</div>
+                                <div style={{ fontSize: 11, fontWeight: 600, color: T.muted, textTransform: "uppercase", letterSpacing: ".07em", marginBottom: 8 }}>{group}</div>
                                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                                     {cols.map(c => {
                                         const on = visibleCols.includes(c.key);
                                         return (
                                             <button key={c.key} onClick={() => toggleCol(c.key)} style={{
-                                                padding: "5px 12px", borderRadius: 5, cursor: "pointer", fontFamily: "inherit", fontSize: 12,
+                                                padding: "5px 12px", borderRadius: 6, cursor: "pointer", fontFamily: "inherit", fontSize: 12,
                                                 border: `1px solid ${on ? T.green : T.border}`,
                                                 background: on ? T.greenGlow : T.pill,
                                                 color: on ? T.greenText : T.subtext,
@@ -8946,9 +9417,9 @@ function P2PTab({ currentData, sidebarRatiosRef, T }) {
                 borderBottom: `1px solid ${T.border}`
             }}>
                 <div>
-                    <div style={{ fontSize: isP2PMobile ? 18 : 16, fontWeight: 700, color: T.text, marginBottom: 5 }}>Peer Comparison</div>
+                    <div style={{ fontSize: isP2PMobile ? 20 : 16, fontWeight: 600, color: T.text, marginBottom: 5 }}>Peer Comparison</div>
                     <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-                        {sector && <span style={{ padding: "2px 9px", background: T.greenGlow, color: T.green, borderRadius: 4, fontSize: 11, fontWeight: 600 }}>{sector}</span>}
+                        {sector && <span style={{ padding: "2px 9px", background: T.greenGlow, color: T.green, borderRadius: 6, fontSize: 11, fontWeight: 600 }}>{sector}</span>}
                         {!sector && <span style={{ fontSize: 12, color: T.muted }}>Load a stock to auto-detect sector</span>}
                     </div>
                 </div>
@@ -8957,13 +9428,13 @@ function P2PTab({ currentData, sidebarRatiosRef, T }) {
                     <input value={searchQ} onChange={e => setSearchQ(e.target.value)}
                         onKeyDown={e => e.key === "Enter" && handleSearch()}
                         placeholder={sector || "e.g. Chemicals"}
-                        style={{ padding: "8px 10px", borderRadius: 8, border: `1px solid ${T.border}`, background: T.inputBg, color: T.text, fontSize: 12, width: isP2PMobile ? "100%" : 170, flex: isP2PMobile ? "1 1 100%" : "0 0 auto", outline: "none", fontFamily: "inherit" }} />
+                        style={{ padding: "8px 10px", borderRadius: 6, border: `1px solid ${T.border}`, background: T.inputBg, color: T.text, fontSize: 12, width: isP2PMobile ? "100%" : 170, flex: isP2PMobile ? "1 1 100%" : "0 0 auto", outline: "none", fontFamily: "inherit" }} />
                     <button onClick={handleSearch} disabled={loading}
-                        style={{ padding: "8px 14px", background: T.green, color: "#fff", border: "none", borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: "inherit", minWidth: isP2PMobile ? 88 : "auto" }}>
+                        style={{ padding: "8px 14px", background: T.green, color: "#fff", border: "none", borderRadius: 6, fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: "inherit", minWidth: isP2PMobile ? 88 : "auto" }}>
                         {loading ? "" : "Go"}
                     </button>
                     <button onClick={() => setShowColPicker(true)}
-                        style={{ padding: "8px 14px", background: T.pill, color: T.subtext, border: `1px solid ${T.border}`, borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: "inherit", display: "flex", alignItems: "center", gap: 5 }}>
+                        style={{ padding: "8px 14px", background: T.pill, color: T.subtext, border: `1px solid ${T.border}`, borderRadius: 6, fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: "inherit", display: "flex", alignItems: "center", gap: 5 }}>
                         Columns
                     </button>
                 </div>
@@ -8998,18 +9469,18 @@ function P2PTab({ currentData, sidebarRatiosRef, T }) {
                             { label: "Median P/S", value: median("ps") != null ? median("ps").toFixed(2) : "", unit: "x", icon: "" },
                             { label: "Median D/E", value: median("debt_eq") != null ? median("debt_eq").toFixed(2) : "", unit: "x", icon: "" },
                         ].map((c, i) => (
-                            <div key={i} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 14, padding: isP2PMobile ? "12px 12px" : "12px 16px", display: "flex", alignItems: "center", gap: 12, boxShadow: isP2PMobile ? `0 10px 22px ${T.shadow}` : "none" }}>
-                                <div style={{ fontSize: 22 }}>{c.icon}</div>
+                            <div key={i} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, padding: isP2PMobile ? "12px 12px" : "12px 16px", display: "flex", alignItems: "center", gap: 12, boxShadow: isP2PMobile ? `0 10px 22px ${T.shadow}` : "none" }}>
+                                <div style={{ fontSize: 20 }}>{c.icon}</div>
                                 <div>
-                                    <div style={{ fontSize: 9, fontWeight: 700, color: T.muted, textTransform: "uppercase", letterSpacing: ".07em", marginBottom: 3 }}>{c.label}</div>
-                                    <div style={{ fontSize: 19, fontWeight: 700, color: T.text }}>{c.value}<span style={{ fontSize: 11, color: T.muted, marginLeft: 2 }}>{c.unit}</span></div>
+                                    <div style={{ fontSize: 11, fontWeight: 600, color: T.muted, textTransform: "uppercase", letterSpacing: ".07em", marginBottom: 3 }}>{c.label}</div>
+                                    <div style={{ fontSize: 20, fontWeight: 600, color: T.text }}>{c.value}<span style={{ fontSize: 11, color: T.muted, marginLeft: 2 }}>{c.unit}</span></div>
                                 </div>
                             </div>
                         ))}
                     </div>
 
                     {/* Peer table */}
-                    <div style={{ margin: isP2PMobile ? "0 14px" : "0 20px 0", borderRadius: isP2PMobile ? 16 : 10, border: `1px solid ${T.border}`, overflow: "hidden", background: T.card, boxShadow: isP2PMobile ? `0 14px 30px ${T.shadow}` : "none" }}>
+                    <div style={{ margin: isP2PMobile ? "0 14px" : "0 20px 0", borderRadius: isP2PMobile ? 10 : 10, border: `1px solid ${T.border}`, overflow: "hidden", background: T.card, boxShadow: isP2PMobile ? `0 14px 30px ${T.shadow}` : "none" }}>
                         <div style={{ overflowX: "auto" }}>
                             <table style={{ width: "100%", borderCollapse: "collapse" }}>
                                 <thead>
@@ -9038,7 +9509,7 @@ function P2PTab({ currentData, sidebarRatiosRef, T }) {
                                                 onMouseOut={e => e.currentTarget.style.background = rowBg}>
                                                 <td style={{ ...tdBase, textAlign: "right", color: T.muted, fontSize: 11, paddingRight: 12 }}>{idx + 1}</td>
                                                 <td style={{ ...tdBase, textAlign: "left", minWidth: 180 }}>
-                                                    <div style={{ fontWeight: 600, color: isCur ? T.green : T.text, fontSize: 12.5 }}>
+                                                    <div style={{ fontWeight: 600, color: isCur ? T.green : T.text, fontSize: 12 }}>
                                                         {row.name || ""}{isCur ? " " : ""}
                                                     </div>
                                                 </td>
@@ -9058,17 +9529,17 @@ function P2PTab({ currentData, sidebarRatiosRef, T }) {
                                     {/* Sector median */}
                                     <tr style={{ background: T.tableHead, borderTop: `2px solid ${T.border}` }}>
                                         <td style={{ ...tdBase, textAlign: "right", color: T.muted }}>~</td>
-                                        <td style={{ ...tdBase, textAlign: "left", fontWeight: 700, fontSize: 11, color: T.subtext }}>Median ({peers.length} cos.)</td>
+                                        <td style={{ ...tdBase, textAlign: "left", fontWeight: 600, fontSize: 11, color: T.subtext }}>Median ({peers.length} cos.)</td>
                                         {activeCols.map(col => {
                                             const m = median(col.key);
-                                            return <td key={col.key} style={{ ...tdBase, textAlign: "right", fontWeight: 600, fontSize: 11.5, color: T.subtext }}>{m != null ? col.fmt(m) : ""}</td>;
+                                            return <td key={col.key} style={{ ...tdBase, textAlign: "right", fontWeight: 600, fontSize: 11, color: T.subtext }}>{m != null ? col.fmt(m) : ""}</td>;
                                         })}
                                     </tr>
                                     {/*  Compare with row  */}
                                     <tr style={{ background: T.tableHead }}>
                                         <td colSpan={2 + activeCols.length} style={{ ...tdBase, padding: "11px 18px" }}>
                                             <div style={{ display: "flex", alignItems: isP2PMobile ? "stretch" : "center", gap: 10, flexWrap: "wrap" }}>
-                                                <span style={{ fontSize: 12, fontWeight: 700, color: T.subtext, whiteSpace: "nowrap" }}>
+                                                <span style={{ fontSize: 12, fontWeight: 600, color: T.subtext, whiteSpace: "nowrap" }}>
                                                     Compare with:
                                                 </span>
                                                 <div style={{ position: "relative", width: isP2PMobile ? "100%" : "auto" }}>
@@ -9082,7 +9553,7 @@ function P2PTab({ currentData, sidebarRatiosRef, T }) {
                                                         onBlur={() => setTimeout(() => setCmpSugg([]), 200)}
                                                         placeholder="Type ticker + Enter"
                                                         style={{
-                                                            padding: "6px 12px", borderRadius: 7,
+                                                            padding: "6px 12px", borderRadius: 6,
                                                             border: `1.5px solid ${T.green}`,
                                                             background: T.inputBg, color: T.text,
                                                             fontSize: 12, width: isP2PMobile ? "100%" : 195, outline: "none", fontFamily: "inherit", boxSizing: "border-box"
@@ -9091,7 +9562,7 @@ function P2PTab({ currentData, sidebarRatiosRef, T }) {
                                                     {cmpSugg.length > 0 && (
                                                         <div style={{
                                                             position: "absolute", bottom: "110%", left: 0, zIndex: 400,
-                                                            background: T.card, border: `1px solid ${T.border}`, borderRadius: 8,
+                                                            background: T.card, border: `1px solid ${T.border}`, borderRadius: 6,
                                                             boxShadow: "0 -4px 20px rgba(0,0,0,0.18)", minWidth: 260, marginBottom: 4
                                                         }}>
                                                             {cmpSugg.map(s => (
@@ -9100,7 +9571,7 @@ function P2PTab({ currentData, sidebarRatiosRef, T }) {
                                                                     style={{ padding: "8px 14px", cursor: "pointer", display: "flex", alignItems: "center", gap: 10, fontSize: 12, borderBottom: `1px solid ${T.border}` }}
                                                                     onMouseOver={e => e.currentTarget.style.background = T.hover}
                                                                     onMouseOut={e => e.currentTarget.style.background = "transparent"}>
-                                                                    <span style={{ fontWeight: 700, color: T.green, minWidth: 90 }}>{s.ticker}</span>
+                                                                    <span style={{ fontWeight: 600, color: T.green, minWidth: 90 }}>{s.ticker}</span>
                                                                     <span style={{ color: T.subtext, fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{s.name}</span>
                                                                 </div>
                                                             ))}
@@ -9112,7 +9583,7 @@ function P2PTab({ currentData, sidebarRatiosRef, T }) {
                                                     disabled={cmpLoading || !cmpQ.trim()}
                                                     style={{
                                                         padding: "6px 16px", background: T.green, color: "#fff",
-                                                        border: "none", borderRadius: 7, fontSize: 12, fontWeight: 600,
+                                                        border: "none", borderRadius: 6, fontSize: 12, fontWeight: 600,
                                                         cursor: "pointer", fontFamily: "inherit",
                                                         opacity: cmpLoading || !cmpQ.trim() ? 0.5 : 1,
                                                         display: "flex", alignItems: "center", gap: 6, minHeight: 36
@@ -9288,7 +9759,7 @@ function ShareholdingTab({ sym, T }) {
     });
 
     const TH = {
-        padding: "8px 12px", fontSize: 10, fontWeight: 700, color: T.muted,
+        padding: "8px 12px", fontSize: 11, fontWeight: 600, color: T.muted,
         background: T.tableHead, borderBottom: `1px solid ${T.border}`,
         whiteSpace: "nowrap", textAlign: "right",
         letterSpacing: ".06em", textTransform: "uppercase",
@@ -9335,11 +9806,11 @@ function ShareholdingTab({ sym, T }) {
                             }}>
                                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 12 }}>
                                     <div>
-                                        <div style={{ fontSize: 14, fontWeight: 700, color: T.text }}>{colLabels[sourceIdx]}</div>
+                                        <div style={{ fontSize: 13, fontWeight: 600, color: T.text }}>{colLabels[sourceIdx]}</div>
                                         <div style={{ fontSize: 11, color: T.muted, marginTop: 2 }}>{shView === "yearly" ? "Year-end snapshot" : "Quarter-end mix"}</div>
                                     </div>
                                     {isLatest && (
-                                        <span style={{ padding: "4px 9px", borderRadius: 999, background: T.greenGlow, color: T.greenText, fontSize: 10, fontWeight: 700 }}>
+                                        <span style={{ padding: "4px 9px", borderRadius: 999, background: T.greenGlow, color: T.greenText, fontSize: 11, fontWeight: 600 }}>
                                             Latest
                                         </span>
                                     )}
@@ -9350,11 +9821,11 @@ function ShareholdingTab({ sym, T }) {
                                         const prev = cols[sourceIdx - 1]?.[cat.key];
                                         const diff = (val != null && prev != null) ? val - prev : null;
                                         return (
-                                            <div key={cat.key} style={{ padding: "10px 10px", borderRadius: 12, background: T.tableHead, border: `1px solid ${T.border}88` }}>
-                                                <div style={{ fontSize: 9, color: T.muted, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".07em", marginBottom: 4 }}>{cat.label}</div>
-                                                <div style={{ fontSize: 15, fontWeight: 700, color: T.text }}>{val != null ? `${Number(val).toFixed(2)}%` : ""}</div>
+                                            <div key={cat.key} style={{ padding: "10px 10px", borderRadius: 10, background: T.tableHead, border: `1px solid ${T.border}88` }}>
+                                                <div style={{ fontSize: 11, color: T.muted, fontWeight: 600, textTransform: "uppercase", letterSpacing: ".07em", marginBottom: 4 }}>{cat.label}</div>
+                                                <div style={{ fontSize: 15, fontWeight: 600, color: T.text }}>{val != null ? `${Number(val).toFixed(2)}%` : ""}</div>
                                                 {diff != null && Math.abs(diff) >= 0.01 && (
-                                                    <div style={{ fontSize: 10, marginTop: 4, color: diff > 0 ? T.pos : T.neg }}>
+                                                    <div style={{ fontSize: 11, marginTop: 4, color: diff > 0 ? T.pos : T.neg }}>
                                                         {diff > 0 ? "" : ""} {Math.abs(diff).toFixed(2)}
                                                     </div>
                                                 )}
@@ -9480,7 +9951,7 @@ function ShareholdingTab({ sym, T }) {
                                                     <span style={{ color: T.text }}>{val != null ? `${Number(val).toFixed(2)}%` : ""}</span>
                                                     {diff != null && Math.abs(diff) >= 0.01 && (
                                                         <span style={{
-                                                            fontSize: 9.5, marginLeft: 4,
+                                                            fontSize: 11, marginLeft: 4,
                                                             color: diff > 0 ? T.pos : T.neg
                                                         }}>
                                                             {diff > 0 ? "" : ""}{Math.abs(diff).toFixed(2)}
@@ -9697,7 +10168,7 @@ function CompanyAnnouncementsTab({ nseCode, bseCode, sym, T }) {
                         <path d="M11 5.882V19.24a1.76 1.76 0 01-3.417.592l-2.147-6.15M18 13a3 3 0 100-6M5.436 13.683A4.001 4.001 0 017 6h1.832c4.1 0 7.625-1.952 9.168-4.938" />
                     </svg>
                 </div>
-                <div style={{ fontSize: 16, fontWeight: 800, color: T.text, letterSpacing: "-.02em" }}>No company selected</div>
+                <div style={{ fontSize: 16, fontWeight: 600, color: T.text, letterSpacing: "-.02em" }}>No company selected</div>
                 <div style={{ fontSize: 13, color: T.subtext, marginTop: 6 }}>Search for a stock to view its exchange announcements.</div>
             </div>
         );
@@ -9786,69 +10257,69 @@ function CompanyAnnouncementsTab({ nseCode, bseCode, sym, T }) {
                 @keyframes ann2Shimmer { 0% { background-position: -400px 0; } 100% { background-position: 400px 0; } }
                 .ann2-wrap { display:flex; flex-direction:column; gap:16px; width:100%; }
                 .ann2-stats { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:12px; }
-                .ann2-stat { background:${T.card}; border:1px solid ${T.border}; border-radius:14px; padding:14px 16px; box-shadow:${T.shadowSm || "none"}; min-width:0; }
-                .ann2-stat-label { font-size:9.5px; font-weight:800; letter-spacing:.14em; text-transform:uppercase; color:${T.muted}; }
-                .ann2-stat-val { margin-top:6px; font-size:22px; font-weight:800; letter-spacing:-.03em; color:${T.text}; font-family:'IBM Plex Mono',monospace; font-variant-numeric:tabular-nums; line-height:1.1; }
+                .ann2-stat { background:${T.card}; border:1px solid ${T.border}; border-radius:10px; padding:14px 16px; box-shadow:${T.shadowSm || "none"}; min-width:0; }
+                .ann2-stat-label { font-size:11px; font-weight:600; letter-spacing:.14em; text-transform:uppercase; color:${T.muted}; }
+                .ann2-stat-val { margin-top:6px; font-size:20px; font-weight:600; letter-spacing:-.03em; color:${T.text}; font-family:'IBM Plex Mono',monospace; font-variant-numeric:tabular-nums; line-height:1.1; }
                 .ann2-stat-sub { margin-top:4px; font-size:11px; color:${T.subtext}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-                .ann2-toolbar { background:${T.card}; border:1px solid ${T.border}; border-radius:16px; padding:16px 18px; box-shadow:${T.shadowMd || T.shadow}; display:flex; flex-direction:column; gap:14px; }
+                .ann2-toolbar { background:${T.card}; border:1px solid ${T.border}; border-radius:10px; padding:16px 18px; box-shadow:${T.shadowMd || T.shadow}; display:flex; flex-direction:column; gap:14px; }
                 .ann2-toolbar-top { display:flex; align-items:center; gap:12px; }
                 .ann2-search { position:relative; flex:1; min-width:0; }
                 .ann2-search svg { position:absolute; left:14px; top:50%; transform:translateY(-50%); color:${T.muted}; pointer-events:none; }
-                .ann2-search input { width:100%; box-sizing:border-box; padding:11px 38px 11px 40px; border-radius:12px; border:1px solid ${T.border}; background:${T.inputBg}; color:${T.text}; font-size:13px; font-family:inherit; outline:none; transition:border-color .15s, box-shadow .15s, background .15s; }
+                .ann2-search input { width:100%; box-sizing:border-box; padding:11px 38px 11px 40px; border-radius:10px; border:1px solid ${T.border}; background:${T.inputBg}; color:${T.text}; font-size:13px; font-family:inherit; outline:none; transition:border-color .15s, box-shadow .15s, background .15s; }
                 .ann2-search input::placeholder { color:${T.muted}; }
                 .ann2-search input:hover { border-color:${T.borderStrong}; }
                 .ann2-search input:focus { border-color:${T.accent || T.green}; box-shadow:0 0 0 3px ${T.accentFill || T.greenGlow}; background:${T.surface}; }
-                .ann2-clear { position:absolute; right:8px; top:50%; transform:translateY(-50%); width:24px; height:24px; border-radius:50%; border:none; background:${T.mutedFill || T.hover}; color:${T.subtext}; cursor:pointer; font-size:14px; line-height:1; display:flex; align-items:center; justify-content:center; padding:0; }
+                .ann2-clear { position:absolute; right:8px; top:50%; transform:translateY(-50%); width:24px; height:24px; border-radius:50%; border:none; background:${T.mutedFill || T.hover}; color:${T.subtext}; cursor:pointer; font-size:13px; line-height:1; display:flex; align-items:center; justify-content:center; padding:0; }
                 .ann2-clear:hover { color:${T.text}; }
-                .ann2-refresh { display:inline-flex; align-items:center; gap:7px; padding:10px 16px; border-radius:12px; border:1px solid ${T.border}; background:${T.surface}; color:${T.text}; font-size:12px; font-weight:700; font-family:inherit; cursor:pointer; white-space:nowrap; transition:border-color .14s, background .14s; }
+                .ann2-refresh { display:inline-flex; align-items:center; gap:7px; padding:10px 16px; border-radius:10px; border:1px solid ${T.border}; background:${T.surface}; color:${T.text}; font-size:12px; font-weight:600; font-family:inherit; cursor:pointer; white-space:nowrap; transition:border-color .14s, background .14s; }
                 .ann2-refresh:hover { border-color:${T.borderStrong}; background:${T.hover}; }
                 .ann2-chips { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
-                .ann2-chip { display:inline-flex; align-items:center; gap:7px; padding:6px 12px; border-radius:999px; border:1px solid ${T.border}; background:${T.surface}; color:${T.subtext}; font-size:11.5px; font-weight:600; font-family:inherit; cursor:pointer; transition:border-color .12s, background .12s, color .12s; white-space:nowrap; }
+                .ann2-chip { display:inline-flex; align-items:center; gap:7px; padding:6px 12px; border-radius:999px; border:1px solid ${T.border}; background:${T.surface}; color:${T.subtext}; font-size:11px; font-weight:600; font-family:inherit; cursor:pointer; transition:border-color .12s, background .12s, color .12s; white-space:nowrap; }
                 .ann2-chip:hover { border-color:${T.borderStrong}; color:${T.text}; background:${T.hover}; }
-                .ann2-chip .n { font-family:'IBM Plex Mono',monospace; font-size:10px; font-weight:700; padding:1px 6px; border-radius:999px; background:${T.mutedFill || T.hover}; color:${T.subtext}; }
+                .ann2-chip .n { font-family:'IBM Plex Mono',monospace; font-size:11px; font-weight:600; padding:1px 6px; border-radius:999px; background:${T.mutedFill || T.hover}; color:${T.subtext}; }
                 .ann2-chip.active { background:${T.accent || T.green}; border-color:${T.accent || T.green}; color:#fff; }
                 .ann2-chip.active .n { background:rgba(255,255,255,.2); color:#fff; }
                 .ann2-chip.more { border-style:dashed; color:${T.greenText}; }
-                .ann2-result-note { font-size:11.5px; color:${T.subtext}; display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+                .ann2-result-note { font-size:11px; color:${T.subtext}; display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; }
                 .ann2-month { display:flex; align-items:center; gap:12px; margin:8px 0 10px; }
-                .ann2-month-label { font-size:10px; font-weight:800; letter-spacing:.16em; text-transform:uppercase; color:${T.greenText}; white-space:nowrap; }
+                .ann2-month-label { font-size:11px; font-weight:600; letter-spacing:.16em; text-transform:uppercase; color:${T.greenText}; white-space:nowrap; }
                 .ann2-month-rule { flex:1; height:1px; background:linear-gradient(90deg, ${T.border} 0%, transparent 100%); }
-                .ann2-month-count { font-size:10.5px; font-weight:700; color:${T.muted}; white-space:nowrap; }
+                .ann2-month-count { font-size:11px; font-weight:600; color:${T.muted}; white-space:nowrap; }
                 .ann2-group { display:flex; flex-direction:column; gap:12px; }
                 .ann2-date { padding-top:14px; text-align:right; }
-                .ann2-day { font-family:'IBM Plex Mono',monospace; font-size:22px; font-weight:700; color:${T.text}; line-height:1; letter-spacing:-.02em; }
-                .ann2-mon { margin-top:3px; font-size:10px; font-weight:800; letter-spacing:.14em; color:${T.subtext}; }
-                .ann2-time { margin-top:3px; font-size:10px; color:${T.muted}; font-family:'IBM Plex Mono',monospace; }
+                .ann2-day { font-family:'IBM Plex Mono',monospace; font-size:20px; font-weight:600; color:${T.text}; line-height:1; letter-spacing:-.02em; }
+                .ann2-mon { margin-top:3px; font-size:11px; font-weight:600; letter-spacing:.14em; color:${T.subtext}; }
+                .ann2-time { margin-top:3px; font-size:11px; color:${T.muted}; font-family:'IBM Plex Mono',monospace; }
                 .ann2-rail { position:relative; }
                 .ann2-line { position:absolute; left:50%; top:0; width:1px; margin-left:-0.5px; background:${T.border}; }
                 .ann2-dot { position:absolute; left:50%; top:19px; width:9px; height:9px; margin-left:-4.5px; border-radius:50%; }
-                .ann2-card { background:${T.card}; border:1px solid ${T.border}; border-radius:14px; padding:14px 18px 14px 16px; box-shadow:${T.shadowSm || "none"}; transition:box-shadow .16s, border-color .16s, transform .16s; min-width:0; }
+                .ann2-card { background:${T.card}; border:1px solid ${T.border}; border-radius:10px; padding:14px 18px 14px 16px; box-shadow:${T.shadowSm || "none"}; transition:box-shadow .16s, border-color .16s, transform .16s; min-width:0; }
                 .ann2-card:hover { box-shadow:${T.shadowMd || T.shadow}; transform:translateY(-1px); }
                 .ann2-card.open { box-shadow:${T.shadowLg || T.shadow}; }
                 .ann2-card-top { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px; }
-                .ann2-cat { display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:8px; border:1px solid; font-size:10.5px; font-weight:800; letter-spacing:.04em; }
-                .ann2-tag { padding:3px 8px; border-radius:6px; border:1px solid; font-size:9.5px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; }
-                .ann2-meta-inline { margin-left:auto; font-size:10.5px; color:${T.muted}; font-family:'IBM Plex Mono',monospace; }
-                .ann2-text { font-size:13.5px; line-height:1.65; color:${T.text}; overflow-wrap:anywhere; white-space:pre-line; }
+                .ann2-cat { display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:6px; border:1px solid; font-size:11px; font-weight:600; letter-spacing:.04em; }
+                .ann2-tag { padding:3px 8px; border-radius:6px; border:1px solid; font-size:11px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; }
+                .ann2-meta-inline { margin-left:auto; font-size:11px; color:${T.muted}; font-family:'IBM Plex Mono',monospace; }
+                .ann2-text { font-size:13px; line-height:1.65; color:${T.text}; overflow-wrap:anywhere; white-space:pre-line; }
                 .ann2-text.clamp { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
                 .ann2-card-foot { display:flex; align-items:center; gap:10px; margin-top:12px; flex-wrap:wrap; }
                 .ann2-card-foot:empty { display:none; }
-                .ann2-attach { display:inline-flex; align-items:center; gap:7px; padding:6px 12px; border-radius:9px; border:1px solid ${T.green}44; background:${T.greenGlow}; color:${T.greenText}; font-size:11.5px; font-weight:700; text-decoration:none; transition:border-color .12s, background .12s; }
+                .ann2-attach { display:inline-flex; align-items:center; gap:7px; padding:6px 12px; border-radius:10px; border:1px solid ${T.green}44; background:${T.greenGlow}; color:${T.greenText}; font-size:11px; font-weight:600; text-decoration:none; transition:border-color .12s, background .12s; }
                 .ann2-attach:hover { border-color:${T.green}; }
-                .ann2-size { font-family:'IBM Plex Mono',monospace; font-size:10px; font-weight:600; opacity:.75; padding-left:7px; border-left:1px solid ${T.green}44; }
-                .ann2-more { margin-left:auto; display:inline-flex; align-items:center; gap:5px; padding:5px 8px; border:none; background:transparent; color:${T.subtext}; font-size:11.5px; font-weight:700; font-family:inherit; cursor:pointer; border-radius:8px; }
+                .ann2-size { font-family:'IBM Plex Mono',monospace; font-size:11px; font-weight:600; opacity:.75; padding-left:7px; border-left:1px solid ${T.green}44; }
+                .ann2-more { margin-left:auto; display:inline-flex; align-items:center; gap:5px; padding:5px 8px; border:none; background:transparent; color:${T.subtext}; font-size:11px; font-weight:600; font-family:inherit; cursor:pointer; border-radius:6px; }
                 .ann2-more:hover { color:${T.text}; background:${T.hover}; }
-                .ann2-loadmore { margin-top:8px; padding:12px 0; width:100%; border-radius:12px; border:1px dashed ${T.borderStrong}; background:${T.card}; color:${T.text}; font-size:12.5px; font-weight:700; font-family:inherit; cursor:pointer; transition:background .14s, border-color .14s; }
+                .ann2-loadmore { margin-top:8px; padding:12px 0; width:100%; border-radius:10px; border:1px dashed ${T.borderStrong}; background:${T.card}; color:${T.text}; font-size:12px; font-weight:600; font-family:inherit; cursor:pointer; transition:background .14s, border-color .14s; }
                 .ann2-loadmore:hover { background:${T.hover}; border-color:${T.green}; }
-                .ann2-skel { height:92px; border-radius:14px; border:1px solid ${T.border}; background:linear-gradient(90deg, ${T.card} 0%, ${T.hover} 50%, ${T.card} 100%); background-size:800px 100%; animation:ann2Shimmer 1.3s linear infinite; }
-                .ann2-empty { text-align:center; padding:44px 24px; border:1px dashed ${T.borderStrong}; border-radius:16px; background:${T.card}; }
-                .ann2-empty-icon { width:52px; height:52px; margin:0 auto 14px; border-radius:15px; display:flex; align-items:center; justify-content:center; background:${T.accentFill || T.greenGlow}; color:${T.accent || T.greenText}; }
-                .ann2-error { display:flex; gap:12px; align-items:flex-start; padding:16px 18px; border-radius:14px; background:${T.redGlow}; border:1px solid ${T.red}44; color:${T.redText}; font-size:13px; }
-                .ann2-linkbtn { margin-top:12px; padding:8px 16px; border-radius:10px; border:1px solid ${T.border}; background:${T.surface}; color:${T.greenText}; font-size:12px; font-weight:700; font-family:inherit; cursor:pointer; }
+                .ann2-skel { height:92px; border-radius:10px; border:1px solid ${T.border}; background:linear-gradient(90deg, ${T.card} 0%, ${T.hover} 50%, ${T.card} 100%); background-size:800px 100%; animation:ann2Shimmer 1.3s linear infinite; }
+                .ann2-empty { text-align:center; padding:44px 24px; border:1px dashed ${T.borderStrong}; border-radius:10px; background:${T.card}; }
+                .ann2-empty-icon { width:52px; height:52px; margin:0 auto 14px; border-radius:10px; display:flex; align-items:center; justify-content:center; background:${T.accentFill || T.greenGlow}; color:${T.accent || T.greenText}; }
+                .ann2-error { display:flex; gap:12px; align-items:flex-start; padding:16px 18px; border-radius:10px; background:${T.redGlow}; border:1px solid ${T.red}44; color:${T.redText}; font-size:13px; }
+                .ann2-linkbtn { margin-top:12px; padding:8px 16px; border-radius:10px; border:1px solid ${T.border}; background:${T.surface}; color:${T.greenText}; font-size:12px; font-weight:600; font-family:inherit; cursor:pointer; }
                 .ann2-linkbtn:hover { border-color:${T.green}; }
                 @media (max-width:900px) { .ann2-stats { grid-template-columns:repeat(2, minmax(0,1fr)); } }
                 @media (max-width:640px) {
-                    .ann2-toolbar { padding:12px; border-radius:14px; }
+                    .ann2-toolbar { padding:12px; border-radius:10px; }
                     .ann2-toolbar-top { flex-direction:column; align-items:stretch; }
                     .ann2-refresh { justify-content:center; }
                     .ann2-card { padding:12px 14px; }
@@ -9878,7 +10349,7 @@ function CompanyAnnouncementsTab({ nseCode, bseCode, sym, T }) {
                     </div>
                     <div className="ann2-stat">
                         <div className="ann2-stat-label">Latest filing</div>
-                        <div className="ann2-stat-val" style={{ fontSize: 17, paddingTop: 3 }}>{annStats.latestDate || "-"}</div>
+                        <div className="ann2-stat-val" style={{ fontSize: 15, paddingTop: 3 }}>{annStats.latestDate || "-"}</div>
                         <div className="ann2-stat-sub">{annStats.latestCat || "\u00A0"}</div>
                     </div>
                 </div>
@@ -9954,8 +10425,8 @@ function CompanyAnnouncementsTab({ nseCode, bseCode, sym, T }) {
                     <div className="ann2-empty-icon">
                         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
                     </div>
-                    <div style={{ fontSize: 15, fontWeight: 800, color: T.text }}>No announcements match your filters</div>
-                    <div style={{ fontSize: 12.5, color: T.subtext, marginTop: 5 }}>Try a different keyword or category.</div>
+                    <div style={{ fontSize: 15, fontWeight: 600, color: T.text }}>No announcements match your filters</div>
+                    <div style={{ fontSize: 12, color: T.subtext, marginTop: 5 }}>Try a different keyword or category.</div>
                     <button type="button" className="ann2-linkbtn" onClick={() => { setQuery(""); setCatFilter("all"); }}>Clear filters</button>
                 </div>
             )}
@@ -10156,7 +10627,7 @@ function PnlTab({ data, sharedTtmCol, T }) {
                             ))}
                             {/* TTM col */}
                             {hasTtm && (
-                                <th style={{ ...TH, paddingRight: 18, borderLeft: `2px solid ${T.border}`, color: T.greenText, fontWeight: 700 }}>TTM</th>
+                                <th style={{ ...TH, paddingRight: 18, borderLeft: `2px solid ${T.border}`, color: T.greenText, fontWeight: 600 }}>TTM</th>
                             )}
                         </tr>
                     </thead>
@@ -10169,7 +10640,7 @@ function PnlTab({ data, sharedTtmCol, T }) {
                                 <tr key={`sec-${ri}`}>
                                     <td colSpan={2 + enriched.length + (hasTtm ? 1 : 0)} style={{
                                         padding: "10px 18px 4px",
-                                        fontSize: 10, fontWeight: 700, textTransform: "uppercase",
+                                        fontSize: 11, fontWeight: 600, textTransform: "uppercase",
                                         letterSpacing: ".1em", color: T.muted,
                                         background: T.tableHead,
                                         borderBottom: `1px solid ${T.border}`,
@@ -10410,7 +10881,7 @@ function BalanceSheetTab({ data, T }) {
                                 <tr key={`sec-${ri}`}>
                                     <td colSpan={2 + periods.length} style={{
                                         padding: "10px 18px 4px",
-                                        fontSize: 10, fontWeight: 700, textTransform: "uppercase",
+                                        fontSize: 11, fontWeight: 600, textTransform: "uppercase",
                                         letterSpacing: ".1em", color: T.muted,
                                         background: T.tableHead,
                                         borderBottom: `1px solid ${T.border}`,
@@ -11324,7 +11795,7 @@ function RatiosTab({ data, sharedTtmCol, T }) {
                                 <span onClick={() => setDeExpanded(v => !v)}
                                     style={{ cursor: "pointer", userSelect: "none", display: "flex", alignItems: "center", gap: 6 }}>
                                     <span style={{
-                                        fontSize: 10, display: "inline-block", transition: "transform .15s",
+                                        fontSize: 11, display: "inline-block", transition: "transform .15s",
                                         transform: deExpanded ? "rotate(90deg)" : "rotate(0deg)"
                                     }}></span>
                                     Debt / Equity
@@ -12663,7 +13134,7 @@ function FilterPill({ filter, idx, onUpdate, onRemove, DS }) {
             border: `1px solid ${DS.border}`,
             background: DS.isDark ? "rgba(255,255,255,0.03)" : "rgba(255,255,255,0.92)",
             overflow: "hidden", flexShrink: 0,
-            fontSize: 12.5, fontFamily: DS.sans,
+            fontSize: 12, fontFamily: DS.sans,
             boxShadow: DS.isDark ? "0 1px 0 rgba(255,255,255,0.03)" : "0 1px 2px rgba(15,23,42,0.04), 0 6px 16px -10px rgba(15,23,42,0.14)",
             transition: "border-color .13s, box-shadow .13s, transform .13s",
         }}
@@ -12682,7 +13153,7 @@ function FilterPill({ filter, idx, onUpdate, onRemove, DS }) {
                 background: DS.isDark ? "rgba(255,255,255,0.03)" : "rgba(0,0,0,0.015)"
             }}>
                 <select value={filter.col} onChange={e => onUpdate(idx, { col: e.target.value })}
-                    style={{ ...selBase, fontSize: 12.5, fontWeight: 600, padding: "0 26px 0 14px", height: 36, width: selW(colLabel(filter.col)), textOverflow: "ellipsis" }}>
+                    style={{ ...selBase, fontSize: 12, fontWeight: 600, padding: "0 26px 0 14px", height: 36, width: selW(colLabel(filter.col)), textOverflow: "ellipsis" }}>
                     {SCREENER_GROUPS.map(grp => (
                         <optgroup key={grp} label={grp}>
                             {SCREENER_COLS.filter(c => c.group === grp).map(c => (
@@ -12700,7 +13171,7 @@ function FilterPill({ filter, idx, onUpdate, onRemove, DS }) {
             <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
                 <select value={filter.op} onChange={e => onUpdate(idx, { op: e.target.value })}
                     style={{
-                        ...selBase, fontSize: 12, fontWeight: 700,
+                        ...selBase, fontSize: 12, fontWeight: 600,
                         fontFamily: DS.mono, color: DS.accent,
                         padding: "0 18px 0 10px", height: 36, width: 58, letterSpacing: ".03em"
                     }}>
@@ -12723,7 +13194,7 @@ function FilterPill({ filter, idx, onUpdate, onRemove, DS }) {
                     style={{
                         width: 68, height: 36, border: "none", outline: "none",
                         background: "transparent", fontFamily: DS.mono,
-                        fontSize: 12.5, fontWeight: 600, color: DS.text,
+                        fontSize: 12, fontWeight: 600, color: DS.text,
                         padding: "0 10px", textAlign: "right",
                         fontVariantNumeric: "tabular-nums"
                     }}
@@ -12735,10 +13206,10 @@ function FilterPill({ filter, idx, onUpdate, onRemove, DS }) {
                         style={{
                             width: 30, height: 36, border: "none", outline: "none",
                             background: "transparent", fontFamily: DS.mono,
-                            fontSize: 12, fontWeight: 700, color: DS.isDark ? "#fb923c" : "#c2410c",
+                            fontSize: 12, fontWeight: 600, color: DS.isDark ? "#fb923c" : "#c2410c",
                             padding: "0 2px", textAlign: "right"
                         }} />
-                    <span style={{ fontSize: 12, fontWeight: 700, color: DS.isDark ? "#fb923c" : "#c2410c" }}>x</span>
+                    <span style={{ fontSize: 12, fontWeight: 600, color: DS.isDark ? "#fb923c" : "#c2410c" }}>x</span>
                     <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
                         <select value={filter.rhsCol || "net_block_1y"} onChange={e => onUpdate(idx, { rhsCol: e.target.value })}
                             style={{
@@ -12817,8 +13288,8 @@ function ColPickerPanel({ visibleCols, onSave, onClose, colSearch, setColSearch,
                 display: "flex", alignItems: "center", justifyContent: "space-between"
             }}>
                 <div>
-                    <div style={{ fontSize: 14, fontWeight: 700, color: DS.text, letterSpacing: "-0.01em" }}>Columns</div>
-                    <div style={{ fontSize: 11.5, color: DS.textMuted, marginTop: 2 }}>
+                    <div style={{ fontSize: 13, fontWeight: 600, color: DS.text, letterSpacing: "-0.01em" }}>Columns</div>
+                    <div style={{ fontSize: 11, color: DS.textMuted, marginTop: 2 }}>
                         {visibleCols.length} of {SCREENER_COLS.length} shown
                     </div>
                 </div>
@@ -12847,7 +13318,7 @@ function ColPickerPanel({ visibleCols, onSave, onClose, colSearch, setColSearch,
                         style={{
                             width: "100%", boxSizing: "border-box", fontFamily: DS.sans,
                             fontSize: 13, padding: "10px 12px 10px 30px",
-                            borderRadius: 12, border: `1px solid ${DS.border}`,
+                            borderRadius: 10, border: `1px solid ${DS.border}`,
                             background: DS.inputBg, color: DS.text, outline: "none",
                             transition: "border-color .15s"
                         }}
@@ -12863,7 +13334,7 @@ function ColPickerPanel({ visibleCols, onSave, onClose, colSearch, setColSearch,
                     return (
                         <div key={grp} style={{ marginBottom: 16 }}>
                             <div style={{
-                                fontSize: 10.5, fontWeight: 700, color: DS.textMuted,
+                                fontSize: 11, fontWeight: 600, color: DS.textMuted,
                                 textTransform: "uppercase", letterSpacing: ".07em",
                                 marginBottom: 8, paddingBottom: 6,
                                 borderBottom: `1px solid ${DS.border}`
@@ -13214,7 +13685,7 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
         background: active ? DS.accentDim : (DS.isDark ? "rgba(255,255,255,0.03)" : "rgba(255,255,255,0.92)"),
         border: `1px solid ${active ? DS.accent + "55" : DS.border}`,
         borderRadius: 999, color: active ? DS.accent : DS.textSub,
-        cursor: "pointer", fontSize: 12.5, fontWeight: active ? 600 : 500,
+        cursor: "pointer", fontSize: 12, fontWeight: active ? 600 : 500,
         fontFamily: DS.sans, transition: ".13s", whiteSpace: "nowrap",
         boxShadow: active
             ? (DS.isDark ? "0 1px 0 rgba(255,255,255,0.04)" : "0 8px 20px rgba(37,99,235,0.08)")
@@ -13224,8 +13695,8 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
         ...ghostBtn(active),
         justifyContent: "center",
         minHeight: 38,
-        borderRadius: 12,
-        fontWeight: active ? 700 : 500,
+        borderRadius: 10,
+        fontWeight: active ? 600 : 500,
         boxShadow: active ? `0 12px 24px ${DS.isDark ? "rgba(0,0,0,0.24)" : "rgba(15,23,42,0.08)"}` : "none",
     });
 
@@ -13267,13 +13738,13 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                         }} />
                         <div style={{ position: "relative", minWidth: 0 }}>
                             <div style={{
-                                fontSize: 10.5, fontWeight: 700, color: DS.accent, fontFamily: DS.mono,
+                                fontSize: 11, fontWeight: 600, color: DS.accent, fontFamily: DS.mono,
                                 textTransform: "uppercase", letterSpacing: ".14em", marginBottom: 9
                             }}>
                                 Screener
                             </div>
                             <div style={{
-                                fontSize: isScreenerMobile ? 22 : 28, fontWeight: 700, color: DS.text,
+                                fontSize: isScreenerMobile ? 20 : 28, fontWeight: 600, color: DS.text,
                                 letterSpacing: "-0.03em", lineHeight: 1.1, marginBottom: 8
                             }}>
                                 Stock Screens
@@ -13294,7 +13765,7 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                                 display: "inline-flex", alignItems: "center", gap: 7,
                                 padding: isScreenerMobile ? "10px 16px" : "10px 18px",
                                 background: DS.accent, border: `1px solid ${DS.accent}`, borderRadius: 999, color: "#fff",
-                                fontSize: 12.5, fontWeight: 600, fontFamily: DS.sans, cursor: "pointer",
+                                fontSize: 12, fontWeight: 600, fontFamily: DS.sans, cursor: "pointer",
                                 transition: "transform .15s, opacity .15s, box-shadow .15s", whiteSpace: "nowrap",
                                 boxShadow: DS.isDark ? "0 10px 28px rgba(37,99,235,0.28)" : "0 12px 26px rgba(37,99,235,0.18)",
                                 position: "relative"
@@ -13364,13 +13835,13 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                                                 if (e.key === "Escape") setEditingLibId(null);
                                             }}
                                             style={{
-                                                flex: 1, fontSize: 15.5, fontWeight: 650, color: DS.accent,
+                                                flex: 1, fontSize: 15, fontWeight: 600, color: DS.accent,
                                                 padding: "4px 10px", border: `1px solid ${DS.accent}`,
                                                 borderRadius: 10, background: DS.accentDim,
                                                 fontFamily: DS.sans, outline: "none", minWidth: 0
                                             }} />
                                     ) : (
-                                        <span style={{ fontSize: 16, fontWeight: 650, color: DS.text, letterSpacing: "-0.02em", lineHeight: 1.25 }}>
+                                        <span style={{ fontSize: 16, fontWeight: 600, color: DS.text, letterSpacing: "-0.02em", lineHeight: 1.25 }}>
                                             {sc.name}
                                         </span>
                                     )}
@@ -13380,7 +13851,7 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                                                 display: "flex", alignItems: "center", justifyContent: "center",
                                                 width: 22, height: 22, marginTop: -1,
                                                 background: "none", border: "none", color: DS.textMuted,
-                                                cursor: "pointer", opacity: .38, padding: 0, borderRadius: 5,
+                                                cursor: "pointer", opacity: .38, padding: 0, borderRadius: 6,
                                                 transition: "opacity .12s, background .12s"
                                             }}
                                             onMouseEnter={e => { e.stopPropagation(); e.currentTarget.style.opacity = "1"; e.currentTarget.style.background = DS.isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.05)"; }}
@@ -13396,7 +13867,7 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                                                     display: "flex", alignItems: "center", justifyContent: "center",
                                                     width: 22, height: 22, marginTop: -1,
                                                     background: "none", border: "none", color: DS.textMuted,
-                                                    cursor: "pointer", opacity: .38, padding: 0, borderRadius: 5,
+                                                    cursor: "pointer", opacity: .38, padding: 0, borderRadius: 6,
                                                     transition: "opacity .12s, background .12s"
                                                 }}
                                                 onMouseEnter={e => { e.stopPropagation(); e.currentTarget.style.opacity = "1"; e.currentTarget.style.background = DS.isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.05)"; }}
@@ -13412,14 +13883,14 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
 
                                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
                                     <span style={{
-                                        fontSize: 10.5, color: DS.textSub, fontFamily: DS.mono,
+                                        fontSize: 11, color: DS.textSub, fontFamily: DS.mono,
                                         textTransform: "uppercase", letterSpacing: ".08em",
                                         overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap"
                                     }}>
                                         {preview.length > 0 ? preview.join(" · ") : "No filters yet"}
                                     </span>
                                     <span style={{
-                                        flexShrink: 0, fontSize: 10, color: DS.textMuted, fontFamily: DS.mono,
+                                        flexShrink: 0, fontSize: 11, color: DS.textMuted, fontFamily: DS.mono,
                                         fontVariantNumeric: "tabular-nums", border: `1px solid ${DS.border}`,
                                         borderRadius: 999, padding: "4px 8px", whiteSpace: "nowrap",
                                         background: DS.isDark ? "rgba(255,255,255,0.03)" : "rgba(248,250,252,0.92)"
@@ -13440,7 +13911,7 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                         style={{
                             padding: "18px 18px", background: "transparent", border: `1px dashed ${DS.border}`,
                             borderRadius: 22, cursor: "pointer", display: "flex", alignItems: "center",
-                            justifyContent: "center", gap: 7, color: DS.textMuted, fontSize: 12.5,
+                            justifyContent: "center", gap: 7, color: DS.textMuted, fontSize: 12,
                             fontWeight: 500, minHeight: 90, transition: "border-color .13s, color .13s, background .13s"
                         }}
                         onMouseEnter={e => { e.currentTarget.style.borderColor = DS.accent + "77"; e.currentTarget.style.color = DS.accent; e.currentTarget.style.background = DS.accentDim; }}
@@ -13472,7 +13943,7 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                 .fs-scroll{scrollbar-width:thin;scrollbar-color:${DS.isDark ? "rgba(148,163,184,0.30)" : "rgba(18,22,31,0.24)"} transparent}
                 .fs-scroll::-webkit-scrollbar{width:11px;height:11px}
                 .fs-scroll::-webkit-scrollbar-track{background:transparent}
-                .fs-scroll::-webkit-scrollbar-thumb{background:${DS.isDark ? "rgba(148,163,184,0.30)" : "rgba(18,22,31,0.22)"};border-radius:8px;border:3px solid transparent;background-clip:padding-box}
+                .fs-scroll::-webkit-scrollbar-thumb{background:${DS.isDark ? "rgba(148,163,184,0.30)" : "rgba(18,22,31,0.22)"};border-radius:6px;border:3px solid transparent;background-clip:padding-box}
                 .fs-scroll::-webkit-scrollbar-thumb:hover{background:${DS.isDark ? "rgba(148,163,184,0.5)" : "rgba(18,22,31,0.4)"};background-clip:padding-box}
                 .fs-scroll::-webkit-scrollbar-corner{background:transparent}
                 .fs-tabs::-webkit-scrollbar{display:none}
@@ -13489,7 +13960,7 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                 .fs-seg button{transition:background .12s,color .12s,box-shadow .12s}
                 .fs-seg button:not(.is-on):hover{color:var(--fs-text)}
                 .fs-table{font-family:${DS.sans}}
-                .fs-th{position:sticky;top:0;z-index:10;height:44px;padding:0 16px;font-size:11px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;white-space:nowrap;user-select:none;color:var(--fs-muted);background:var(--fs-head);border-bottom:1px solid var(--fs-line-strong);text-align:right;transition:color .12s}
+                .fs-th{position:sticky;top:0;z-index:10;height:44px;padding:0 16px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;white-space:nowrap;user-select:none;color:var(--fs-muted);background:var(--fs-head);border-bottom:1px solid var(--fs-line-strong);text-align:right;transition:color .12s}
                 .fs-sortable{cursor:pointer}
                 .fs-sortable:hover{color:var(--fs-text)}
                 .fs-th.is-sorted{color:var(--fs-accent);box-shadow:inset 0 -2px 0 var(--fs-accent)}
@@ -13503,7 +13974,7 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                 .fs-row:hover .fs-td.is-sorted{background:var(--fs-sorted-hover)}
                 .fs-row:last-child .fs-td{border-bottom:none}
                 .fs-sticky{position:sticky}
-                .fs-tick{font-family:${DS.mono};font-size:13.5px;font-weight:650;letter-spacing:.02em;color:var(--fs-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+                .fs-tick{font-family:${DS.mono};font-size:13px;font-weight:600;letter-spacing:.02em;color:var(--fs-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
                 .fs-name{font-family:${DS.sans};font-size:12px;color:var(--fs-sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
                 @keyframes fsShim{0%{background-position:200% 0}100%{background-position:-200% 0}}
                 .fs-shim{border-radius:6px;background:linear-gradient(90deg,${DS.isDark ? "rgba(255,255,255,0.05)" : "rgba(18,22,31,0.055)"} 25%,${DS.isDark ? "rgba(255,255,255,0.11)" : "rgba(18,22,31,0.11)"} 50%,${DS.isDark ? "rgba(255,255,255,0.05)" : "rgba(18,22,31,0.055)"} 75%);background-size:200% 100%;animation:fsShim 1.4s ease-in-out infinite}
@@ -13537,7 +14008,7 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                                 style={{
                                     display: "flex", alignItems: "center", gap: 6, flexShrink: 0, height: 34,
                                     padding: "0 12px 0 8px", border: "none", background: "transparent", color: DS.textSub,
-                                    cursor: "pointer", fontSize: 12.5, fontWeight: 600, fontFamily: DS.sans, borderRadius: 10,
+                                    cursor: "pointer", fontSize: 12, fontWeight: 600, fontFamily: DS.sans, borderRadius: 10,
                                 }}
                                 onMouseEnter={e => { e.currentTarget.style.color = DS.text; e.currentTarget.style.background = DS.rowHover; }}
                                 onMouseLeave={e => { e.currentTarget.style.color = DS.textSub; e.currentTarget.style.background = "transparent"; }}>
@@ -13580,7 +14051,7 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                                                 }}
                                                 style={{
                                                     fontSize: 13, fontWeight: 600, height: 28, margin: "0 3px", padding: "0 10px",
-                                                    border: `1px solid ${DS.accent}`, borderRadius: 8, background: DS.card,
+                                                    border: `1px solid ${DS.accent}`, borderRadius: 6, background: DS.card,
                                                     color: DS.accent, fontFamily: DS.sans, outline: "none", width: 150,
                                                 }} />
                                         ) : (
@@ -13590,7 +14061,7 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                                                 style={{
                                                     display: "flex", alignItems: "center", gap: 6, height: "100%",
                                                     padding: canDelete ? "0 4px 0 14px" : "0 14px", border: "none", background: "transparent",
-                                                    color: isActive ? tone : DS.textSub, fontWeight: isActive ? 650 : 500,
+                                                    color: isActive ? tone : DS.textSub, fontWeight: isActive ? 600 : 500,
                                                     fontSize: 13, cursor: "pointer", fontFamily: DS.sans, whiteSpace: "nowrap",
                                                     transition: "color .12s", borderRadius: 10,
                                                 }}
@@ -13636,14 +14107,14 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                                 fontFamily: DS.mono, fontSize: 12, color: DS.textSub, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap",
                                 background: DS.isDark ? "rgba(255,255,255,0.04)" : "#f6f5f1", border: `1px solid ${DS.border}`,
                             }}>
-                                <strong style={{ color: DS.text, fontWeight: 650 }}>{filtered.length.toLocaleString("en-IN")}</strong>
+                                <strong style={{ color: DS.text, fontWeight: 600 }}>{filtered.length.toLocaleString("en-IN")}</strong>
                                 {filtered.length === 1 ? "result" : "results"}
                             </span>
                         )}
 
                         {/* Density toggle */}
                         <div className="fs-seg" role="group" aria-label="Row density" style={{
-                            display: "inline-flex", gap: 2, padding: 3, height: 34, alignItems: "center", borderRadius: 11,
+                            display: "inline-flex", gap: 2, padding: 3, height: 34, alignItems: "center", borderRadius: 10,
                             background: DS.isDark ? "rgba(255,255,255,0.04)" : "rgba(18,22,31,0.04)", border: `1px solid ${DS.border}`,
                         }}>
                             {[
@@ -13653,7 +14124,7 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                                 <button key={d} onClick={() => setDensity(d)} title={label} aria-label={label} aria-pressed={density === d}
                                     className={density === d ? "is-on" : undefined}
                                     style={{
-                                        width: 28, height: 26, border: "none", borderRadius: 8, padding: 0, cursor: "pointer",
+                                        width: 28, height: 26, border: "none", borderRadius: 6, padding: 0, cursor: "pointer",
                                         background: density === d ? DS.card : "transparent",
                                         color: density === d ? DS.accent : DS.textMuted,
                                         boxShadow: density === d ? (DS.isDark ? "0 0 0 1px rgba(255,255,255,0.08)" : "0 1px 2px rgba(15,23,42,0.10), 0 0 0 1px rgba(15,23,42,0.04)") : "none",
@@ -13666,17 +14137,17 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
 
                         {/* Universe */}
                         <div className="fs-seg" role="group" aria-label="Universe" style={{
-                            display: "inline-flex", gap: 2, padding: 3, height: 34, alignItems: "center", borderRadius: 11,
+                            display: "inline-flex", gap: 2, padding: 3, height: 34, alignItems: "center", borderRadius: 10,
                             background: DS.isDark ? "rgba(255,255,255,0.04)" : "rgba(18,22,31,0.04)", border: `1px solid ${DS.border}`,
                         }}>
                             {[{ v: "all", l: "All", t: "All listed stocks" }, { v: "nifty500", l: "N500", t: "Nifty 500 only" }].map(opt => (
                                 <button key={opt.v} onClick={() => setUniverse(opt.v)} title={opt.t} aria-pressed={universe === opt.v}
                                     className={universe === opt.v ? "is-on" : undefined}
                                     style={{
-                                        height: 26, padding: "0 12px", border: "none", borderRadius: 8, cursor: "pointer",
+                                        height: 26, padding: "0 12px", border: "none", borderRadius: 6, cursor: "pointer",
                                         background: universe === opt.v ? DS.accent : "transparent",
                                         color: universe === opt.v ? "#fff" : DS.textSub,
-                                        fontWeight: universe === opt.v ? 650 : 500, fontSize: 12, fontFamily: DS.sans,
+                                        fontWeight: universe === opt.v ? 600 : 500, fontSize: 12, fontFamily: DS.sans,
                                         boxShadow: universe === opt.v ? `0 4px 10px -4px ${DS.accent}` : "none",
                                     }}>
                                     {opt.l}
@@ -13726,7 +14197,7 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                                 style={{
                                     display: "inline-flex", alignItems: "center", gap: 6,
                                     height: 30, padding: "0 12px",
-                                    border: `1px solid ${DS.border}`, borderRadius: 7,
+                                    border: `1px solid ${DS.border}`, borderRadius: 6,
                                     background: DS.isDark ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.03)",
                                     color: DS.textSub, cursor: "pointer", fontSize: 12,
                                     fontFamily: DS.sans, fontWeight: 500,
@@ -13745,7 +14216,7 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                         {/* Label */}
                         <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
                             <span style={{
-                                fontSize: 10, fontWeight: 700, color: "#6366f1",
+                                fontSize: 11, fontWeight: 600, color: "#6366f1",
                                 letterSpacing: ".06em", textTransform: "uppercase",
                                 flexShrink: 0
                             }}>TechnoFunda</span>
@@ -13796,14 +14267,14 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                                         style={{
                                             display: "flex", alignItems: "center", gap: 5, marginBottom: 4,
                                             padding: 0, border: "none", background: "transparent",
-                                            color: DS.textMuted, cursor: "pointer", fontSize: 11.5,
+                                            color: DS.textMuted, cursor: "pointer", fontSize: 11,
                                             fontWeight: 600, fontFamily: DS.sans
                                         }}>
                                         <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M10 3L5 8l5 5" /></svg>
                                         My Screens
                                     </button>
                                 )}
-                                <div style={{ fontSize: 11, fontWeight: 700, color: DS.textMuted, textTransform: "uppercase", letterSpacing: ".08em" }}>
+                                <div style={{ fontSize: 11, fontWeight: 600, color: DS.textMuted, textTransform: "uppercase", letterSpacing: ".08em" }}>
                                     Filters
                                 </div>
                                 <div style={{ marginTop: 3, fontSize: 13, color: DS.textSub, lineHeight: 1.35 }}>
@@ -13870,10 +14341,10 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                                     minHeight: isScreenerMobile ? 44 : 36,
                                     padding: isScreenerMobile ? "11px 16px" : "0 18px",
                                     background: isApplied ? DS.accentDim : DS.accent,
-                                    border: `1px solid ${isApplied ? DS.accent + "55" : DS.accent}`, borderRadius: isScreenerMobile ? 12 : 999,
+                                    border: `1px solid ${isApplied ? DS.accent + "55" : DS.accent}`, borderRadius: isScreenerMobile ? 10 : 999,
                                     boxShadow: isApplied ? "none" : `0 8px 18px -8px ${DS.accent}`,
                                     color: isApplied ? DS.accent : "#fff",
-                                    fontSize: isScreenerMobile ? 13.5 : 12.5, fontWeight: 650, fontFamily: DS.sans, cursor: "pointer",
+                                    fontSize: isScreenerMobile ? 13 : 12, fontWeight: 600, fontFamily: DS.sans, cursor: "pointer",
                                     display: "flex", alignItems: "center", justifyContent: "center", gap: 7, flexShrink: 0
                                 }}>
                                 {isApplied ? (
@@ -13906,7 +14377,7 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                             <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" style={{ opacity: .2 }}>
                                 <path d="M4 5h16M7 12h10M10 19h4" />
                             </svg>
-                            <div style={{ fontSize: 14, fontWeight: 600, color: DS.textSub, textAlign: "center" }}>
+                            <div style={{ fontSize: 13, fontWeight: 600, color: DS.textSub, textAlign: "center" }}>
                                 {filters.length > 0 ? "Filters not applied yet" : "No filters yet"}
                             </div>
                             <div style={{ fontSize: 13, color: DS.textMuted, textAlign: "center", maxWidth: 320 }}>
@@ -13933,7 +14404,7 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                                 }}>
                                     <div className="fs-shim" style={{ width: 20, height: 10, flexShrink: 0 }} />
                                     <div style={{ display: "flex", alignItems: "center", gap: 11, width: isScreenerMobile ? 130 : 240, flexShrink: 0 }}>
-                                        {!compactRow && <div className="fs-shim" style={{ width: 32, height: 32, borderRadius: 9, flexShrink: 0 }} />}
+                                        {!compactRow && <div className="fs-shim" style={{ width: 32, height: 32, borderRadius: 10, flexShrink: 0 }} />}
                                         <div style={{ flex: 1 }}>
                                             <div className="fs-shim" style={{ width: "50%", height: 11, marginBottom: compactRow ? 0 : 7 }} />
                                             {!compactRow && <div className="fs-shim" style={{ width: "80%", height: 9 }} />}
@@ -13958,7 +14429,7 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                                 <button onClick={() => loadRatios(true)}
                                     style={{
                                         padding: "7px 16px", border: `1px solid ${DS.accent}`,
-                                        borderRadius: 8, background: DS.accentDim,
+                                        borderRadius: 6, background: DS.accentDim,
                                         color: DS.accent, fontSize: 13, cursor: "pointer",
                                         fontFamily: DS.sans
                                     }}>
@@ -13977,7 +14448,7 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                             <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" style={{ opacity: .2 }}>
                                 <circle cx="11" cy="11" r="8" /><path d="M21 21l-4.35-4.35" />
                             </svg>
-                            <div style={{ fontSize: 14, fontWeight: 600, color: DS.textSub }}>No results</div>
+                            <div style={{ fontSize: 13, fontWeight: 600, color: DS.textSub }}>No results</div>
                             <div style={{ fontSize: 13, color: DS.textMuted }}>Adjust your filters to find matching stocks</div>
                             {filters.length > 0 && (
                                 <button onClick={clearFilters} style={{ marginTop: 6, ...ghostBtn(false) }}
@@ -14055,8 +14526,8 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                                                         <div style={{ display: "flex", alignItems: "center", gap: 11, minWidth: 0 }}>
                                                             {!compactRow && !isScreenerMobile && (
                                                                 <span aria-hidden="true" style={{
-                                                                    width: 32, height: 32, borderRadius: 9, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center",
-                                                                    background: badgeBg, color: badgeColor, fontFamily: DS.mono, fontSize: 11, fontWeight: 700, letterSpacing: ".02em",
+                                                                    width: 32, height: 32, borderRadius: 10, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center",
+                                                                    background: badgeBg, color: badgeColor, fontFamily: DS.mono, fontSize: 11, fontWeight: 600, letterSpacing: ".02em",
                                                                 }}>{displayTicker.slice(0, 2).toUpperCase()}</span>
                                                             )}
                                                             <div style={{
@@ -14077,7 +14548,7 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                                                         const isSort = sortCol === col.key;
                                                         return (
                                                             <td key={col.key} className={`fs-td fs-num${isSort ? " is-sorted" : ""}`}
-                                                                style={{ padding: `${padY}px 16px`, fontWeight: isSort ? 650 : 500, color: empty ? DS.textMuted : cellColor(col, raw) }}>
+                                                                style={{ padding: `${padY}px 16px`, fontWeight: isSort ? 600 : 500, color: empty ? DS.textMuted : cellColor(col, raw) }}>
                                                                 {empty ? <span style={{ opacity: 0.55 }}>{"\u2013"}</span> : formatted}
                                                             </td>
                                                         );
@@ -14096,7 +14567,7 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                             minWidth: 32, height: 32, padding: "0 10px", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6,
                             borderRadius: 10, border: `1px solid ${active ? DS.accent + "55" : "transparent"}`,
                             background: active ? DS.accentDim : "transparent", color: active ? DS.accent : DS.textSub,
-                            fontFamily: DS.mono, fontSize: 12.5, fontWeight: active ? 700 : 500, fontVariantNumeric: "tabular-nums",
+                            fontFamily: DS.mono, fontSize: 12, fontWeight: active ? 600 : 500, fontVariantNumeric: "tabular-nums",
                             cursor: disabled ? "not-allowed" : "pointer", opacity: disabled ? 0.4 : 1,
                             transition: "background .12s, color .12s, border-color .12s",
                         });
@@ -14142,17 +14613,17 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                                         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                                             <span style={{ fontSize: 12, color: DS.textMuted }}>Rows</span>
                                             <div className="fs-seg" role="group" aria-label="Rows per page" style={{
-                                                display: "inline-flex", gap: 2, padding: 3, borderRadius: 11,
+                                                display: "inline-flex", gap: 2, padding: 3, borderRadius: 10,
                                                 background: DS.isDark ? "rgba(255,255,255,0.04)" : "rgba(18,22,31,0.04)", border: `1px solid ${DS.border}`,
                                             }}>
                                                 {[10, 25, 50].map(n => (
                                                     <button key={n} onClick={() => { setRowsPerPage(n); setCurrentPage(1); }}
                                                         aria-pressed={n === rowsPerPage} className={n === rowsPerPage ? "is-on" : undefined}
                                                         style={{
-                                                            minWidth: 34, height: 26, padding: "0 8px", border: "none", borderRadius: 8, cursor: "pointer",
+                                                            minWidth: 34, height: 26, padding: "0 8px", border: "none", borderRadius: 6, cursor: "pointer",
                                                             background: n === rowsPerPage ? DS.card : "transparent",
                                                             color: n === rowsPerPage ? DS.accent : DS.textSub,
-                                                            fontFamily: DS.mono, fontSize: 12, fontWeight: n === rowsPerPage ? 700 : 500, fontVariantNumeric: "tabular-nums",
+                                                            fontFamily: DS.mono, fontSize: 12, fontWeight: n === rowsPerPage ? 600 : 500, fontVariantNumeric: "tabular-nums",
                                                             boxShadow: n === rowsPerPage ? (DS.isDark ? "0 0 0 1px rgba(255,255,255,0.08)" : "0 1px 2px rgba(15,23,42,0.10), 0 0 0 1px rgba(15,23,42,0.04)") : "none",
                                                         }}>{n}</button>
                                                 ))}
@@ -14161,7 +14632,7 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                                     )}
                                     <span style={{ fontSize: 12, color: DS.textMuted, fontFamily: DS.mono, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
                                         {isScreenerMobile ? mobileResultsLabel : `${(safePage - 1) * rowsPerPage + 1}\u2013${Math.min(safePage * rowsPerPage, filtered.length)}`}
-                                        {" of "}<strong style={{ color: DS.textSub, fontWeight: 650 }}>{filtered.length.toLocaleString("en-IN")}</strong>
+                                        {" of "}<strong style={{ color: DS.textSub, fontWeight: 600 }}>{filtered.length.toLocaleString("en-IN")}</strong>
                                     </span>
                                 </div>
                             </div>
@@ -14171,7 +14642,7 @@ function ScreenerModule({ T, session = null, tickerFilter = null, technoFundaLab
                     {allRows.length > 0 && !isScreenerMobile && (
                         <div style={{
                             padding: isScreenerMobile ? "10px 14px 14px" : "9px 18px", borderTop: `1px solid ${DS.rowLine}`,
-                            fontSize: 11.5, color: DS.textMuted, flexShrink: 0, background: DS.card,
+                            fontSize: 11, color: DS.textMuted, flexShrink: 0, background: DS.card,
                             display: "flex", justifyContent: "space-between",
                             alignItems: isScreenerMobile ? "flex-start" : "center", gap: 12, fontFamily: DS.sans,
                             flexDirection: isScreenerMobile ? "column" : "row"
@@ -14679,7 +15150,7 @@ function StockPriceChart({ sym, nseCode, T }) {
         <button onClick={onClick} style={{
             padding: "3px 10px", fontSize: 11, fontWeight: 600, fontFamily: sans,
             border: `1px solid ${active ? (isDark ? "#34d399" : "#059669") : T.border}`,
-            borderRadius: 4, cursor: "pointer", letterSpacing: ".04em",
+            borderRadius: 6, cursor: "pointer", letterSpacing: ".04em",
             background: active ? (isDark ? "rgba(52,211,153,0.12)" : "rgba(5,150,105,0.08)") : "transparent",
             color: active ? (isDark ? "#34d399" : "#059669") : T.subtext,
             transition: "all .15s",
@@ -14689,7 +15160,7 @@ function StockPriceChart({ sym, nseCode, T }) {
         <button onClick={onClick} style={{
             padding: "3px 10px", fontSize: 11, fontWeight: 600, fontFamily: sans,
             border: `1px solid ${active ? color : T.border}`,
-            borderRadius: 4, cursor: "pointer",
+            borderRadius: 6, cursor: "pointer",
             background: active ? color + (isDark ? "28" : "18") : "transparent",
             color: active ? color : T.subtext,
             transition: "all .15s",
@@ -14719,7 +15190,7 @@ function StockPriceChart({ sym, nseCode, T }) {
                     </div>
                     <div style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
                         {lastClose != null && (
-                            <span style={{ fontSize: 22, fontWeight: 700, color: T.text, fontFamily: mono }}>
+                            <span style={{ fontSize: 20, fontWeight: 600, color: T.text, fontFamily: mono }}>
                                 {fmtPrice(lastClose)}
                             </span>
                         )}
@@ -14743,7 +15214,7 @@ function StockPriceChart({ sym, nseCode, T }) {
                     </div>
                     <div style={{ width: 1, height: 16, background: T.border }} />
                     <div style={{ display: "flex", gap: 3, alignItems: "center" }}>
-                        <span style={{ fontSize: 10, color: T.muted, fontWeight: 700, letterSpacing: ".06em" }}>SMA</span>
+                        <span style={{ fontSize: 11, color: T.muted, fontWeight: 600, letterSpacing: ".06em" }}>SMA</span>
                         {smaBtn("20", showSma20, () => setShowSma20(p => !p), "#f59e0b")}
                         {smaBtn("50", showSma50, () => setShowSma50(p => !p), "#3b82f6")}
                         {smaBtn("150", showSma150, () => setShowSma150(p => !p), "#a855f7")}
@@ -14756,7 +15227,7 @@ function StockPriceChart({ sym, nseCode, T }) {
                         title={isFullscreen ? "Exit Fullscreen" : "Fullscreen"}
                         style={{
                             display: "flex", alignItems: "center", justifyContent: "center",
-                            width: 28, height: 28, borderRadius: 4, cursor: "pointer",
+                            width: 28, height: 28, borderRadius: 6, cursor: "pointer",
                             background: "transparent", border: `1px solid ${T.border}`,
                             color: T.subtext, transition: "all .15s",
                         }}
@@ -14779,7 +15250,7 @@ function StockPriceChart({ sym, nseCode, T }) {
             </div>
 
             {/*  Charts wrapper  */}
-            <div style={{ position: "relative", borderRadius: isFullscreen ? 0 : 8, overflow: "hidden", border: `1px solid ${isFullscreen ? "transparent" : T.border}`, background: isDark ? "#0c1525" : "#ffffff", display: "flex", flexDirection: "column" }}>
+            <div style={{ position: "relative", borderRadius: isFullscreen ? 0 : 6, overflow: "hidden", border: `1px solid ${isFullscreen ? "transparent" : T.border}`, background: isDark ? "#0c1525" : "#ffffff", display: "flex", flexDirection: "column" }}>
                 {(loading || !lwcReady) && (
                     <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", gap: 10, color: T.muted, fontSize: 13, zIndex: 20, background: isDark ? "#0c1525" : "#ffffff" }}>
                         <div className="fin-spinner" /><span>Loading chart</span>
@@ -14810,8 +15281,8 @@ function StockPriceChart({ sym, nseCode, T }) {
                         lineHeight: 1.7,
                         minWidth: 150,
                     }}>
-                        <div style={{ color: T.subtext, fontSize: 10, fontWeight: 600, letterSpacing: ".05em", marginBottom: 2 }}>{crosshairInfo.date}</div>
-                        <div style={{ color: T.text, fontWeight: 700, fontSize: 13 }}>{fmtPrice(crosshairInfo.price)}</div>
+                        <div style={{ color: T.subtext, fontSize: 11, fontWeight: 600, letterSpacing: ".05em", marginBottom: 2 }}>{crosshairInfo.date}</div>
+                        <div style={{ color: T.text, fontWeight: 600, fontSize: 13 }}>{fmtPrice(crosshairInfo.price)}</div>
                         {crosshairInfo.sma20 != null && <div style={{ color: "#f59e0b" }}>SMA20 &nbsp;{fmtPrice(crosshairInfo.sma20)}</div>}
                         {crosshairInfo.sma50 != null && <div style={{ color: "#3b82f6" }}>SMA50 &nbsp;{fmtPrice(crosshairInfo.sma50)}</div>}
                         {crosshairInfo.sma150 != null && <div style={{ color: "#a855f7" }}>SMA150 {fmtPrice(crosshairInfo.sma150)}</div>}
@@ -14823,8 +15294,8 @@ function StockPriceChart({ sym, nseCode, T }) {
 
                 <div ref={rsLabelRef} style={{ borderTop: `1px solid ${T.border}`, padding: "4px 12px", background: isDark ? "#0a1220" : "#f8fafc", display: "flex", alignItems: "center", gap: 6 }}>
                     <div style={{ width: 8, height: 8, borderRadius: "50%", background: "#6366f1", opacity: 0.85 }} />
-                    <span style={{ fontSize: 10, fontWeight: 700, color: "#6366f1", letterSpacing: ".07em" }}>RELATIVE STRENGTH</span>
-                    {lastRS != null && <span style={{ fontSize: 10, color: T.subtext, fontFamily: mono }}>Latest: {lastRS.toFixed(2)}x</span>}
+                    <span style={{ fontSize: 11, fontWeight: 600, color: "#6366f1", letterSpacing: ".07em" }}>RELATIVE STRENGTH</span>
+                    {lastRS != null && <span style={{ fontSize: 11, color: T.subtext, fontFamily: mono }}>Latest: {lastRS.toFixed(2)}x</span>}
                 </div>
 
                 <div ref={rsContainerRef} style={{ width: "100%", height: isFullscreen ? 160 : 130 }} />
@@ -15572,11 +16043,11 @@ function FinancialAnalyticsModule({
                         {data.nse_code && (
                             <div style={{
                                 display: "inline-flex", alignItems: "center", gap: 0,
-                                border: `1px solid ${T.green}55`, borderRadius: 5, overflow: "hidden", fontSize: 11
+                                border: `1px solid ${T.green}55`, borderRadius: 6, overflow: "hidden", fontSize: 11
                             }}>
                                 <span style={{
                                     padding: "2px 6px", background: T.greenGlow,
-                                    color: T.greenText, fontWeight: 700, fontSize: 9,
+                                    color: T.greenText, fontWeight: 600, fontSize: 11,
                                     letterSpacing: ".06em", textTransform: "uppercase"
                                 }}>NSE</span>
                                 <span style={{
@@ -15590,11 +16061,11 @@ function FinancialAnalyticsModule({
                         {data.bse_code && (
                             <div style={{
                                 display: "inline-flex", alignItems: "center", gap: 0,
-                                border: "1px solid rgba(33,150,243,0.35)", borderRadius: 5, overflow: "hidden", fontSize: 11
+                                border: "1px solid rgba(33,150,243,0.35)", borderRadius: 6, overflow: "hidden", fontSize: 11
                             }}>
                                 <span style={{
                                     padding: "2px 6px", background: "rgba(33,150,243,0.12)",
-                                    color: "#2196f3", fontWeight: 700, fontSize: 9,
+                                    color: "#2196f3", fontWeight: 600, fontSize: 11,
                                     letterSpacing: ".06em", textTransform: "uppercase"
                                 }}>BSE</span>
                                 <span style={{
@@ -15615,9 +16086,9 @@ function FinancialAnalyticsModule({
                 }}>
                     <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between" }}>
                         <div>
-                            <div style={{ fontSize: 9, fontWeight: 600, color: T.muted, textTransform: "uppercase", letterSpacing: ".07em", marginBottom: 3 }}>Current Price</div>
+                            <div style={{ fontSize: 11, fontWeight: 600, color: T.muted, textTransform: "uppercase", letterSpacing: ".07em", marginBottom: 3 }}>Current Price</div>
                             <div style={{
-                                fontSize: 22, fontWeight: 700, color: T.text, lineHeight: 1,
+                                fontSize: 20, fontWeight: 600, color: T.text, lineHeight: 1,
                                 fontVariantNumeric: "tabular-nums", fontFamily: "inherit",
                             }}>
                                 {price != null ? Number(price).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : ""}
@@ -15627,7 +16098,7 @@ function FinancialAnalyticsModule({
                             <div style={{
                                 textAlign: "right",
                                 padding: "4px 8px",
-                                borderRadius: 5,
+                                borderRadius: 6,
                                 background: chg >= 0 ? (T.pos + "18") : (T.neg + "18"),
                                 border: `1px solid ${chg >= 0 ? T.pos : T.neg}33`,
                             }}>
@@ -15642,7 +16113,7 @@ function FinancialAnalyticsModule({
                             </div>
                         )}
                     </div>
-                    <div style={{ marginTop: 6, fontSize: 10, color: T.muted }}>
+                    <div style={{ marginTop: 6, fontSize: 11, color: T.muted }}>
                         {data.stmtType === "s" ? "Standalone" : "Consolidated"}  TTM Basis
                     </div>
                 </div>
@@ -15650,10 +16121,10 @@ function FinancialAnalyticsModule({
             {/*  KEY RATIOS SECTION  */}
             <div style={{ padding: "14px 16px 12px", borderBottom: `1px solid ${T.border}` }}>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
-                    <div style={{ fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".1em", color: T.muted }}>Key Ratios</div>
+                    <div style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: ".1em", color: T.muted }}>Key Ratios</div>
                     <button onClick={() => setSbPickerOpen(true)} style={{
-                        fontSize: 10, fontWeight: 600, color: T.greenText, background: T.greenGlow,
-                        border: `1px solid ${T.green}44`, borderRadius: 4, padding: "2px 8px",
+                        fontSize: 11, fontWeight: 600, color: T.greenText, background: T.greenGlow,
+                        border: `1px solid ${T.green}44`, borderRadius: 6, padding: "2px 8px",
                         cursor: "pointer", fontFamily: "inherit", letterSpacing: ".04em",
                     }}> Edit</button>
                 </div>
@@ -15689,32 +16160,32 @@ function FinancialAnalyticsModule({
                 <div style={{ position: "fixed", inset: 0, zIndex: 2000, background: "rgba(0,0,0,0.5)", display: "flex", alignItems: "center", justifyContent: "center" }}
                     onClick={() => setSbPickerOpen(false)}>
                     <div onClick={e => e.stopPropagation()} style={{
-                        background: T.card, border: `1px solid ${T.border}`, borderRadius: 12,
+                        background: T.card, border: `1px solid ${T.border}`, borderRadius: 10,
                         padding: 20, width: 420, maxHeight: "80vh", overflowY: "auto",
                         boxShadow: "0 8px 32px rgba(0,0,0,0.25)"
                     }}>
                         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
-                            <div style={{ fontSize: 14, fontWeight: 700, color: T.text }}>Edit Key Ratios</div>
+                            <div style={{ fontSize: 13, fontWeight: 600, color: T.text }}>Edit Key Ratios</div>
                             <div style={{ display: "flex", gap: 8 }}>
                                 <button onClick={() => { setSbKeys(SB_DEFAULT_KEYS); try { localStorage.setItem("sb_ratio_keys", JSON.stringify(SB_DEFAULT_KEYS)); } catch { } }}
-                                    style={{ padding: "4px 12px", background: T.pill, border: `1px solid ${T.border}`, borderRadius: 5, color: T.subtext, fontSize: 11, cursor: "pointer", fontFamily: "inherit" }}>
+                                    style={{ padding: "4px 12px", background: T.pill, border: `1px solid ${T.border}`, borderRadius: 6, color: T.subtext, fontSize: 11, cursor: "pointer", fontFamily: "inherit" }}>
                                     Reset
                                 </button>
                                 <button onClick={() => setSbPickerOpen(false)}
-                                    style={{ padding: "4px 12px", background: T.green, border: "none", borderRadius: 5, color: "#fff", fontSize: 11, cursor: "pointer", fontFamily: "inherit", fontWeight: 600 }}>
+                                    style={{ padding: "4px 12px", background: T.green, border: "none", borderRadius: 6, color: "#fff", fontSize: 11, cursor: "pointer", fontFamily: "inherit", fontWeight: 600 }}>
                                     Done
                                 </button>
                             </div>
                         </div>
                         {Object.entries(sbGroups).map(([group, defs]) => (
                             <div key={group} style={{ marginBottom: 14 }}>
-                                <div style={{ fontSize: 10, fontWeight: 700, color: T.muted, textTransform: "uppercase", letterSpacing: ".07em", marginBottom: 7 }}>{group}</div>
+                                <div style={{ fontSize: 11, fontWeight: 600, color: T.muted, textTransform: "uppercase", letterSpacing: ".07em", marginBottom: 7 }}>{group}</div>
                                 <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
                                     {defs.map(d => {
                                         const on = sbKeys.includes(d.key);
                                         return (
                                             <button key={d.key} onClick={() => toggleSbKey(d.key)} style={{
-                                                padding: "4px 10px", borderRadius: 4, cursor: "pointer", fontFamily: "inherit", fontSize: 11,
+                                                padding: "4px 10px", borderRadius: 6, cursor: "pointer", fontFamily: "inherit", fontSize: 11,
                                                 border: `1px solid ${on ? T.green : T.border}`,
                                                 background: on ? T.greenGlow : T.pill,
                                                 color: on ? T.greenText : T.subtext,
@@ -15738,7 +16209,7 @@ function FinancialAnalyticsModule({
                 const href = data.website.startsWith("http") ? data.website : "https://" + data.website;
                 return (
                     <div style={{ padding: "14px 16px 14px", borderBottom: `1px solid ${T.border}` }}>
-                        <div style={{ fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".1em", color: T.muted, marginBottom: 10 }}>Company Website</div>
+                        <div style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: ".1em", color: T.muted, marginBottom: 10 }}>Company Website</div>
                         <a
                             href={href}
                             target="_blank"
@@ -15766,7 +16237,7 @@ function FinancialAnalyticsModule({
                         >
                             {/* Globe icon */}
                             <div style={{
-                                width: 26, height: 26, borderRadius: 5,
+                                width: 26, height: 26, borderRadius: 6,
                                 background: T.greenGlow,
                                 border: `1px solid ${T.green}33`,
                                 display: "flex", alignItems: "center", justifyContent: "center",
@@ -15783,7 +16254,7 @@ function FinancialAnalyticsModule({
                                 <div style={{ fontSize: 12, fontWeight: 600, color: T.greenText, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                                     {displayUrl}
                                 </div>
-                                <div style={{ fontSize: 10, color: T.muted, marginTop: 1 }}>Official Website</div>
+                                <div style={{ fontSize: 11, color: T.muted, marginTop: 1 }}>Official Website</div>
                             </div>
                             {/* External link icon */}
                             <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke={T.muted} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, opacity: .6 }}>
@@ -15796,7 +16267,7 @@ function FinancialAnalyticsModule({
             })()}
             {/*  OPEN IN SECTION  */}
             <div style={{ padding: "14px 16px 14px", borderBottom: `1px solid ${T.border}` }}>
-                <div style={{ fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".1em", color: T.muted, marginBottom: 10 }}>Open In</div>
+                <div style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: ".1em", color: T.muted, marginBottom: 10 }}>Open In</div>
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                     {[
                         { label: "NSE Filings", icon: "", url: `https://www.nseindia.com/companies-listing/corporate-filings-announcements?symbol=${data._sym}` },
@@ -16188,11 +16659,11 @@ function FinancialAnalyticsModule({
                 {!hideSidebar && (
                     <div className="fin-sidebar" style={{ overflowY: "auto", minHeight: 0 }}>
                         {data && !loading ? <SidebarContent /> : (
-                            <div style={{ padding: "56px 24px", textAlign: "center", color: T.subtext, fontSize: 12.5, lineHeight: 1.7 }}>
-                                <div className="fin-empty-icon" style={{ width: 44, height: 44, borderRadius: 12, marginBottom: 14 }}>
+                            <div style={{ padding: "56px 24px", textAlign: "center", color: T.subtext, fontSize: 12, lineHeight: 1.7 }}>
+                                <div className="fin-empty-icon" style={{ width: 44, height: 44, borderRadius: 10, marginBottom: 14 }}>
                                     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="3" width="5" height="18" /><rect x="9.5" y="8" width="5" height="13" /><rect x="17" y="13" width="5" height="8" /></svg>
                                 </div>
-                                <div style={{ fontWeight: 700, color: T.text, marginBottom: 4 }}>Company snapshot</div>
+                                <div style={{ fontWeight: 600, color: T.text, marginBottom: 4 }}>Company snapshot</div>
                                 Search any Indian stock to see price, key ratios and filings here.
                             </div>
                         )}
@@ -16249,7 +16720,7 @@ function FinancialAnalyticsModule({
                                 <div className="fin-empty-icon">
                                     <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M3 3v18h18" /><path d="m19 9-5 5-4-4-3 3" /></svg>
                                 </div>
-                                <div style={{ fontSize: 18, fontWeight: 800, color: T.text, marginBottom: 8, letterSpacing: "-.02em", fontFamily: "inherit" }}>Search any Indian stock</div>
+                                <div style={{ fontSize: 20, fontWeight: 600, color: T.text, marginBottom: 8, letterSpacing: "-.02em", fontFamily: "inherit" }}>Search any Indian stock</div>
                                 <div style={{ fontSize: 13, lineHeight: 1.6, color: T.subtext, fontFamily: "inherit" }}>{searchHistory.length > 0 ? "Pick a recent ticker above, or type any NSE/BSE ticker or company name." : "Type any NSE/BSE ticker or company name to view financial statements, ratios, shareholding and filings."}</div>
                             </div>
                         )}
@@ -16351,7 +16822,7 @@ function BreadthLineChart({ data, lines, title, T, compact = false, fullscreen =
                     {lines.length === 1 && latestVal !== null ? (
                         <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
                             <span style={{
-                                fontFamily: mono, fontSize: 20, fontWeight: 700,
+                                fontFamily: mono, fontSize: 20, fontWeight: 600,
                                 color: signalColor, letterSpacing: "-.02em", lineHeight: 1
                             }}>
                                 {Number(latestVal).toFixed(1)}%
@@ -16365,7 +16836,7 @@ function BreadthLineChart({ data, lines, title, T, compact = false, fullscreen =
                                     {trend > 0 ? "" : trend < 0 ? "" : ""}{Math.abs(trend).toFixed(1)}
                                 </span>
                             )}
-                            <span style={{ fontSize: 10, color: T.muted, fontFamily: sans }}>
+                            <span style={{ fontSize: 11, color: T.muted, fontFamily: sans }}>
                                 {latestVal >= 60 ? "Bullish" : latestVal <= 40 ? "Bearish" : "Neutral"}
                             </span>
                         </div>
@@ -16378,9 +16849,9 @@ function BreadthLineChart({ data, lines, title, T, compact = false, fullscreen =
                             {lines.map(l => (
                                 <div key={l.key} style={{ display: "flex", alignItems: "center", gap: 5 }}>
                                     <div style={{ width: 18, height: 1.5, background: l.color, borderRadius: 2, opacity: .9 }} />
-                                    <span style={{ fontSize: 10, color: T.muted, fontFamily: sans, fontWeight: 500 }}>{l.label}</span>
+                                    <span style={{ fontSize: 11, color: T.muted, fontFamily: sans, fontWeight: 500 }}>{l.label}</span>
                                     {hovData && (
-                                        <span style={{ fontSize: 10, color: T.text, fontFamily: mono, fontWeight: 700 }}>
+                                        <span style={{ fontSize: 11, color: T.text, fontFamily: mono, fontWeight: 600 }}>
                                             {(hovData[l.key] != null && !isNaN(Number(hovData[l.key])) ? Number(hovData[l.key]).toFixed(1) : "-")}%
                                         </span>
                                     )}
@@ -16398,7 +16869,7 @@ function BreadthLineChart({ data, lines, title, T, compact = false, fullscreen =
                             <div style={{ width: 22, height: 2, background: l.color, borderRadius: 2, opacity: .9 }} />
                             <span style={{ fontSize: 12, color: T.muted, fontFamily: sans, fontWeight: 600 }}>{l.label}</span>
                             {hovData && (
-                                <span style={{ fontSize: 12, color: T.text, fontFamily: mono, fontWeight: 700 }}>
+                                <span style={{ fontSize: 12, color: T.text, fontFamily: mono, fontWeight: 600 }}>
                                     {(hovData[l.key] != null && !isNaN(Number(hovData[l.key])) ? Number(hovData[l.key]).toFixed(1) : "-")}%
                                 </span>
                             )}
@@ -16506,7 +16977,7 @@ function BreadthLineChart({ data, lines, title, T, compact = false, fullscreen =
                             minWidth: 120,
                         }}>
                             <div style={{
-                                fontFamily: mono, fontSize: 9, color: T.muted,
+                                fontFamily: mono, fontSize: 11, color: T.muted,
                                 marginBottom: 5, letterSpacing: ".06em", textTransform: "uppercase"
                             }}>
                                 {hovData.date}
@@ -16521,10 +16992,10 @@ function BreadthLineChart({ data, lines, title, T, compact = false, fullscreen =
                                             width: 6, height: 6, borderRadius: "50%",
                                             background: l.color, flexShrink: 0
                                         }} />
-                                        <span style={{ color: T.subtext, fontSize: 10 }}>{l.label}</span>
+                                        <span style={{ color: T.subtext, fontSize: 11 }}>{l.label}</span>
                                     </div>
                                     <span style={{
-                                        fontFamily: mono, fontSize: 11, fontWeight: 700,
+                                        fontFamily: mono, fontSize: 11, fontWeight: 600,
                                         color: T.text
                                     }}>{(hovData[l.key] != null && !isNaN(Number(hovData[l.key])) ? Number(hovData[l.key]).toFixed(1) : "-")}%</span>
                                 </div>
@@ -16643,19 +17114,19 @@ function BreadthFullscreenModal({
                     display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 16, flexWrap: "wrap"
                 }}>
                     <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: 11, fontWeight: 800, color: T.muted, textTransform: "uppercase", letterSpacing: ".16em", marginBottom: 10 }}>
+                        <div style={{ fontSize: 11, fontWeight: 600, color: T.muted, textTransform: "uppercase", letterSpacing: ".16em", marginBottom: 10 }}>
                             {cfg.title}
                         </div>
                         <div style={{ display: "flex", alignItems: "baseline", gap: 12, flexWrap: "wrap", marginBottom: 10 }}>
                             <span style={{
-                                fontFamily: mono, fontSize: 34, fontWeight: 800,
+                                fontFamily: mono, fontSize: 28, fontWeight: 600,
                                 color: tone.color, letterSpacing: "-.03em", lineHeight: 1
                             }}>
                                 {latestVal == null ? "-" : `${Number(latestVal).toFixed(1)}%`}
                             </span>
                             {deltaVal != null && (
                                 <span style={{
-                                    fontFamily: mono, fontSize: 14, fontWeight: 700,
+                                    fontFamily: mono, fontSize: 13, fontWeight: 600,
                                     color: deltaVal >= 0 ? T.green : T.neg
                                 }}>
                                     {deltaVal >= 0 ? "+" : ""}{deltaVal} (1D)
@@ -16664,12 +17135,12 @@ function BreadthFullscreenModal({
                             <span style={{
                                 display: "inline-flex", alignItems: "center", padding: "5px 12px", borderRadius: 999,
                                 border: `1px solid ${tone.color}2a`, background: `${tone.color}12`,
-                                color: tone.color, fontSize: 11, fontWeight: 700, letterSpacing: ".05em", textTransform: "uppercase"
+                                color: tone.color, fontSize: 11, fontWeight: 600, letterSpacing: ".05em", textTransform: "uppercase"
                             }}>
                                 {tone.label}
                             </span>
                         </div>
-                        <div style={{ fontSize: 11.5, color: T.subtext }}>
+                        <div style={{ fontSize: 11, color: T.subtext }}>
                             Breadth panel &middot; {range} lookback
                         </div>
                     </div>
@@ -16710,8 +17181,8 @@ function BreadthFullscreenModal({
                                     style={{
                                         height: 30, padding: "0 14px", border: "none", borderRadius: 999,
                                         background: active ? (isDark ? "rgba(255,255,255,0.12)" : "#ffffff") : "transparent",
-                                        color: active ? T.text : T.muted, fontWeight: active ? 700 : 500,
-                                        fontSize: 11.5, fontFamily: sans, cursor: "pointer", transition: ".15s"
+                                        color: active ? T.text : T.muted, fontWeight: active ? 600 : 500,
+                                        fontSize: 11, fontFamily: sans, cursor: "pointer", transition: ".15s"
                                     }}
                                 >
                                     {seg.label}
@@ -17060,24 +17531,24 @@ function MarketBreadthModule({ T, onDataReady }) {
                     <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, marginBottom: compact ? 12 : 14, flexWrap: compact ? "wrap" : "nowrap", paddingRight: 34 }}>
                         <div style={{ minWidth: 0, flex: 1 }}>
                             <div style={{
-                                fontSize: 10, fontWeight: 800, color: T.muted,
+                                fontSize: 11, fontWeight: 600, color: T.muted,
                                 textTransform: "uppercase", letterSpacing: ".14em", marginBottom: 8
                             }}>
                                 {cfg.title}
                             </div>
-                            <div style={{ fontSize: compact ? 10 : 10.5, color: T.subtext, marginBottom: 8 }}>
+                            <div style={{ fontSize: compact ? 11 : 11, color: T.subtext, marginBottom: 8 }}>
                                 {chartNote}
                             </div>
                             <div style={{ display: "flex", alignItems: "baseline", gap: 10, marginBottom: 6, flexWrap: "wrap" }}>
                                 <span style={{
-                                    fontFamily: mono, fontSize: valueSize, fontWeight: 800,
+                                    fontFamily: mono, fontSize: valueSize, fontWeight: 600,
                                     color: tone.color, letterSpacing: "-.03em", lineHeight: 1
                                 }}>
                                     {latestVal == null ? "-" : `${Number(latestVal).toFixed(1)}%`}
                                 </span>
                                 {deltaVal != null && (
                                     <span style={{
-                                        fontFamily: mono, fontSize: 10.5, fontWeight: 700,
+                                        fontFamily: mono, fontSize: 11, fontWeight: 600,
                                         color: deltaVal >= 0 ? T.green : T.neg
                                     }}>
                                         {deltaVal >= 0 ? "+" : ""}{deltaVal} (1D)
@@ -17089,7 +17560,7 @@ function MarketBreadthModule({ T, onDataReady }) {
                                 padding: "4px 10px", borderRadius: 999,
                                 border: `1px solid ${tone.color}2a`,
                                 background: `${tone.color}12`,
-                                color: tone.color, fontSize: pillFont, fontWeight: 700,
+                                color: tone.color, fontSize: pillFont, fontWeight: 600,
                                 letterSpacing: ".05em", textTransform: "uppercase"
                             }}>
                                 {tone.label}
@@ -17115,8 +17586,8 @@ function MarketBreadthModule({ T, onDataReady }) {
                                             borderRadius: 999,
                                             background: active ? (isDark ? "rgba(255,255,255,0.12)" : "#ffffff") : "transparent",
                                             color: active ? T.text : T.muted,
-                                            fontWeight: active ? 700 : 500,
-                                            fontSize: compact ? 9.5 : 9,
+                                            fontWeight: active ? 600 : 500,
+                                            fontSize: compact ? 11 : 11,
                                             fontFamily: sans,
                                             cursor: "pointer",
                                             transition: ".15s",
@@ -17202,10 +17673,10 @@ function MarketBreadthModule({ T, onDataReady }) {
                                 <div style={{ position: "relative" }}>
                                     <div style={{ display: "flex", justifyContent: "space-between", gap: 20, alignItems: "flex-end", marginBottom: 24, flexWrap: "wrap" }}>
                                         <div>
-                                            <div style={{ fontSize: 10, fontWeight: 800, color: T.muted, textTransform: "uppercase", letterSpacing: ".16em", marginBottom: 10 }}>
+                                            <div style={{ fontSize: 11, fontWeight: 600, color: T.muted, textTransform: "uppercase", letterSpacing: ".16em", marginBottom: 10 }}>
                                                 Breadth Dashboard
                                             </div>
-                                            <div style={{ fontSize: 24, fontWeight: 800, color: T.text, letterSpacing: "-.03em", marginBottom: 8 }}>
+                                            <div style={{ fontSize: 20, fontWeight: 600, color: T.text, letterSpacing: "-.03em", marginBottom: 8 }}>
                                                 Market Breadth
                                             </div>
 
@@ -17218,10 +17689,10 @@ function MarketBreadthModule({ T, onDataReady }) {
                                             }}>
                                                 <span style={{ width: 10, height: 10, borderRadius: 999, background: T.green, boxShadow: `0 0 0 6px ${T.green}18` }} />
                                                 <div>
-                                                    <div style={{ fontSize: 9, fontWeight: 800, letterSpacing: ".12em", textTransform: "uppercase", color: T.muted }}>
+                                                    <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: ".12em", textTransform: "uppercase", color: T.muted }}>
                                                         Coverage
                                                     </div>
-                                                    <div style={{ fontSize: 12, fontWeight: 700, color: T.text }}>
+                                                    <div style={{ fontSize: 12, fontWeight: 600, color: T.text }}>
                                                         6 internal breadth panels
                                                     </div>
                                                 </div>
@@ -17246,7 +17717,7 @@ function MarketBreadthModule({ T, onDataReady }) {
                                                             borderRadius: 999,
                                                             background: range === r ? (isDark ? "rgba(255,255,255,0.12)" : "#ffffff") : "transparent",
                                                             color: range === r ? T.text : T.muted,
-                                                            fontWeight: range === r ? 700 : 500,
+                                                            fontWeight: range === r ? 600 : 500,
                                                             fontSize: 11,
                                                             fontFamily: sans,
                                                             cursor: "pointer",
@@ -17294,10 +17765,10 @@ function MarketBreadthModule({ T, onDataReady }) {
                                         : "radial-gradient(circle at top right, rgba(16,185,129,0.09), transparent 30%), radial-gradient(circle at bottom left, rgba(59,130,246,0.07), transparent 30%)"
                                 }} />
                                 <div style={{ position: "relative" }}>
-                                    <div style={{ fontSize: 9, fontWeight: 800, color: T.muted, textTransform: "uppercase", letterSpacing: ".16em", marginBottom: 8 }}>
+                                    <div style={{ fontSize: 11, fontWeight: 600, color: T.muted, textTransform: "uppercase", letterSpacing: ".16em", marginBottom: 8 }}>
                                         Breadth Dashboard
                                     </div>
-                                    <div style={{ fontSize: 20, fontWeight: 800, color: T.text, letterSpacing: "-.03em", marginBottom: 8, lineHeight: 1.1 }}>
+                                    <div style={{ fontSize: 20, fontWeight: 600, color: T.text, letterSpacing: "-.03em", marginBottom: 8, lineHeight: 1.1 }}>
                                         Market participation across trend horizons
                                     </div>
                                     <div style={{ fontSize: 12, lineHeight: 1.65, color: T.subtext, marginBottom: 12 }}>
@@ -17309,7 +17780,7 @@ function MarketBreadthModule({ T, onDataReady }) {
                                             background: isDark ? "rgba(255,255,255,0.03)" : "rgba(255,255,255,0.72)"
                                         }}>
                                             <span style={{ width: 8, height: 8, borderRadius: 999, background: T.green, boxShadow: `0 0 0 5px ${T.green}18` }} />
-                                            <span style={{ fontSize: 11, fontWeight: 700, color: T.text }}>6 internal breadth panels</span>
+                                            <span style={{ fontSize: 11, fontWeight: 600, color: T.text }}>6 internal breadth panels</span>
                                         </div>
                                         <div style={{
                                             display: "flex",
@@ -17332,7 +17803,7 @@ function MarketBreadthModule({ T, onDataReady }) {
                                                         borderRadius: 999,
                                                         background: range === r ? (isDark ? "rgba(255,255,255,0.12)" : "#ffffff") : "transparent",
                                                         color: range === r ? T.text : T.muted,
-                                                        fontWeight: range === r ? 700 : 500,
+                                                        fontWeight: range === r ? 600 : 500,
                                                         fontSize: 11,
                                                         fontFamily: sans,
                                                         cursor: "pointer",
@@ -17386,7 +17857,7 @@ const DT = {
     borderStrong: "rgba(99,131,179,0.22)",
     text: "#eef1f8",
     subtext: "#6b7d99",
-    muted: "#374559",
+    muted: "#7c8ba3",
     tableHead: "#0b1018",
     tableAlt: "rgba(255,255,255,0.013)",
     hover: "rgba(99,131,179,0.06)",
@@ -17411,7 +17882,7 @@ const LT = {
     borderStrong: "rgba(15,30,60,0.15)",
     text: "#0c1120",
     subtext: "#4a5878",
-    muted: "#8c9ab4",
+    muted: "#64708a",
     tableHead: "#f3f6fb",
     tableAlt: "#fbfcff",
     hover: "rgba(15,30,60,0.035)",
@@ -17828,6 +18299,7 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
     const [sortDir, setSortDir] = useState("desc");
     // Chart preview popover
     const [hoveredRow, setHoveredRow] = useState(null); // { ticker, row, anchorRect }
+    const openTicker = useContext(OpenTickerContext); // click a row -> PremiumTickerDashboard
     const addFilterRef = useRef(null);
     const colPanelRef = useRef(null);
     const tableRef = useRef(null);
@@ -18001,8 +18473,8 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
     };
 
     const SortArrow = ({ k }) => sortKey !== k
-        ? <span style={{ opacity: .2, marginLeft: 2, fontSize: 8 }}></span>
-        : <span style={{ marginLeft: 2, color, fontSize: 8 }}>{sortDir === "desc" ? "" : ""}</span>;
+        ? <span style={{ opacity: .2, marginLeft: 2, fontSize: 11 }}></span>
+        : <span style={{ marginLeft: 2, color, fontSize: 11 }}>{sortDir === "desc" ? "" : ""}</span>;
 
     const accentOrFallback = color || T.green || "#4f46e5";
 
@@ -18161,24 +18633,24 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
         }}>
             <style>{`
         .sdv-shell { width:min(100%, 1400px); margin:0 auto; display:flex; flex-direction:column; flex:1; min-height:0; padding:16px 18px 20px; gap:14px; }
-        .sdv-topcard { border:1px solid ${T.border}; border-radius:14px; overflow:hidden; background:${D.panelBg}; box-shadow:${D.shadowMd}; }
+        .sdv-topcard { border:1px solid ${T.border}; border-radius:10px; overflow:hidden; background:${D.panelBg}; box-shadow:${D.shadowMd}; }
         .sdv-hero { padding:20px 22px 18px; display:flex; align-items:flex-end; justify-content:space-between; gap:24px; flex-wrap:wrap; border-bottom:1px solid ${T.border}; }
         .sdv-hero-main { min-width:0; flex:1 1 420px; }
         .sdv-hero-title { display:flex; align-items:center; gap:10px; }
         .sdv-hero-title::before { content:""; width:3px; height:22px; border-radius:2px; background:${accentOrFallback}; flex-shrink:0; }
-        .sdv-hero-title h1 { margin:0; font-size:22px; font-weight:700; letter-spacing:-.02em; line-height:1.2; color:${T.text}; font-family:${sans}; }
-        .sdv-hero-sum { margin:6px 0 0; font-size:13.5px; line-height:1.55; color:${T.subtext}; max-width:680px; }
+        .sdv-hero-title h1 { margin:0; font-size:20px; font-weight:600; letter-spacing:-.02em; line-height:1.2; color:${T.text}; font-family:${sans}; }
+        .sdv-hero-sum { margin:6px 0 0; font-size:13px; line-height:1.55; color:${T.subtext}; max-width:680px; }
         .sdv-how { margin-top:8px; max-width:760px; }
         .sdv-how summary { cursor:pointer; list-style:none; display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:600; color:${T.subtext}; }
         .sdv-how summary::-webkit-details-marker { display:none; }
         .sdv-how summary::before { content:"+"; width:14px; text-align:center; font-family:${mono}; }
         .sdv-how[open] summary { color:${T.text}; }
         .sdv-how[open] summary::before { content:"\u2212"; }
-        .sdv-how p { margin:8px 0 0; padding:10px 12px; border:1px solid ${T.border}; border-radius:10px; background:${D.pillBg}; font-size:12.5px; line-height:1.6; color:${T.subtext}; }
+        .sdv-how p { margin:8px 0 0; padding:10px 12px; border:1px solid ${T.border}; border-radius:10px; background:${D.pillBg}; font-size:12px; line-height:1.6; color:${T.subtext}; }
         .sdv-hero-stats { display:flex; gap:28px; flex-shrink:0; flex-wrap:wrap; }
         .sdv-hero-stats > div { display:flex; flex-direction:column; gap:3px; }
-        .sdv-hero-stats b { font-family:${mono}; font-size:18px; font-weight:700; line-height:1.2; font-variant-numeric:tabular-nums; color:${T.text}; }
-        .sdv-hero-stats span { font-size:11.5px; color:${T.muted}; }
+        .sdv-hero-stats b { font-family:${mono}; font-size:20px; font-weight:600; line-height:1.2; font-variant-numeric:tabular-nums; color:${T.text}; }
+        .sdv-hero-stats span { font-size:11px; color:${T.muted}; }
         .sdv-toolbar { flex-shrink:0; background:transparent; border-bottom:1px solid ${T.border}; padding:0 16px 0 18px; display:flex; align-items:center; flex-wrap:wrap; min-height:48px; gap:0; overflow-x:auto; }
         .sdv-filterbar {
           flex-shrink:0; border:1px solid ${T.border}; border-radius:20px; padding:10px 14px; display:flex; align-items:center;
@@ -18186,7 +18658,7 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
           overflow-x:auto; -webkit-overflow-scrolling:touch;
         }
         .sdv-table-shell {
-          flex:1; min-height:0; display:flex; flex-direction:column; overflow:hidden; border:1px solid ${T.border}; border-radius:14px;
+          flex:1; min-height:0; display:flex; flex-direction:column; overflow:hidden; border:1px solid ${T.border}; border-radius:10px;
           background:${D.panelBg}; box-shadow:${D.shadowMd};
         }
         .sdv-table-topline {
@@ -18195,7 +18667,7 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
         }
         /* "Copy tickers" button: flat, same language as the rest of the app */
         .sdv-copy-btn {
-          display:inline-flex; align-items:center; gap:8px; height:32px; padding:0 5px 0 11px; border-radius:9px; cursor:pointer;
+          display:inline-flex; align-items:center; gap:8px; height:32px; padding:0 5px 0 11px; border-radius:10px; cursor:pointer;
           font-family:${sans}; font-size:12px; font-weight:600; line-height:1; color:${T.text}; white-space:nowrap;
           border:1px solid ${T.border}; background:transparent;
           transition:border-color .15s ease, color .15s ease;
@@ -18206,7 +18678,7 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
         .sdv-copy-ico { display:inline-flex; align-items:center; justify-content:center; color:${T.subtext}; }
         .sdv-copy-count {
           display:inline-flex; align-items:center; justify-content:center; min-width:24px; height:22px; padding:0 7px; border-radius:6px;
-          font-family:${mono}; font-size:11px; font-weight:700; color:${T.subtext}; background:${D.pillBg}; font-variant-numeric:tabular-nums;
+          font-family:${mono}; font-size:11px; font-weight:600; color:${T.subtext}; background:${D.pillBg}; font-variant-numeric:tabular-nums;
         }
         .sdv-copy-btn.is-copied { color:${isDark ? "#4ade80" : "#15803d"}; border-color:${isDark ? "#4ade8099" : "#16a34a88"}; }
         .sdv-copy-btn.is-copied .sdv-copy-ico { color:inherit; }
@@ -18277,7 +18749,7 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
                     </button>
                     <div style={{ width: 1, height: 16, background: T.border, margin: "0 10px" }} />
                     <span style={{
-                        fontSize: 13, fontWeight: 700, color: T.text,
+                        fontSize: 13, fontWeight: 600, color: T.text,
                         overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1
                     }}>
                         {title}
@@ -18347,17 +18819,17 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
                                 paddingLeft: 14, paddingRight: 14, borderLeft: `1px solid ${T.border}`, flexShrink: 0
                             }}>
                                 <span style={{
-                                    fontSize: 10, color: T.muted, fontWeight: 600,
+                                    fontSize: 11, color: T.muted, fontWeight: 600,
                                     textTransform: "uppercase", letterSpacing: ".06em", marginRight: 2
                                 }}>Pivot:</span>
                                 {detail.pivotTFOptions.map(opt => (
                                     <button key={opt.value}
                                         onClick={() => handlePivotTFChange(opt.value)}
                                         style={{
-                                            height: 22, padding: "0 8px", border: "none", borderRadius: 4,
+                                            height: 22, padding: "0 8px", border: "none", borderRadius: 6,
                                             background: localPivotTF === opt.value ? accentOrFallback : (isDark ? "rgba(255,255,255,0.07)" : "rgba(0,0,0,0.06)"),
                                             color: localPivotTF === opt.value ? "#fff" : T.subtext,
-                                            fontSize: 10.5, fontWeight: 700, fontFamily: mono,
+                                            fontSize: 11, fontWeight: 600, fontFamily: mono,
                                             cursor: "pointer", transition: "background .12s, color .12s",
                                             letterSpacing: ".03em",
                                         }}>
@@ -18424,10 +18896,10 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
                                             borderBottom: `1px solid ${T.border}`,
                                             display: "flex", alignItems: "center", justifyContent: "space-between"
                                         }}>
-                                            <span style={{ fontSize: 12, fontWeight: 700, color: T.text }}>Columns</span>
+                                            <span style={{ fontSize: 12, fontWeight: 600, color: T.text }}>Columns</span>
                                             <button onClick={() => setColPanelOpen(false)}
                                                 style={{
-                                                    width: 24, height: 24, border: `1px solid ${T.border}`, borderRadius: 5,
+                                                    width: 24, height: 24, border: `1px solid ${T.border}`, borderRadius: 6,
                                                     background: "transparent", color: T.subtext, cursor: "pointer",
                                                     display: "flex", alignItems: "center", justifyContent: "center"
                                                 }}>
@@ -18448,7 +18920,7 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
                                                     onMouseEnter={e => e.currentTarget.style.background = T.hover}
                                                     onMouseLeave={e => e.currentTarget.style.background = "transparent"}>
                                                     <div style={{
-                                                        width: 14, height: 14, borderRadius: 3, flexShrink: 0,
+                                                        width: 14, height: 14, borderRadius: 6, flexShrink: 0,
                                                         border: `1.5px solid ${visibleCols[col.key] ? accentOrFallback : T.border}`,
                                                         background: visibleCols[col.key] ? accentOrFallback : "transparent",
                                                         display: "flex", alignItems: "center", justifyContent: "center",
@@ -18507,8 +18979,8 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
                             </span>
                             <span className="sdv-topline-desc" style={{ fontSize: 12, color: T.subtext }}></span>
                         </div>
-                        <div className="sdv-topline-sort" style={{ fontFamily: mono, fontSize: 11.5, color: T.subtext }}>
-                            {sortKey ? <>Sorted by <strong style={{ color: T.text, fontWeight: 700 }}>{sortLabel}</strong>{sortDir === "desc" ? ", high to low" : ", low to high"}</> : "Default sort"}
+                        <div className="sdv-topline-sort" style={{ fontFamily: mono, fontSize: 11, color: T.subtext }}>
+                            {sortKey ? <>Sorted by <strong style={{ color: T.text, fontWeight: 600 }}>{sortLabel}</strong>{sortDir === "desc" ? ", high to low" : ", low to high"}</> : "Default sort"}
                         </div>
                     </div>
                     <div ref={tableRef} className="sdv-table-wrap" style={{
@@ -18540,14 +19012,14 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
                                     }}>
                                         <th style={{
                                             padding: isMobileTable ? "8px 0 8px 8px" : "11px 0 11px 16px", textAlign: "left",
-                                            fontSize: isMobileTable ? 9.5 : 12, fontWeight: 600, letterSpacing: ".01em", color: T.muted,
+                                            fontSize: isMobileTable ? 11 : 12, fontWeight: 600, letterSpacing: ".01em", color: T.muted,
                                             position: "sticky", left: 0, zIndex: 11,
                                             background: D.tableHeadBg, borderRight: `1px solid ${D.panelBorder}`,
                                             width: isMobileTable ? 26 : 40, whiteSpace: "nowrap"
                                         }}>#</th>
                                         <th style={{
                                             padding: isMobileTable ? "8px 8px 8px 6px" : "11px 16px 11px 10px", textAlign: "left",
-                                            fontSize: isMobileTable ? 9.5 : 12, fontWeight: 600, letterSpacing: ".01em", color: T.muted,
+                                            fontSize: isMobileTable ? 11 : 12, fontWeight: 600, letterSpacing: ".01em", color: T.muted,
                                             position: "sticky", left: isMobileTable ? 26 : 40, zIndex: 11,
                                             background: D.tableHeadBg, borderRight: `1px solid ${D.panelBorder}`,
                                             minWidth: isMobileTable ? 100 : 170, whiteSpace: "nowrap"
@@ -18557,7 +19029,7 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
                                             <th onClick={() => handleSort("close")}
                                                 style={{
                                                     padding: isMobileTable ? "8px 8px" : "11px 16px", textAlign: "right",
-                                                    fontSize: isMobileTable ? 9.5 : 12, fontWeight: 600, letterSpacing: ".01em", whiteSpace: "nowrap",
+                                                    fontSize: isMobileTable ? 11 : 12, fontWeight: 600, letterSpacing: ".01em", whiteSpace: "nowrap",
                                                     cursor: "pointer", userSelect: "none",
                                                     color: sortKey === "close" ? accentOrFallback : T.muted,
                                                     background: sortKey === "close" ? (isDark ? `${accentOrFallback}0d` : `${accentOrFallback}07`) : D.tableHeadBg,
@@ -18570,7 +19042,7 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
                                             <th onClick={() => handleSort(scoreKey)}
                                                 style={{
                                                     padding: isMobileTable ? "8px 8px" : "11px 16px", textAlign: "right",
-                                                    fontSize: isMobileTable ? 9.5 : 12, fontWeight: 600, letterSpacing: ".01em", whiteSpace: "nowrap",
+                                                    fontSize: isMobileTable ? 11 : 12, fontWeight: 600, letterSpacing: ".01em", whiteSpace: "nowrap",
                                                     cursor: "pointer", userSelect: "none", color: accentOrFallback,
                                                     background: isDark ? `${accentOrFallback}0d` : `${accentOrFallback}07`,
                                                     borderBottom: `2px solid ${accentOrFallback}`,
@@ -18583,7 +19055,7 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
                                             <th key={c.key} onClick={() => handleSort(c.key)}
                                                 style={{
                                                     padding: isMobileTable ? "8px 8px" : "11px 16px", textAlign: "right",
-                                                    fontSize: isMobileTable ? 9.5 : 12, fontWeight: 600, letterSpacing: ".01em", whiteSpace: "nowrap",
+                                                    fontSize: isMobileTable ? 11 : 12, fontWeight: 600, letterSpacing: ".01em", whiteSpace: "nowrap",
                                                     cursor: "pointer", userSelect: "none",
                                                     color: sortKey === c.key ? accentOrFallback : T.muted,
                                                     background: sortKey === c.key ? (isDark ? `${accentOrFallback}0d` : `${accentOrFallback}07`) : D.tableHeadBg,
@@ -18636,21 +19108,23 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
                                                     e.currentTarget.querySelectorAll("[data-sticky]").forEach(td => td.style.background = stickyBg);
                                                     setHoveredRow(null);
                                                 }}
+                                                onAuxClick={e => { if (e.button === 1) openTickerFromEvent(e, row.ticker, openTicker); }}
                                                 onClick={e => {
-                                                    // Touch devices: tap to toggle preview; tap same row again to dismiss
-                                                    if (!window.matchMedia("(hover: none)").matches) return;
+                                                    // Desktop: click opens the ticker page (hover already shows the preview)
+                                                    if (canHoverPointer()) { setHoveredRow(null); openTickerFromEvent(e, row.ticker, openTicker); return; }
+                                                    // Touch devices: first tap shows preview; tap same row again to open the ticker page
                                                     const companyTd = e.currentTarget.querySelectorAll("[data-sticky]")[1];
-                                                    if (!companyTd) return;
                                                     if (hoveredRow?.ticker === row.ticker) {
                                                         setHoveredRow(null);
-                                                    } else {
+                                                        openTickerFromEvent(e, row.ticker, openTicker);
+                                                    } else if (companyTd) {
                                                         const rect = companyTd.getBoundingClientRect();
                                                         setHoveredRow({ ticker: row.ticker, row, anchorRect: rect });
                                                     }
                                                 }}>
                                                 <td data-sticky="1" style={{
                                                     padding: isMobileTable ? "8px 0 8px 8px" : "12px 0 12px 16px",
-                                                    fontSize: isMobileTable ? 10.5 : 13.5, color: T.muted, fontFamily: mono,
+                                                    fontSize: isMobileTable ? 11 : 13, color: T.muted, fontFamily: mono,
                                                     fontVariantNumeric: "tabular-nums", textAlign: "left",
                                                     position: "sticky", left: 0, background: stickyBg, zIndex: 2,
                                                     borderRight: `1px solid ${D.panelBorder}`, width: isMobileTable ? 26 : 40
@@ -18664,10 +19138,10 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
                                                 }}>
                                                     <div style={{ display: "flex", alignItems: "center", gap: isMobileTable ? 5 : 8 }}>
                                                         <div style={{
-                                                            flexShrink: 0, minWidth: isMobileTable ? 24 : 34, height: isMobileTable ? 16 : 22, borderRadius: 4,
+                                                            flexShrink: 0, minWidth: isMobileTable ? 24 : 34, height: isMobileTable ? 16 : 22, borderRadius: 6,
                                                             background: badgeBg, display: "flex", alignItems: "center",
-                                                            justifyContent: "center", padding: isMobileTable ? "0 3px" : "0 5px", fontSize: isMobileTable ? 7 : 8.5,
-                                                            fontWeight: 700, letterSpacing: ".04em", color: badgeColor,
+                                                            justifyContent: "center", padding: isMobileTable ? "0 3px" : "0 5px", fontSize: isMobileTable ? 7 : 11,
+                                                            fontWeight: 600, letterSpacing: ".04em", color: badgeColor,
                                                             fontFamily: mono, textTransform: "uppercase"
                                                         }}>
                                                             {row.ticker.slice(0, 5)}
@@ -18675,7 +19149,7 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
                                                         {(row.stock_name || row.name) ? (
                                                             <div style={{ display: "flex", flexDirection: "column", minWidth: 0, lineHeight: 1.25 }}>
                                                                 <span style={{
-                                                                    fontSize: isMobileTable ? 10.5 : 14, fontWeight: 600, color: T.text,
+                                                                    fontSize: isMobileTable ? 11 : 13, fontWeight: 600, color: T.text,
                                                                     whiteSpace: "nowrap", overflow: "hidden",
                                                                     textOverflow: "ellipsis", maxWidth: isMobileTable ? 85 : 150,
                                                                     fontFamily: sans, letterSpacing: "0"
@@ -18683,7 +19157,7 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
                                                                     {row.stock_name || row.name}
                                                                 </span>
                                                                 <span style={{
-                                                                    fontSize: isMobileTable ? 9 : 11, fontWeight: 500, color: T.muted,
+                                                                    fontSize: isMobileTable ? 11 : 11, fontWeight: 500, color: T.muted,
                                                                     fontFamily: mono, letterSpacing: ".02em"
                                                                 }}>
                                                                     {row.ticker}
@@ -18691,7 +19165,7 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
                                                             </div>
                                                         ) : (
                                                             <span style={{
-                                                                fontSize: isMobileTable ? 11 : 15.5, fontWeight: 600, color: T.text,
+                                                                fontSize: isMobileTable ? 11 : 15, fontWeight: 600, color: T.text,
                                                                 whiteSpace: "nowrap", overflow: "hidden",
                                                                 textOverflow: "ellipsis", maxWidth: isMobileTable ? 75 : 120,
                                                                 fontFamily: sans, letterSpacing: "0"
@@ -18704,7 +19178,7 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
 
                                                 {visibleCols.close && (
                                                     <td style={{
-                                                        padding: isMobileTable ? "8px 8px" : "12px 16px", fontFamily: mono, fontSize: isMobileTable ? 11.5 : 15.5,
+                                                        padding: isMobileTable ? "8px 8px" : "12px 16px", fontFamily: mono, fontSize: isMobileTable ? 11 : 15,
                                                         color: T.text, fontWeight: 600,
                                                         textAlign: "right", fontVariantNumeric: "tabular-nums",
                                                         position: "relative"
@@ -18722,7 +19196,7 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
                                                                 background: withAlpha(accentOrFallback, isDark ? 0.18 : 0.10),
                                                                 border: `1px solid ${withAlpha(accentOrFallback, 0.28)}`,
                                                                 color: accentOrFallback, fontFamily: mono,
-                                                                fontWeight: 700, fontSize: isMobileTable ? 11.5 : 15.5, fontVariantNumeric: "tabular-nums"
+                                                                fontWeight: 600, fontSize: isMobileTable ? 11 : 15, fontVariantNumeric: "tabular-nums"
                                                             }}>
                                                                 {sl}
                                                             </span>
@@ -18758,7 +19232,7 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
                                                     return (
                                                         <td key={c.key} style={{
                                                             padding: isMobileTable ? "8px 8px" : "12px 16px", fontFamily: mono,
-                                                            fontSize: isMobileTable ? 11.5 : 15.5, fontWeight: (isRet || isRating || isRelVol || isWeinsteinTrend || isStageLabel || isSetupStatus) ? 600 : 400,
+                                                            fontSize: isMobileTable ? 11 : 15, fontWeight: (isRet || isRating || isRelVol || isWeinsteinTrend || isStageLabel || isSetupStatus) ? 600 : 400,
                                                             textAlign: "right", fontVariantNumeric: "tabular-nums",
                                                             color: fmt == null ? T.muted : cellColor,
                                                             whiteSpace: "nowrap"
@@ -18788,7 +19262,7 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
 
                         {filteredRows.length > 0 && (
                             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                                <span style={{ fontSize: 11.5, color: T.subtext, fontFamily: mono, fontVariantNumeric: "tabular-nums" }}>
+                                <span style={{ fontSize: 11, color: T.subtext, fontFamily: mono, fontVariantNumeric: "tabular-nums" }}>
                                     {pageStart + 1}{"\u2013"}{Math.min(pageStart + PAGE_SIZE, filteredRows.length)} of {filteredRows.length}
                                 </span>
                                 <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
@@ -18796,7 +19270,7 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
                                         onClick={() => goToPage(page - 1)}
                                         disabled={page <= 1}
                                         style={{
-                                            padding: "4px 10px", fontSize: 11.5, fontWeight: 700, fontFamily: sans,
+                                            padding: "4px 10px", fontSize: 11, fontWeight: 600, fontFamily: sans,
                                             borderRadius: 6, border: `1px solid ${D.panelBorder}`,
                                             background: "transparent", color: page <= 1 ? T.muted : T.text,
                                             cursor: page <= 1 ? "default" : "pointer", opacity: page <= 1 ? 0.5 : 1
@@ -18804,7 +19278,7 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
                                         Prev
                                     </button>
                                     <span style={{
-                                        fontSize: 11.5, color: T.text, fontFamily: mono, fontWeight: 600,
+                                        fontSize: 11, color: T.text, fontFamily: mono, fontWeight: 600,
                                         padding: "0 6px", fontVariantNumeric: "tabular-nums"
                                     }}>
                                         {page} / {totalPages}
@@ -18813,7 +19287,7 @@ function ScreenDetailView({ detail, onBack, T, industryMap, onTechnoFundaScan, t
                                         onClick={() => goToPage(page + 1)}
                                         disabled={page >= totalPages}
                                         style={{
-                                            padding: "4px 10px", fontSize: 11.5, fontWeight: 700, fontFamily: sans,
+                                            padding: "4px 10px", fontSize: 11, fontWeight: 600, fontFamily: sans,
                                             borderRadius: 6, border: `1px solid ${D.panelBorder}`,
                                             background: "transparent", color: page >= totalPages ? T.muted : T.text,
                                             cursor: page >= totalPages ? "default" : "pointer", opacity: page >= totalPages ? 0.5 : 1
@@ -18884,6 +19358,7 @@ function PatternFilterModule({ T, onBack, initialTab, industryMap, universe, uni
     const outerRef = useRef(null);
     // Chart preview popover  same mechanism as ScreenDetailView
     const [hoveredRow, setHoveredRow] = useState(null); // { ticker, row, anchorRect }
+    const openTicker = useContext(OpenTickerContext); // click a row -> PremiumTickerDashboard
 
     useEffect(() => {
         if (!addFilterOpen) return;
@@ -19054,8 +19529,8 @@ function PatternFilterModule({ T, onBack, initialTab, industryMap, universe, uni
     };
 
     const SortArrow = ({ k }) => sortKey !== k
-        ? <span style={{ opacity: .2, marginLeft: 2, fontSize: 8 }}></span>
-        : <span style={{ marginLeft: 2, color: ACCENT, fontSize: 8 }}>{sortDir === "desc" ? "" : ""}</span>;
+        ? <span style={{ opacity: .2, marginLeft: 2, fontSize: 11 }}></span>
+        : <span style={{ marginLeft: 2, color: ACCENT, fontSize: 11 }}>{sortDir === "desc" ? "" : ""}</span>;
 
     const sortLabel = (columns.find(c => c.key === sortKey) || {}).label || sortKey;
 
@@ -19094,17 +19569,17 @@ function PatternFilterModule({ T, onBack, initialTab, industryMap, universe, uni
         }}>
             <style>{`
         .pfv-shell { width:min(100%, 1400px); margin:0 auto; display:flex; flex-direction:column; flex:1; min-height:0; padding:16px 18px 20px; gap:14px; }
-        .pfv-topcard { flex-shrink:0; border:1px solid ${T.border}; border-radius:14px; overflow:hidden; background:${D.panelBg}; box-shadow:${D.shadowMd}; }
+        .pfv-topcard { flex-shrink:0; border:1px solid ${T.border}; border-radius:10px; overflow:hidden; background:${D.panelBg}; box-shadow:${D.shadowMd}; }
         .pfv-hero { padding:20px 22px 18px; border-bottom:1px solid ${T.border}; }
         .pfv-tabbar { flex-shrink:0; display:flex; align-items:center; gap:8px; padding:12px 20px; flex-wrap:wrap; border-bottom:1px solid ${T.border}; }
         .pfv-tab {
           padding:8px 14px; border-radius:10px; border:1px solid ${T.border}; background:${T.card};
-          color:${T.subtext}; font-size:12.5px; font-weight:600; font-family:${sans}; cursor:pointer;
+          color:${T.subtext}; font-size:12px; font-weight:600; font-family:${sans}; cursor:pointer;
           transition:.12s; white-space:nowrap;
         }
         .pfv-tab.active { background:${ACCENT}; border-color:${ACCENT}; color:#fff; }
         .pfv-table-shell {
-          flex:1; min-height:0; display:flex; flex-direction:column; overflow:hidden; border:1px solid ${T.border}; border-radius:14px;
+          flex:1; min-height:0; display:flex; flex-direction:column; overflow:hidden; border:1px solid ${T.border}; border-radius:10px;
           background:${D.panelBg}; box-shadow:${D.shadowMd};
         }
         .pfv-table-topline {
@@ -19112,7 +19587,7 @@ function PatternFilterModule({ T, onBack, initialTab, industryMap, universe, uni
           border-bottom:1px solid ${T.border}; background:${isDark ? "rgba(255,255,255,0.03)" : "rgba(248,250,252,0.92)"};
         }
         .pfv-copy-btn {
-          display:inline-flex; align-items:center; gap:8px; height:32px; padding:0 5px 0 11px; border-radius:9px; cursor:pointer;
+          display:inline-flex; align-items:center; gap:8px; height:32px; padding:0 5px 0 11px; border-radius:10px; cursor:pointer;
           font-family:${sans}; font-size:12px; font-weight:600; line-height:1; color:${T.text}; white-space:nowrap;
           border:1px solid ${T.border}; background:transparent; transition:border-color .15s ease, color .15s ease;
         }
@@ -19122,7 +19597,7 @@ function PatternFilterModule({ T, onBack, initialTab, industryMap, universe, uni
         .pfv-copy-ico { display:inline-flex; align-items:center; justify-content:center; color:${T.subtext}; }
         .pfv-copy-count {
           display:inline-flex; align-items:center; justify-content:center; min-width:24px; height:22px; padding:0 7px; border-radius:6px;
-          font-family:${mono}; font-size:11px; font-weight:700; color:${T.subtext}; background:${D.pillBg}; font-variant-numeric:tabular-nums;
+          font-family:${mono}; font-size:11px; font-weight:600; color:${T.subtext}; background:${D.pillBg}; font-variant-numeric:tabular-nums;
         }
         .pfv-copy-btn.is-copied { color:${isDark ? "#4ade80" : "#15803d"}; border-color:${isDark ? "#4ade8099" : "#16a34a88"}; }
         .pfv-copy-btn.is-copied .pfv-copy-ico { color:inherit; }
@@ -19189,19 +19664,19 @@ function PatternFilterModule({ T, onBack, initialTab, industryMap, universe, uni
                         <div style={{
                             display: "inline-flex", alignItems: "center", gap: 8, padding: "7px 11px", borderRadius: 999,
                             border: `1px solid ${ACCENT}22`, background: `${ACCENT}12`, color: ACCENT,
-                            fontSize: 10.5, fontWeight: 700, letterSpacing: ".1em", textTransform: "uppercase"
+                            fontSize: 11, fontWeight: 600, letterSpacing: ".1em", textTransform: "uppercase"
                         }}>
                             <span style={{ width: 7, height: 7, borderRadius: "50%", background: ACCENT, boxShadow: `0 0 0 5px ${ACCENT}16` }} />
                             Chart Patterns
                         </div>
                         <div style={{ marginTop: 14, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
                             <div style={{ width: 4, height: 20, borderRadius: 999, background: ACCENT, flexShrink: 0 }} />
-                            <div style={{ fontSize: 22, fontWeight: 700, letterSpacing: "-.02em", color: T.text, lineHeight: 1.2 }}>
+                            <div style={{ fontSize: 20, fontWeight: 600, letterSpacing: "-.02em", color: T.text, lineHeight: 1.2 }}>
                                 Pattern Filters
                             </div>
                         </div>
                         {activeMeta && (
-                            <div style={{ marginTop: 8, fontSize: 13.5, color: T.subtext, lineHeight: 1.65, maxWidth: 760 }}>
+                            <div style={{ marginTop: 8, fontSize: 13, color: T.subtext, lineHeight: 1.65, maxWidth: 760 }}>
                                 {activeMeta.desc}
                             </div>
                         )}
@@ -19229,9 +19704,9 @@ function PatternFilterModule({ T, onBack, initialTab, industryMap, universe, uni
                         {["ALL", "NSE", "BSE"].map(v => (
                             <button key={v} onClick={() => setExchangeFilter(v)}
                                 style={{
-                                    height: 28, padding: "0 10px", borderRadius: 5, fontSize: 11,
+                                    height: 28, padding: "0 10px", borderRadius: 6, fontSize: 11,
                                     fontFamily: sans, cursor: "pointer", transition: ".12s",
-                                    fontWeight: exchangeFilter === v ? 700 : 500,
+                                    fontWeight: exchangeFilter === v ? 600 : 500,
                                     border: exchangeFilter === v ? `1px solid ${ACCENT}` : `1px solid ${D.panelBorder}`,
                                     background: exchangeFilter === v ? `${ACCENT}14` : T.card,
                                     color: exchangeFilter === v ? ACCENT : T.subtext
@@ -19265,7 +19740,7 @@ function PatternFilterModule({ T, onBack, initialTab, industryMap, universe, uni
                                             style={{
                                                 appearance: "none", WebkitAppearance: "none",
                                                 background: "transparent", border: "none", outline: "none",
-                                                fontFamily: mono, fontSize: 11, fontWeight: 700,
+                                                fontFamily: mono, fontSize: 11, fontWeight: 600,
                                                 color: ACCENT, padding: "0 14px 0 8px",
                                                 height: 30, letterSpacing: ".04em", cursor: "pointer"
                                             }}>
@@ -19319,7 +19794,7 @@ function PatternFilterModule({ T, onBack, initialTab, industryMap, universe, uni
                             {addFilterOpen && (
                                 <div style={{
                                     position: "absolute", top: 34, left: 0, zIndex: 200,
-                                    background: T.card, border: `1px solid ${D.panelBorder}`, borderRadius: 8,
+                                    background: T.card, border: `1px solid ${D.panelBorder}`, borderRadius: 6,
                                     boxShadow: `0 6px 24px ${T.shadow}`, padding: "4px 0",
                                     minWidth: 170, fontFamily: sans
                                 }}>
@@ -19400,8 +19875,8 @@ function PatternFilterModule({ T, onBack, initialTab, industryMap, universe, uni
                                 {tickerCopyState === "copied" ? `${pagedRows.length} tickers copied` : ""}
                             </span>
                         </div>
-                        <div className="pfv-topline-sort" style={{ fontFamily: mono, fontSize: 11.5, color: T.subtext }}>
-                            {sortKey ? <>Sorted by <strong style={{ color: T.text, fontWeight: 700 }}>{sortLabel}</strong>{sortDir === "desc" ? ", high to low" : ", low to high"}</> : "Default sort"}
+                        <div className="pfv-topline-sort" style={{ fontFamily: mono, fontSize: 11, color: T.subtext }}>
+                            {sortKey ? <>Sorted by <strong style={{ color: T.text, fontWeight: 600 }}>{sortLabel}</strong>{sortDir === "desc" ? ", high to low" : ", low to high"}</> : "Default sort"}
                         </div>
                     </div>
 
@@ -19446,7 +19921,7 @@ function PatternFilterModule({ T, onBack, initialTab, industryMap, universe, uni
                                     }}>
                                         <th style={{
                                             padding: isMobileTable ? "8px 0 8px 8px" : "11px 0 11px 16px", textAlign: "left",
-                                            fontSize: isMobileTable ? 9.5 : 12, fontWeight: 600, letterSpacing: ".01em", color: T.muted,
+                                            fontSize: isMobileTable ? 11 : 12, fontWeight: 600, letterSpacing: ".01em", color: T.muted,
                                             position: "sticky", left: 0, zIndex: 11,
                                             background: D.tableHeadBg, borderRight: `1px solid ${D.panelBorder}`,
                                             width: isMobileTable ? 26 : 40, whiteSpace: "nowrap"
@@ -19454,7 +19929,7 @@ function PatternFilterModule({ T, onBack, initialTab, industryMap, universe, uni
                                         <th onClick={() => handleSort("name")}
                                             style={{
                                                 padding: isMobileTable ? "8px 8px 8px 6px" : "11px 16px 11px 10px", textAlign: "left",
-                                                fontSize: isMobileTable ? 9.5 : 12, fontWeight: 600, letterSpacing: ".01em",
+                                                fontSize: isMobileTable ? 11 : 12, fontWeight: 600, letterSpacing: ".01em",
                                                 color: (sortKey === "name" || sortKey === "ticker") ? ACCENT : T.muted,
                                                 cursor: "pointer", userSelect: "none",
                                                 position: "sticky", left: isMobileTable ? 26 : 40, zIndex: 11,
@@ -19467,7 +19942,7 @@ function PatternFilterModule({ T, onBack, initialTab, industryMap, universe, uni
                                             <th key={c.key} onClick={() => handleSort(c.key)}
                                                 style={{
                                                     padding: isMobileTable ? "8px 8px" : "11px 16px", textAlign: "right",
-                                                    fontSize: isMobileTable ? 9.5 : 12, fontWeight: 600, letterSpacing: ".01em", whiteSpace: "nowrap",
+                                                    fontSize: isMobileTable ? 11 : 12, fontWeight: 600, letterSpacing: ".01em", whiteSpace: "nowrap",
                                                     cursor: "pointer", userSelect: "none",
                                                     color: sortKey === c.key ? ACCENT : T.muted,
                                                     background: sortKey === c.key ? (isDark ? `${ACCENT}0d` : `${ACCENT}07`) : D.tableHeadBg,
@@ -19510,18 +19985,20 @@ function PatternFilterModule({ T, onBack, initialTab, industryMap, universe, uni
                                                     e.currentTarget.querySelectorAll("[data-sticky]").forEach(td => td.style.background = stickyBg);
                                                     setHoveredRow(null);
                                                 }}
+                                                onAuxClick={e => { if (e.button === 1) openTickerFromEvent(e, row.ticker, openTicker); }}
                                                 onClick={e => {
-                                                    // Touch devices: tap to toggle preview; tap same row again to dismiss
-                                                    if (!window.matchMedia("(hover: none)").matches) return;
+                                                    // Desktop: click opens the ticker page (hover already shows the preview)
+                                                    if (canHoverPointer()) { setHoveredRow(null); openTickerFromEvent(e, row.ticker, openTicker); return; }
+                                                    // Touch devices: first tap shows preview; tap same row again to open the ticker page
+                                                    if (hoveredRow?.ticker === row.ticker) { setHoveredRow(null); openTickerFromEvent(e, row.ticker, openTicker); return; }
                                                     const companyTd = e.currentTarget.querySelectorAll("[data-sticky]")[1];
                                                     if (!companyTd) return;
-                                                    if (hoveredRow?.ticker === row.ticker) { setHoveredRow(null); return; }
                                                     const rect = companyTd.getBoundingClientRect();
                                                     setHoveredRow({ ticker: row.ticker, row, anchorRect: rect });
                                                 }}>
                                                 <td data-sticky="1" style={{
                                                     padding: isMobileTable ? "8px 0 8px 8px" : "12px 0 12px 16px",
-                                                    fontSize: isMobileTable ? 10.5 : 13.5, color: T.muted, fontFamily: mono,
+                                                    fontSize: isMobileTable ? 11 : 13, color: T.muted, fontFamily: mono,
                                                     fontVariantNumeric: "tabular-nums", textAlign: "left",
                                                     position: "sticky", left: 0, background: stickyBg, zIndex: 2,
                                                     borderRight: `1px solid ${D.panelBorder}`, width: isMobileTable ? 26 : 40
@@ -19535,10 +20012,10 @@ function PatternFilterModule({ T, onBack, initialTab, industryMap, universe, uni
                                                 }}>
                                                     <div style={{ display: "flex", alignItems: "center", gap: isMobileTable ? 5 : 8 }}>
                                                         <div style={{
-                                                            flexShrink: 0, minWidth: isMobileTable ? 24 : 34, height: isMobileTable ? 16 : 22, borderRadius: 4,
+                                                            flexShrink: 0, minWidth: isMobileTable ? 24 : 34, height: isMobileTable ? 16 : 22, borderRadius: 6,
                                                             background: badgeBg, display: "flex", alignItems: "center",
-                                                            justifyContent: "center", padding: isMobileTable ? "0 3px" : "0 5px", fontSize: isMobileTable ? 7 : 8.5,
-                                                            fontWeight: 700, letterSpacing: ".04em", color: badgeColor,
+                                                            justifyContent: "center", padding: isMobileTable ? "0 3px" : "0 5px", fontSize: isMobileTable ? 7 : 11,
+                                                            fontWeight: 600, letterSpacing: ".04em", color: badgeColor,
                                                             fontFamily: mono, textTransform: "uppercase"
                                                         }}>
                                                             {tk.slice(0, 5)}
@@ -19546,7 +20023,7 @@ function PatternFilterModule({ T, onBack, initialTab, industryMap, universe, uni
                                                         {(row.stock_name || row.name) ? (
                                                             <div style={{ display: "flex", flexDirection: "column", minWidth: 0, lineHeight: 1.25 }}>
                                                                 <span style={{
-                                                                    fontSize: isMobileTable ? 10.5 : 14, fontWeight: 600, color: T.text,
+                                                                    fontSize: isMobileTable ? 11 : 13, fontWeight: 600, color: T.text,
                                                                     whiteSpace: "nowrap", overflow: "hidden",
                                                                     textOverflow: "ellipsis", maxWidth: isMobileTable ? 85 : 150,
                                                                     fontFamily: sans, letterSpacing: "0"
@@ -19554,7 +20031,7 @@ function PatternFilterModule({ T, onBack, initialTab, industryMap, universe, uni
                                                                     {row.stock_name || row.name}
                                                                 </span>
                                                                 <span style={{
-                                                                    fontSize: isMobileTable ? 9 : 11, fontWeight: 500, color: T.muted,
+                                                                    fontSize: isMobileTable ? 11 : 11, fontWeight: 500, color: T.muted,
                                                                     fontFamily: mono, letterSpacing: ".02em"
                                                                 }}>
                                                                     {row.ticker}
@@ -19562,7 +20039,7 @@ function PatternFilterModule({ T, onBack, initialTab, industryMap, universe, uni
                                                             </div>
                                                         ) : (
                                                             <span style={{
-                                                                fontSize: isMobileTable ? 11 : 15.5, fontWeight: 600, color: T.text,
+                                                                fontSize: isMobileTable ? 11 : 15, fontWeight: 600, color: T.text,
                                                                 whiteSpace: "nowrap", overflow: "hidden",
                                                                 textOverflow: "ellipsis", maxWidth: isMobileTable ? 75 : 120,
                                                                 fontFamily: sans, letterSpacing: "0"
@@ -19580,7 +20057,7 @@ function PatternFilterModule({ T, onBack, initialTab, industryMap, universe, uni
                                                     return (
                                                         <td key={c.key} style={{
                                                             padding: isMobileTable ? "8px 8px" : "12px 16px", fontFamily: mono,
-                                                            fontSize: isMobileTable ? 11.5 : 15.5, fontWeight: strong ? 600 : 400,
+                                                            fontSize: isMobileTable ? 11 : 15, fontWeight: strong ? 600 : 400,
                                                             textAlign: "right", fontVariantNumeric: "tabular-nums",
                                                             color: fmt == null ? T.muted : (isRet ? cellColor(c.key, v) : (c.key === "close" ? T.text : T.subtext)),
                                                             whiteSpace: "nowrap"
@@ -19610,7 +20087,7 @@ function PatternFilterModule({ T, onBack, initialTab, industryMap, universe, uni
 
                         {sortedRows.length > 0 && (
                             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                                <span style={{ fontSize: 11.5, color: T.subtext, fontFamily: mono, fontVariantNumeric: "tabular-nums" }}>
+                                <span style={{ fontSize: 11, color: T.subtext, fontFamily: mono, fontVariantNumeric: "tabular-nums" }}>
                                     {pageStart + 1}{"\u2013"}{Math.min(pageStart + PAGE_SIZE, sortedRows.length)} of {sortedRows.length}
                                 </span>
                                 <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
@@ -19618,7 +20095,7 @@ function PatternFilterModule({ T, onBack, initialTab, industryMap, universe, uni
                                         onClick={() => goToPage(page - 1)}
                                         disabled={page <= 1}
                                         style={{
-                                            padding: "4px 10px", fontSize: 11.5, fontWeight: 700, fontFamily: sans,
+                                            padding: "4px 10px", fontSize: 11, fontWeight: 600, fontFamily: sans,
                                             borderRadius: 6, border: `1px solid ${D.panelBorder}`,
                                             background: "transparent", color: page <= 1 ? T.muted : T.text,
                                             cursor: page <= 1 ? "default" : "pointer", opacity: page <= 1 ? 0.5 : 1
@@ -19626,7 +20103,7 @@ function PatternFilterModule({ T, onBack, initialTab, industryMap, universe, uni
                                         Prev
                                     </button>
                                     <span style={{
-                                        fontSize: 11.5, color: T.text, fontFamily: mono, fontWeight: 600,
+                                        fontSize: 11, color: T.text, fontFamily: mono, fontWeight: 600,
                                         padding: "0 6px", fontVariantNumeric: "tabular-nums"
                                     }}>
                                         {page} / {totalPages}
@@ -19635,7 +20112,7 @@ function PatternFilterModule({ T, onBack, initialTab, industryMap, universe, uni
                                         onClick={() => goToPage(page + 1)}
                                         disabled={page >= totalPages}
                                         style={{
-                                            padding: "4px 10px", fontSize: 11.5, fontWeight: 700, fontFamily: sans,
+                                            padding: "4px 10px", fontSize: 11, fontWeight: 600, fontFamily: sans,
                                             borderRadius: 6, border: `1px solid ${D.panelBorder}`,
                                             background: "transparent", color: page >= totalPages ? T.muted : T.text,
                                             cursor: page >= totalPages ? "default" : "pointer", opacity: page >= totalPages ? 0.5 : 1
@@ -21013,14 +21490,14 @@ function ScreensModule({ T: themeTokens, onTechnoFundaScan }) {
     .scr-cat-block { display:flex; flex-direction:column; gap:14px; }
     .scr-cat-head { display:flex; flex-direction:column; gap:4px; }
     .scr-cat-head-left { display:flex; align-items:center; gap:10px; }
-    .scr-cat-title { font-size:16px; font-weight:700; color:${D.text}; font-family:${sans}; letter-spacing:-0.01em; }
+    .scr-cat-title { font-size:16px; font-weight:600; color:${D.text}; font-family:${sans}; letter-spacing:-0.01em; }
     .scr-cat-count {
-      font-family:${mono}; font-size:10px; font-weight:700; padding:1px 7px; border-radius:999px; letter-spacing:.03em;
+      font-family:${mono}; font-size:11px; font-weight:600; padding:1px 7px; border-radius:999px; letter-spacing:.03em;
     }
     .scr-card-grid { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:14px; }
     .scr-screen-card {
       position:relative; text-align:left; cursor:pointer; width:100%; font-family:inherit;
-      border-radius:14px; border:1px solid ${D.panelBorder};
+      border-radius:10px; border:1px solid ${D.panelBorder};
       background:${D.panelBg};
       padding:18px 18px 14px; display:flex; flex-direction:column; gap:10px; min-height:172px;
       box-shadow:${D.shadowMd};
@@ -21038,39 +21515,39 @@ function ScreensModule({ T: themeTokens, onTechnoFundaScan }) {
     .scr-card-arrow { position:absolute; top:16px; right:16px; opacity:0; transform:translateX(-3px); transition:all .15s ease; pointer-events:none; }
     .scr-card-head { display:flex; align-items:center; gap:8px; padding-right:22px; min-height:20px; }
     .scr-card-body { position:relative; display:flex; flex-direction:column; gap:6px; }
-    .scr-card-title { font-size:14px; font-weight:700; color:${D.text}; letter-spacing:-0.005em; line-height:1.3; font-family:${sans}; }
+    .scr-card-title { font-size:13px; font-weight:600; color:${D.text}; letter-spacing:-0.005em; line-height:1.3; font-family:${sans}; }
     .scr-tf-tag {
-      font-family:${mono}; font-size:9.5px; font-weight:600; line-height:1; padding:3px 6px; border-radius:5px; flex-shrink:0;
+      font-family:${mono}; font-size:11px; font-weight:600; line-height:1; padding:3px 6px; border-radius:6px; flex-shrink:0;
       color:${D.subtext}; border:1px solid ${D.panelBorder}; background:${D.pillBg};
     }
     .scr-card-sub { font-size:12px; color:${D.subtext}; line-height:1.5; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
     .scr-info { margin-left:auto; flex-shrink:0; }
     .scr-info-btn {
       width:18px; height:18px; border-radius:50%; border:1px solid ${D.panelBorder}; background:transparent; color:${D.subtext};
-      font-family:${mono}; font-size:10px; font-weight:700; line-height:1; cursor:help; opacity:.55; padding:0;
+      font-family:${mono}; font-size:11px; font-weight:600; line-height:1; cursor:help; opacity:.55; padding:0;
       display:flex; align-items:center; justify-content:center;
     }
     .scr-info-btn:hover, .scr-info-btn:focus-visible { opacity:1; }
     .scr-info-pop {
       display:none; position:absolute; left:12px; right:12px; top:44px; z-index:6;
       background:${D.panelBg}; border:1px solid ${D.borderStrong || D.panelBorder}; border-radius:10px;
-      box-shadow:${D.shadowLg}; padding:10px 12px; font-size:11.5px; line-height:1.55; color:${D.subtext};
+      box-shadow:${D.shadowLg}; padding:10px 12px; font-size:11px; line-height:1.55; color:${D.subtext};
       font-family:${sans}; font-weight:500; cursor:default;
     }
-    .scr-info-pop b { display:block; color:${D.text}; font-size:11px; font-weight:700; margin-bottom:3px; }
+    .scr-info-pop b { display:block; color:${D.text}; font-size:11px; font-weight:600; margin-bottom:3px; }
     .scr-info:hover .scr-info-pop, .scr-info:focus-within .scr-info-pop { display:block; }
     .scr-top-row {
       display:flex; align-items:center; gap:10px; margin-top:auto; white-space:nowrap; overflow:hidden;
-      font-family:${mono}; font-size:10.5px; color:${D.subtext}; min-height:14px;
+      font-family:${mono}; font-size:11px; color:${D.subtext}; min-height:14px;
     }
     .scr-top-row span { overflow:hidden; text-overflow:ellipsis; }
     .scr-top-more { color:${D.muted || D.subtext}; opacity:.75; flex-shrink:0; }
     .scr-card-footer { display:flex; align-items:flex-end; gap:14px; position:relative; padding-top:10px; border-top:1px solid ${D.panelBorder}; }
-    .scr-stat-num { font-family:${mono}; font-weight:700; font-variant-numeric:tabular-nums; }
-    .scr-stat-label { font-size:10.5px; color:${D.muted || D.subtext}; margin-top:1px; }
+    .scr-stat-num { font-family:${mono}; font-weight:600; font-variant-numeric:tabular-nums; }
+    .scr-stat-label { font-size:11px; color:${D.muted || D.subtext}; margin-top:1px; }
     .scr-cat-meta { font-family:${mono}; font-size:11px; color:${D.muted || D.subtext}; }
     .scr-inline-controls { display:flex; align-items:center; gap:4px; flex-wrap:wrap; position:relative; }
-    .scr-new { font-family:${mono}; font-size:10.5px; font-weight:700; color:${isDark ? "#4ade80" : "#059669"}; margin-left:6px; }
+    .scr-new { font-family:${mono}; font-size:11px; font-weight:600; color:${isDark ? "#4ade80" : "#059669"}; margin-left:6px; }
     .scr-cat-block { scroll-margin-top:112px; }
     .scr-ctrl-tools { margin-left:auto; display:flex; align-items:center; gap:10px; padding:6px 0; }
     .scr-search-wrap { position:relative; }
@@ -21078,17 +21555,17 @@ function ScreensModule({ T: themeTokens, onTechnoFundaScan }) {
     .scr-search {
       height:32px; width:220px; padding:0 30px 0 32px; border-radius:10px; box-sizing:border-box;
       border:1px solid ${D.panelBorder}; background:${D.pillBg}; color:${D.text};
-      font-family:${sans}; font-size:12.5px; outline:none; transition:border-color .12s;
+      font-family:${sans}; font-size:12px; outline:none; transition:border-color .12s;
     }
     .scr-search:focus { border-color:${ACCENT}; }
     .scr-search::placeholder { color:${D.muted || D.subtext}; }
     .scr-search-clear {
       position:absolute; right:6px; top:50%; transform:translateY(-50%); width:20px; height:20px; border:none; border-radius:6px;
-      background:transparent; color:${D.subtext}; cursor:pointer; font-size:14px; line-height:1; padding:0;
+      background:transparent; color:${D.subtext}; cursor:pointer; font-size:13px; line-height:1; padding:0;
     }
     .scr-view { display:flex; align-items:center; gap:2px; padding:3px; border:1px solid ${D.panelBorder}; border-radius:10px; background:${D.pillBg}; }
     .scr-view button {
-      width:30px; height:26px; border:none; border-radius:7px; background:transparent; color:${D.muted || D.subtext};
+      width:30px; height:26px; border:none; border-radius:6px; background:transparent; color:${D.muted || D.subtext};
       display:flex; align-items:center; justify-content:center; cursor:pointer; padding:0;
     }
     .scr-view button.on { background:${D.panelBg}; color:${D.text}; box-shadow:0 1px 2px rgba(0,0,0,.14); }
@@ -21102,11 +21579,11 @@ function ScreensModule({ T: themeTokens, onTechnoFundaScan }) {
     .scr-rail-chip.on { color:${D.text}; background:${D.pillBg}; border-color:${D.panelBorder}; }
     .scr-noresult { padding:56px 0; text-align:center; color:${D.subtext}; font-size:13px; line-height:1.6; }
     .scr-sections:has(.scr-cat-block) .scr-noresult { display:none; }
-    .scr-list { display:flex; flex-direction:column; border:1px solid ${D.panelBorder}; border-radius:14px; background:${D.panelBg}; box-shadow:${D.shadowMd}; }
+    .scr-list { display:flex; flex-direction:column; border:1px solid ${D.panelBorder}; border-radius:10px; background:${D.panelBg}; box-shadow:${D.shadowMd}; }
     .scr-list-head, .scr-row {
       display:grid; grid-template-columns:minmax(0, 2.4fr) minmax(0, 1.3fr) 70px 64px 92px; align-items:center; column-gap:16px; padding:0 18px;
     }
-    .scr-list-head { height:32px; font-size:10.5px; color:${D.muted || D.subtext}; border-bottom:1px solid ${D.panelBorder}; }
+    .scr-list-head { height:32px; font-size:11px; color:${D.muted || D.subtext}; border-bottom:1px solid ${D.panelBorder}; }
     .scr-list-head .r, .scr-row .r { text-align:right; justify-self:end; }
     .scr-row { position:relative; min-height:56px; padding-top:10px; padding-bottom:10px; cursor:pointer; border-bottom:1px solid ${D.panelBorder}; outline:none; transition:background .12s; }
     .scr-row:last-child { border-bottom:none; border-radius:0 0 14px 14px; }
@@ -21114,8 +21591,8 @@ function ScreensModule({ T: themeTokens, onTechnoFundaScan }) {
     .scr-row:focus-visible { outline:2px solid ${ACCENT}; outline-offset:-2px; }
     .scr-row.scr-empty { opacity:.6; }
     .scr-row::before { content:""; position:absolute; left:0; top:12px; bottom:12px; width:3px; border-radius:0 3px 3px 0; background:var(--scr-accent); }
-    .scr-row-title { display:flex; align-items:center; gap:8px; font-size:13.5px; font-weight:700; color:${D.text}; font-family:${sans}; }
-    .scr-row-sub { font-size:11.5px; color:${D.subtext}; margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .scr-row-title { display:flex; align-items:center; gap:8px; font-size:13px; font-weight:600; color:${D.text}; font-family:${sans}; }
+    .scr-row-sub { font-size:11px; color:${D.subtext}; margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     .scr-row .scr-top-row { margin-top:0; }
     .scr-row .scr-info { margin-left:0; }
     .scr-row .scr-info-pop { left:18px; right:auto; width:min(420px, calc(100% - 36px)); top:calc(100% - 6px); }
@@ -21130,20 +21607,20 @@ function ScreensModule({ T: themeTokens, onTechnoFundaScan }) {
     .scr-pin.on { color:${ACCENT}; }
     .scr-pin:hover { color:${D.text}; background:${D.pillBg}; }
     @media (hover:none) { .scr-pin { opacity:.6; } .scr-pin.on { opacity:1; } }
-    .scr-conf { border:1px solid ${D.panelBorder}; border-radius:14px; background:${D.panelBg}; box-shadow:${D.shadowMd}; padding:16px 18px 6px; }
+    .scr-conf { border:1px solid ${D.panelBorder}; border-radius:10px; background:${D.panelBg}; box-shadow:${D.shadowMd}; padding:16px 18px 6px; }
     .scr-conf-head { display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; margin-bottom:10px; }
-    .scr-conf-title { font-size:16px; font-weight:700; letter-spacing:-0.01em; color:${D.text}; font-family:${sans}; }
-    .scr-conf-sub { font-size:12.5px; color:${D.subtext}; }
+    .scr-conf-title { font-size:16px; font-weight:600; letter-spacing:-0.01em; color:${D.text}; font-family:${sans}; }
+    .scr-conf-sub { font-size:12px; color:${D.subtext}; }
     .scr-conf-copy {
-      margin-left:auto; height:28px; padding:0 11px; border-radius:8px; border:1px solid ${D.panelBorder}; background:transparent;
+      margin-left:auto; height:28px; padding:0 11px; border-radius:6px; border:1px solid ${D.panelBorder}; background:transparent;
       color:${D.subtext}; font-family:${sans}; font-size:12px; font-weight:600; cursor:pointer;
     }
     .scr-conf-copy:hover { color:${D.text}; border-color:${D.borderStrong || D.panelBorder}; }
     .scr-conf-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); column-gap:36px; }
     .scr-conf-row { display:grid; grid-template-columns:104px 78px minmax(0, 1fr); align-items:center; gap:10px; padding:9px 0; border-top:1px solid ${D.panelBorder}; }
-    .scr-conf-tk { font-family:${mono}; font-size:12.5px; font-weight:700; color:${D.text}; }
-    .scr-conf-n { font-family:${mono}; font-size:11.5px; font-weight:700; color:${ACCENT}; }
-    .scr-conf-names { font-size:11.5px; color:${D.subtext}; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .scr-conf-tk { font-family:${mono}; font-size:12px; font-weight:600; color:${D.text}; }
+    .scr-conf-n { font-family:${mono}; font-size:11px; font-weight:600; color:${ACCENT}; }
+    .scr-conf-names { font-size:11px; color:${D.subtext}; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     @media (max-width:1100px) { .scr-card-grid { grid-template-columns:repeat(3, minmax(0, 1fr)); } }
     @media (max-width:760px) {
       .scr-page-shell { padding:16px 14px 40px; gap:14px; }
@@ -21166,7 +21643,7 @@ function ScreensModule({ T: themeTokens, onTechnoFundaScan }) {
       .scr-ctrl-universe > button { flex:1; }
       .scr-ctrl-summary { width:100%; justify-content:flex-start !important; padding-top:2px; }
       .scr-card-grid { gap:10px; }
-      .scr-screen-card { padding:15px 14px 12px; min-height:150px; border-radius:12px; }
+      .scr-screen-card { padding:15px 14px 12px; min-height:150px; border-radius:10px; }
       .scr-card-title { font-size:13px; }
       .scr-card-sub { font-size:11px; }
       .scr-top-row { display:none; }
@@ -21284,7 +21761,7 @@ function ScreensModule({ T: themeTokens, onTechnoFundaScan }) {
         };
         const shim = w => (
             <div style={{
-                height: 14, width: w, borderRadius: 4, marginLeft: "auto",
+                height: 14, width: w, borderRadius: 6, marginLeft: "auto",
                 background: isDark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.05)",
                 backgroundImage: isDark
                     ? "linear-gradient(90deg,rgba(255,255,255,0.03) 25%,rgba(255,255,255,0.09) 50%,rgba(255,255,255,0.03) 75%)"
@@ -21333,7 +21810,7 @@ function ScreensModule({ T: themeTokens, onTechnoFundaScan }) {
                     <div className="scr-top-row c-tick">
                         {!isLoading && topTickers.map(t => <span key={t}>{t}</span>)}
                     </div>
-                    <div className="scr-stat-num r" style={{ fontSize: 14, color: isEmpty ? T.muted : T.text }}>
+                    <div className="scr-stat-num r" style={{ fontSize: 13, color: isEmpty ? T.muted : T.text }}>
                         {isLoading ? shim(32) : fmtCompact(stats ? stats.count : 0)}
                     </div>
                     <div className="scr-stat-num r c-new" style={{ fontSize: 12, color: up }} title={newCount > 0 ? newTitle : undefined}>
@@ -21396,7 +21873,7 @@ function ScreensModule({ T: themeTokens, onTechnoFundaScan }) {
                     </div>
                 ) : (
                     <div className="scr-card-footer">
-                        <span style={{ fontSize: 11.5, color: T.muted }}>No matches today</span>
+                        <span style={{ fontSize: 11, color: T.muted }}>No matches today</span>
                     </div>
                 )}
             </div>
@@ -21549,18 +22026,18 @@ function ScreensModule({ T: themeTokens, onTechnoFundaScan }) {
                                         <div style={{ display: "flex", alignItems: "center", gap: 4 }}
                                             onClick={e => e.stopPropagation()}>
                                             <span style={{
-                                                fontSize: 10, color: T.muted, fontWeight: 600,
+                                                fontSize: 11, color: T.muted, fontWeight: 600,
                                                 textTransform: "uppercase", letterSpacing: ".06em", marginRight: 2
                                             }}>Pivot:</span>
                                             {PIVOT_TF_OPTIONS.map(opt => (
                                                 <button key={opt.value}
                                                     onClick={e => { e.stopPropagation(); setPivotTF(opt.value); }}
                                                     style={{
-                                                        height: 20, padding: "0 7px", border: "none", borderRadius: 3,
+                                                        height: 20, padding: "0 7px", border: "none", borderRadius: 6,
                                                         background: pivotTF === opt.value
                                                             ? ACCENT : (T.bg !== THEMES.light.bg ? "rgba(255,255,255,0.07)" : "rgba(0,0,0,0.06)"),
                                                         color: pivotTF === opt.value ? "#fff" : T.subtext,
-                                                        fontSize: 10, fontWeight: 700, fontFamily: "'IBM Plex Mono',monospace",
+                                                        fontSize: 11, fontWeight: 600, fontFamily: "'IBM Plex Mono',monospace",
                                                         cursor: "pointer", transition: "background .12s, color .12s",
                                                         letterSpacing: ".03em",
                                                     }}>
@@ -21722,18 +22199,18 @@ function ScreensModule({ T: themeTokens, onTechnoFundaScan }) {
                                         <div style={{ display: "flex", alignItems: "center", gap: 4 }}
                                             onClick={e => e.stopPropagation()}>
                                             <span style={{
-                                                fontSize: 10, color: T.muted, fontWeight: 600,
+                                                fontSize: 11, color: T.muted, fontWeight: 600,
                                                 textTransform: "uppercase", letterSpacing: ".06em", marginRight: 2
                                             }}>Pivot:</span>
                                             {PIVOT_TF_OPTIONS.map(opt => (
                                                 <button key={opt.value}
                                                     onClick={e => { e.stopPropagation(); setPbRetestTF(opt.value); }}
                                                     style={{
-                                                        height: 20, padding: "0 7px", border: "none", borderRadius: 3,
+                                                        height: 20, padding: "0 7px", border: "none", borderRadius: 6,
                                                         background: pbRetestTF === opt.value
                                                             ? ACCENT : (T.bg !== THEMES.light.bg ? "rgba(255,255,255,0.07)" : "rgba(0,0,0,0.06)"),
                                                         color: pbRetestTF === opt.value ? "#fff" : T.subtext,
-                                                        fontSize: 10, fontWeight: 700, fontFamily: "'IBM Plex Mono',monospace",
+                                                        fontSize: 11, fontWeight: 600, fontFamily: "'IBM Plex Mono',monospace",
                                                         cursor: "pointer", transition: "background .12s, color .12s",
                                                         letterSpacing: ".03em",
                                                     }}>
@@ -22013,20 +22490,20 @@ function ScreensModule({ T: themeTokens, onTechnoFundaScan }) {
                         display: "flex", alignItems: "center", marginRight: 20,
                         paddingRight: 20, borderRight: `1px solid ${T.border}`, padding: "10px 20px 10px 0"
                     }}>
-                        <span className="scr-ctrl-title" style={{ fontSize: 13, fontWeight: 700, color: T.text }}>Screens</span>
+                        <span className="scr-ctrl-title" style={{ fontSize: 13, fontWeight: 600, color: T.text }}>Screens</span>
                     </div>
                     <div className="scr-ctrl-universe" style={{
                         display: "flex", alignItems: "center", gap: 2, padding: "4px",
-                        border: `1px solid ${D.panelBorder}`, borderRadius: 12, background: D.pillBg
+                        border: `1px solid ${D.panelBorder}`, borderRadius: 10, background: D.pillBg
                     }}>
                         {[{ v: "all", l: "All stocks" }, { v: "nifty500", l: "Nifty 500" }, { v: "fo", l: "F&O" }].map(opt => (
                             <button key={opt.v} onClick={() => setUniverse(opt.v)}
                                 style={{
-                                    height: 28, padding: "0 14px", border: "none", borderRadius: 9,
+                                    height: 28, padding: "0 14px", border: "none", borderRadius: 10,
                                     background: universe === opt.v ? T.card : "transparent",
                                     color: universe === opt.v ? T.text : T.muted,
-                                    fontWeight: universe === opt.v ? 700 : 600,
-                                    fontSize: 12.5, fontFamily: sans, cursor: "pointer", transition: "background .12s, color .12s, box-shadow .12s",
+                                    fontWeight: universe === opt.v ? 600 : 600,
+                                    fontSize: 12, fontFamily: sans, cursor: "pointer", transition: "background .12s, color .12s, box-shadow .12s",
                                     boxShadow: universe === opt.v ? D.shadowMd.split(",")[0] : "none"
                                 }}>
                                 {opt.l}
@@ -22097,12 +22574,12 @@ class SectorRotationErrorBoundary extends Component {
                 <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", background: T.bg || "#f8fafc" }}>
                     <div style={{ textAlign: "center", maxWidth: 440, padding: 32 }}>
                         <div style={{ fontSize: 28, marginBottom: 12 }}></div>
-                        <div style={{ fontSize: 14, fontWeight: 700, color: T.text || "#0f172a", marginBottom: 8 }}>Sector Rotation Error</div>
+                        <div style={{ fontSize: 13, fontWeight: 600, color: T.text || "#0f172a", marginBottom: 8 }}>Sector Rotation Error</div>
                         <div style={{ fontSize: 11, color: T.subtext || "#64748b", lineHeight: 1.6, marginBottom: 16 }}>
                             {this.state.error?.message || "An unexpected error occurred."}
                         </div>
                         <button onClick={() => this.setState({ error: null })}
-                            style={{ fontSize: 12, padding: "6px 16px", borderRadius: 8, border: "1px solid #10b981", background: "#10b98115", color: "#10b981", cursor: "pointer" }}>
+                            style={{ fontSize: 12, padding: "6px 16px", borderRadius: 6, border: "1px solid #10b981", background: "#10b98115", color: "#10b981", cursor: "pointer" }}>
                             Retry
                         </button>
                     </div>
@@ -22135,11 +22612,11 @@ class ModuleErrorBoundary extends Component {
         if (!hasError) return children;
         return (
             <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", background: T.bg, padding: 24 }}>
-                <div style={{ maxWidth: 520, width: "100%", background: T.card, border: `1px solid ${T.border}`, borderRadius: 16, padding: 24, boxShadow: `0 12px 32px ${T.shadow}` }}>
-                    <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: ".08em", textTransform: "uppercase", color: T.muted, marginBottom: 10 }}>
+                <div style={{ maxWidth: 520, width: "100%", background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, padding: 24, boxShadow: `0 12px 32px ${T.shadow}` }}>
+                    <div style={{ fontSize: 12, fontWeight: 600, letterSpacing: ".08em", textTransform: "uppercase", color: T.muted, marginBottom: 10 }}>
                         Module Recovery
                     </div>
-                    <div style={{ fontSize: 22, fontWeight: 800, color: T.text, marginBottom: 8 }}>
+                    <div style={{ fontSize: 20, fontWeight: 600, color: T.text, marginBottom: 8 }}>
                         {moduleName} failed to render
                     </div>
                     <div style={{ fontSize: 13, color: T.subtext, lineHeight: 1.65, marginBottom: 16 }}>
@@ -22153,7 +22630,7 @@ class ModuleErrorBoundary extends Component {
                     <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
                         <button
                             onClick={onRecover}
-                            style={{ padding: "10px 14px", borderRadius: 10, border: "none", background: T.green, color: "#fff", cursor: "pointer", fontWeight: 700, fontFamily: "inherit" }}
+                            style={{ padding: "10px 14px", borderRadius: 10, border: "none", background: T.green, color: "#fff", cursor: "pointer", fontWeight: 600, fontFamily: "inherit" }}
                         >
                             Return to Dashboard
                         </button>
@@ -23079,7 +23556,7 @@ function SectorRotationModule({ T }) {
         <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", background: T.bg }}>
             <div style={{ textAlign: "center", maxWidth: 400, padding: 28 }}>
                 <div style={{ fontSize: 28, marginBottom: 12 }}>{"\u26A0"}</div>
-                <div style={{ fontSize: 14, fontWeight: 700, color: text, marginBottom: 8 }}>Sector Rotation Unavailable</div>
+                <div style={{ fontSize: 13, fontWeight: 600, color: text, marginBottom: 8 }}>Sector Rotation Unavailable</div>
                 <div style={{ fontSize: 12, color: subtext, marginBottom: 16, lineHeight: 1.7 }}>
                     Sector data isn't ready yet. Please try again shortly.
                 </div>
@@ -23126,16 +23603,16 @@ function SectorRotationModule({ T }) {
                         <div style={{ padding: isMobile ? 14 : 20 }}>
                             <div style={{ display: "flex", flexDirection: isMobile ? "column" : "row", gap: isMobile ? 12 : 20, justifyContent: "space-between", alignItems: isMobile ? "flex-start" : "center" }}>
                                 <div style={{ flex: 1, minWidth: 0 }}>
-                                    <div style={{ fontSize: isMobile ? 25 : 31, fontWeight: 800, color: text, letterSpacing: "-0.03em", lineHeight: 1.1, fontFamily: sans }}>Sector Rotation</div>
+                                    <div style={{ fontSize: isMobile ? 28 : 28, fontWeight: 600, color: text, letterSpacing: "-0.03em", lineHeight: 1.1, fontFamily: sans }}>Sector Rotation</div>
                                     <div style={{ fontSize: 13, color: subtext, marginTop: 6, lineHeight: 1.5 }}>
                                         Which sectors are leading the market  and which are falling behind.
                                         {refreshing && <span style={{ marginLeft: 8, color: T.green }}>Updating</span>}
                                     </div>
                                 </div>
                                 <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
-                                    <div style={{ display: "inline-flex", alignItems: "center", gap: 8, padding: "9px 12px", borderRadius: 12, background: panelBg, border: `1px solid ${panelBorder}`, color: text }}>
+                                    <div style={{ display: "inline-flex", alignItems: "center", gap: 8, padding: "9px 12px", borderRadius: 10, background: panelBg, border: `1px solid ${panelBorder}`, color: text }}>
                                         <span style={{ fontSize: 12, color: subtext }}>As of</span>
-                                        <span style={{ fontSize: 13, fontWeight: 700 }}>{lastDate || "Latest session"}</span>
+                                        <span style={{ fontSize: 13, fontWeight: 600 }}>{lastDate || "Latest session"}</span>
                                     </div>
                                 </div>
                             </div>
@@ -23148,7 +23625,7 @@ function SectorRotationModule({ T }) {
                                             const active = timeframe === tf;
                                             return (
                                                 <button key={tf} onClick={() => setTimeframe(tf)} className="rrg-btn-pill"
-                                                    style={{ padding: isMobile ? "8px 12px" : "9px 14px", border: `1px solid ${active ? "#60a5fa" : panelBorder}`, background: active ? focusSoft : segmentedBg, color: active ? "#60a5fa" : text, fontWeight: active ? 700 : 500 }}>
+                                                    style={{ padding: isMobile ? "8px 12px" : "9px 14px", border: `1px solid ${active ? "#60a5fa" : panelBorder}`, background: active ? focusSoft : segmentedBg, color: active ? "#60a5fa" : text, fontWeight: active ? 600 : 500 }}>
                                                     {lbl}
                                                 </button>
                                             );
@@ -23172,7 +23649,7 @@ function SectorRotationModule({ T }) {
                                                         border: `1px solid ${active ? (meta?.color || "#60a5fa") : panelBorder}`,
                                                         background: active ? (meta ? withAlpha(meta.color, isDark ? 0.18 : 0.10) : focusSoft) : segmentedBg,
                                                         color: active ? (meta?.color || "#60a5fa") : text,
-                                                        fontWeight: active ? 700 : 500,
+                                                        fontWeight: active ? 600 : 500,
                                                     }}>
                                                     {meta && <span style={{ width: 7, height: 7, borderRadius: "50%", background: meta.color, display: "inline-block", flexShrink: 0 }} />}
                                                     {c.label}
@@ -23185,10 +23662,10 @@ function SectorRotationModule({ T }) {
                             </div>
 
                             {isMobile && (
-                                <div style={{ marginTop: 14, display: "flex", padding: 4, borderRadius: 16, background: segmentedBg, border: `1px solid ${panelBorder}` }}>
+                                <div style={{ marginTop: 14, display: "flex", padding: 4, borderRadius: 10, background: segmentedBg, border: `1px solid ${panelBorder}` }}>
                                     {[["chart", "Chart"], ["table", "Table"]].map(([tab, label]) => (
                                         <button key={tab} onClick={() => setMobileTab(tab)}
-                                            style={{ flex: 1, padding: "10px 0", fontSize: 13, fontWeight: mobileTab === tab ? 800 : 600, borderRadius: 12, background: mobileTab === tab ? panelBg : "transparent", border: "none", color: mobileTab === tab ? text : subtext, boxShadow: mobileTab === tab ? `inset 0 0 0 1px ${panelBorder}` : "none", cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s" }}>
+                                            style={{ flex: 1, padding: "10px 0", fontSize: 13, fontWeight: mobileTab === tab ? 600 : 600, borderRadius: 10, background: mobileTab === tab ? panelBg : "transparent", border: "none", color: mobileTab === tab ? text : subtext, boxShadow: mobileTab === tab ? `inset 0 0 0 1px ${panelBorder}` : "none", cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s" }}>
                                             {label}
                                         </button>
                                     ))}
@@ -23209,7 +23686,7 @@ function SectorRotationModule({ T }) {
                     }}>
                         <div style={{ padding: isMobile ? "12px 12px 10px" : "14px 16px 10px", borderBottom: `1px solid ${insetLine}`, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, background: isDark ? "rgba(255,255,255,0.02)" : "rgba(255,255,255,0.46)" }}>
                             <div>
-                                <div style={{ fontSize: isMobile ? 14 : 15, fontWeight: 800, color: text }}>All Sectors</div>
+                                <div style={{ fontSize: isMobile ? 13 : 15, fontWeight: 600, color: text }}>All Sectors</div>
                                 <div style={{ fontSize: 12, color: subtext, marginTop: 3 }}>Grouped by status, strongest first</div>
                             </div>
                             <span style={{ fontSize: 11, color: subtext, opacity: 0.78, fontVariantNumeric: "tabular-nums" }}>{filtered.length} sector{filtered.length !== 1 ? "s" : ""}</span>
@@ -23233,7 +23710,7 @@ function SectorRotationModule({ T }) {
                                             style={{
                                                 margin: "10px 10px 0",
                                                 padding: "13px 14px",
-                                                borderRadius: 14,
+                                                borderRadius: 10,
                                                 border: `1px solid ${isFocus ? "rgba(96,165,250,0.28)" : panelBorder}`,
                                                 background: isFocus
                                                     ? (isDark ? "rgba(30,41,59,0.9)" : "rgba(239,246,255,0.92)")
@@ -23249,7 +23726,7 @@ function SectorRotationModule({ T }) {
                                                     <div style={{ fontSize: 12, color: subtext, marginTop: 1 }}>{meta.label}</div>
                                                 </div>
                                             </div>
-                                            <div style={{ fontFamily: mono, fontSize: 15, fontWeight: 700, color: momVal >= 0 ? (isDark ? "#4ade80" : "#15803d") : (isDark ? "#f87171" : "#b91c1c"), flexShrink: 0 }}>
+                                            <div style={{ fontFamily: mono, fontSize: 15, fontWeight: 600, color: momVal >= 0 ? (isDark ? "#4ade80" : "#15803d") : (isDark ? "#f87171" : "#b91c1c"), flexShrink: 0 }}>
                                                 {momVal >= 0 ? "\u2191" : "\u2193"} {Math.abs(momVal).toFixed(1)}%
                                             </div>
                                         </div>
@@ -23257,11 +23734,11 @@ function SectorRotationModule({ T }) {
                                 })
                             ) : (
                                 /*  Desktop: compact 2-column sidebar list  dot conveys status, matches the reference symbol-list density  */
-                                <table style={{ width: "100%", borderCollapse: "separate", borderSpacing: 0, fontFamily: sans, fontSize: 14 }}>
+                                <table style={{ width: "100%", borderCollapse: "separate", borderSpacing: 0, fontFamily: sans, fontSize: 13 }}>
                                     <thead>
                                         <tr>
-                                            <th style={{ padding: "10px 14px", textAlign: "left", fontWeight: 800, fontSize: 12, color: subtext, textTransform: "uppercase", letterSpacing: "0.12em", fontFamily: sans, background: D.tableHeadBg || segmentedBg, borderBottom: `1px solid ${panelBorder}`, position: "sticky", top: 0, zIndex: 1 }}>Sector</th>
-                                            <th style={{ padding: "10px 14px", textAlign: "right", fontWeight: 800, fontSize: 12, color: subtext, textTransform: "uppercase", letterSpacing: "0.12em", fontFamily: sans, background: D.tableHeadBg || segmentedBg, borderBottom: `1px solid ${panelBorder}`, position: "sticky", top: 0, zIndex: 1 }}>Mom.</th>
+                                            <th style={{ padding: "10px 14px", textAlign: "left", fontWeight: 600, fontSize: 12, color: subtext, textTransform: "uppercase", letterSpacing: "0.12em", fontFamily: sans, background: D.tableHeadBg || segmentedBg, borderBottom: `1px solid ${panelBorder}`, position: "sticky", top: 0, zIndex: 1 }}>Sector</th>
+                                            <th style={{ padding: "10px 14px", textAlign: "right", fontWeight: 600, fontSize: 12, color: subtext, textTransform: "uppercase", letterSpacing: "0.12em", fontFamily: sans, background: D.tableHeadBg || segmentedBg, borderBottom: `1px solid ${panelBorder}`, position: "sticky", top: 0, zIndex: 1 }}>Mom.</th>
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -23299,7 +23776,7 @@ function SectorRotationModule({ T }) {
                                                                 ? withAlpha(isDark ? "#4ade80" : "#15803d", isDark ? 0.18 : 0.10)
                                                                 : withAlpha(isDark ? "#f87171" : "#b91c1c", isDark ? 0.18 : 0.10),
                                                             color: momVal >= 0 ? (isDark ? "#4ade80" : "#15803d") : (isDark ? "#f87171" : "#b91c1c"),
-                                                            fontFamily: mono, fontWeight: 700, fontSize: 15,
+                                                            fontFamily: mono, fontWeight: 600, fontSize: 15,
                                                             fontVariantNumeric: "tabular-nums",
                                                         }}>
                                                             {momVal >= 0 ? "\u2191" : "\u2193"} {Math.abs(momVal).toFixed(1)}%
@@ -23334,21 +23811,21 @@ function SectorRotationModule({ T }) {
                     }}>
                         <div style={{ padding: isMobile ? "12px 12px 10px" : "14px 16px 12px", borderBottom: `1px solid ${insetLine}`, flexShrink: 0, display: "flex", alignItems: isMobile ? "flex-start" : "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
                             <div style={{ minWidth: 0 }}>
-                                <div style={{ fontSize: isMobile ? 14 : 15, fontWeight: 800, color: text }}>Rotation Chart</div>
+                                <div style={{ fontSize: isMobile ? 13 : 15, fontWeight: 600, color: text }}>Rotation Chart</div>
                                 <div style={{ fontSize: 12, color: subtext, marginTop: 3 }}>{isMobile ? "Tap a dot to inspect" : "Hover a dot to inspect, click to lock it. Scroll to zoom, drag to pan."}</div>
                             </div>
                             <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
                                 {(() => {
-                                    const seg = (active) => ({ padding: "6px 11px", fontSize: 12, fontWeight: active ? 700 : 500, border: "none", cursor: "pointer", fontFamily: "inherit", background: active ? focusSoft : "transparent", color: active ? "#60a5fa" : text, transition: "background 140ms ease" });
-                                    const ico = { width: 30, height: 30, display: "inline-flex", alignItems: "center", justifyContent: "center", borderRadius: 8, border: `1px solid ${panelBorder}`, background: segmentedBg, color: text, cursor: "pointer", fontSize: 15, fontWeight: 600, fontFamily: "inherit", padding: 0 };
+                                    const seg = (active) => ({ padding: "6px 11px", fontSize: 12, fontWeight: active ? 600 : 500, border: "none", cursor: "pointer", fontFamily: "inherit", background: active ? focusSoft : "transparent", color: active ? "#60a5fa" : text, transition: "background 140ms ease" });
+                                    const ico = { width: 30, height: 30, display: "inline-flex", alignItems: "center", justifyContent: "center", borderRadius: 6, border: `1px solid ${panelBorder}`, background: segmentedBg, color: text, cursor: "pointer", fontSize: 15, fontWeight: 600, fontFamily: "inherit", padding: 0 };
                                     return (
                                         <>
-                                            <div role="group" aria-label="Chart scale" style={{ display: "inline-flex", borderRadius: 9, overflow: "hidden", border: `1px solid ${panelBorder}`, background: segmentedBg }}>
+                                            <div role="group" aria-label="Chart scale" style={{ display: "inline-flex", borderRadius: 10, overflow: "hidden", border: `1px solid ${panelBorder}`, background: segmentedBg }}>
                                                 <button type="button" aria-pressed={scaleMode === "spread"} title="Stretches the crowded centre so sectors stay apart. Axis values stay true." onClick={() => setScaleMode("spread")} style={seg(scaleMode === "spread")}>Spread</button>
                                                 <button type="button" aria-pressed={scaleMode === "linear"} title="True linear scale" onClick={() => setScaleMode("linear")} style={seg(scaleMode === "linear")}>Linear</button>
                                             </div>
                                             <button type="button" aria-pressed={showTrails} title="Show the path each sector took" onClick={() => setShowTrails(t => !t)}
-                                                style={{ ...ico, width: "auto", padding: "0 11px", fontSize: 12, fontWeight: showTrails ? 700 : 500, color: showTrails ? "#60a5fa" : text, borderColor: showTrails ? "#60a5fa" : panelBorder, background: showTrails ? focusSoft : segmentedBg }}>Trails</button>
+                                                style={{ ...ico, width: "auto", padding: "0 11px", fontSize: 12, fontWeight: showTrails ? 600 : 500, color: showTrails ? "#60a5fa" : text, borderColor: showTrails ? "#60a5fa" : panelBorder, background: showTrails ? focusSoft : segmentedBg }}>Trails</button>
                                             {!isMobile && (
                                                 <div style={{ display: "inline-flex", gap: 4 }}>
                                                     <button type="button" aria-label="Zoom out" title="Zoom out" onClick={() => zoomCentre(1 / 1.5)} style={ico}>{"\u2212"}</button>
@@ -23397,23 +23874,23 @@ function SectorRotationModule({ T }) {
                                 const row = (k, v, col) => (
                                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10, fontSize: 12 }}>
                                         <span style={{ color: subtext }}>{k}</span>
-                                        <span style={{ fontFamily: mono, fontWeight: 700, fontVariantNumeric: "tabular-nums", color: col }}>{v}</span>
+                                        <span style={{ fontFamily: mono, fontWeight: 600, fontVariantNumeric: "tabular-nums", color: col }}>{v}</span>
                                     </div>
                                 );
                                 return (
-                                    <div style={{ position: "absolute", left, top, width: CW, pointerEvents: "none", padding: "12px 14px", borderRadius: 12, background: isDark ? "rgba(10,16,32,0.96)" : "rgba(255,255,255,0.98)", border: `1px solid ${withAlpha(meta.color, 0.45)}`, boxShadow: isDark ? "0 12px 32px rgba(0,0,0,0.55)" : "0 12px 32px rgba(15,23,42,0.16)", display: "flex", flexDirection: "column", gap: 7, zIndex: 3 }}>
+                                    <div style={{ position: "absolute", left, top, width: CW, pointerEvents: "none", padding: "12px 14px", borderRadius: 10, background: isDark ? "rgba(10,16,32,0.96)" : "rgba(255,255,255,0.98)", border: `1px solid ${withAlpha(meta.color, 0.45)}`, boxShadow: isDark ? "0 12px 32px rgba(0,0,0,0.55)" : "0 12px 32px rgba(15,23,42,0.16)", display: "flex", flexDirection: "column", gap: 7, zIndex: 3 }}>
                                         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                                            <span style={{ fontSize: 14, fontWeight: 800, color: text }}>{d.label}</span>
-                                            <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, fontWeight: 700, color: meta.color, padding: "3px 8px", borderRadius: 999, background: statusBadgeStyles[d.quadrant]?.bg, border: `1px solid ${statusBadgeStyles[d.quadrant]?.border}` }}>
+                                            <span style={{ fontSize: 13, fontWeight: 600, color: text }}>{d.label}</span>
+                                            <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, fontWeight: 600, color: meta.color, padding: "3px 8px", borderRadius: 999, background: statusBadgeStyles[d.quadrant]?.bg, border: `1px solid ${statusBadgeStyles[d.quadrant]?.border}` }}>
                                                 <span style={{ width: 6, height: 6, borderRadius: "50%", background: meta.color }} />{meta.label}
                                             </span>
                                         </div>
-                                        <div style={{ fontSize: 11.5, color: subtext, lineHeight: 1.4 }}>{meta.desc}</div>
+                                        <div style={{ fontSize: 11, color: subtext, lineHeight: 1.4 }}>{meta.desc}</div>
                                         <div style={{ height: 1, background: insetLine }} />
                                         {row("Strength vs market", _rrgFmtX(d.rs_spread, 2), d.rs_spread >= 0 ? good : bad)}
                                         {row("Momentum", _rrgFmtY(d.momentum, 1), d.momentum >= 0 ? good : bad)}
-                                        {heading && <div style={{ fontSize: 11.5, color: text, opacity: 0.85 }}>{"\u2192"} {heading}</div>}
-                                        {focusSector === d.sector && <div style={{ fontSize: 10.5, color: subtext, opacity: 0.8 }}>Locked. Click again to release.</div>}
+                                        {heading && <div style={{ fontSize: 11, color: text, opacity: 0.85 }}>{"\u2192"} {heading}</div>}
+                                        {focusSector === d.sector && <div style={{ fontSize: 11, color: subtext, opacity: 0.8 }}>Locked. Click again to release.</div>}
                                     </div>
                                 );
                             })()}
@@ -24116,18 +24593,18 @@ function LoginModal({ onClose, onLogin, theme }) {
         text: "#0a0f1e",
         sub: "#64748b",
         border: "#e2e8f0",
-        borderFocus: "#059669",
+        borderFocus: "#2563eb",
         inputBg: "#ffffff",
         placeholder: "#94a3b8",
-        btnPrimary: "linear-gradient(135deg,#059669,#1d4ed8)",
-        btnPrimaryShadow: "0 4px 16px rgba(5,150,105,0.30)",
+        btnPrimary: "#1e3a63",
+        btnPrimaryShadow: "0 4px 16px rgba(37,99,235,0.30)",
         btnGoogle: "#ffffff",
         btnGoogleBorder: "#e2e8f0",
         dividerColor: "#e2e8f0",
         errorBg: "rgba(244,63,94,0.06)",
         errorBorder: "rgba(244,63,94,0.25)",
         errorText: "#e11d48",
-        linkColor: "#059669",
+        linkColor: "#1e3a63",
         logoText: "#0a0f1e",
         overlayBg: "rgba(0,0,0,0.45)",
     } : {
@@ -24135,18 +24612,18 @@ function LoginModal({ onClose, onLogin, theme }) {
         text: "#f1f5f9",
         sub: "#64748b",
         border: "rgba(255,255,255,0.10)",
-        borderFocus: "#059669",
+        borderFocus: "#2563eb",
         inputBg: "rgba(255,255,255,0.05)",
         placeholder: "#334155",
-        btnPrimary: "linear-gradient(135deg,#059669,#1d4ed8)",
-        btnPrimaryShadow: "0 4px 16px rgba(5,150,105,0.35)",
+        btnPrimary: "#2563eb",
+        btnPrimaryShadow: "0 4px 16px rgba(37,99,235,0.35)",
         btnGoogle: "rgba(255,255,255,0.05)",
         btnGoogleBorder: "rgba(255,255,255,0.10)",
         dividerColor: "rgba(255,255,255,0.07)",
         errorBg: "rgba(251,113,133,0.08)",
         errorBorder: "rgba(251,113,133,0.25)",
         errorText: "#fda4af",
-        linkColor: "#34d399",
+        linkColor: "#60a5fa",
         logoText: "#f1f5f9",
         overlayBg: "rgba(0,0,0,0.65)",
     };
@@ -24204,14 +24681,14 @@ function LoginModal({ onClose, onLogin, theme }) {
                     width:100%; padding:11px 14px;
                     background:${R.inputBg};
                     border:1.5px solid ${R.border};
-                    border-radius:8px;
+                    border-radius:6px;
                     color:${R.text}; font-size:15px;
                     font-family:inherit;
                     outline:none;
                     transition:border-color .15s, box-shadow .15s;
                     box-sizing:border-box;
                 }
-                .lm-input:focus { border-color:${R.borderFocus}; box-shadow:0 0 0 3px rgba(5,150,105,0.14); }
+                .lm-input:focus { border-color:${R.borderFocus}; box-shadow:0 0 0 3px rgba(37,99,235,0.14); }
                 .lm-input::placeholder { color:${R.placeholder}; }
                 .lm-btn-google {
                     width:100%; display:flex; align-items:center; justify-content:center; gap:10px;
@@ -24219,7 +24696,7 @@ function LoginModal({ onClose, onLogin, theme }) {
                     background:${R.btnGoogle};
                     border:1.5px solid ${R.btnGoogleBorder};
                     border-radius:10px;
-                    color:${R.text}; font-size:14px; font-weight:500;
+                    color:${R.text}; font-size:13px; font-weight:500;
                     font-family:inherit; cursor:pointer;
                     transition:border-color .15s, background .15s, transform .1s;
                 }
@@ -24229,7 +24706,7 @@ function LoginModal({ onClose, onLogin, theme }) {
                     width:100%; padding:13px 16px;
                     background:${R.btnPrimary};
                     border:none; border-radius:10px;
-                    color:#fff; font-size:14.5px; font-weight:600;
+                    color:#fff; font-size:15px; font-weight:600;
                     font-family:inherit; cursor:pointer;
                     transition:opacity .15s, transform .1s;
                     box-shadow:${R.btnPrimaryShadow};
@@ -24249,12 +24726,12 @@ function LoginModal({ onClose, onLogin, theme }) {
                 style={{
                     background: R.bg,
                     border: `1px solid ${R.border}`,
-                    borderRadius: 16,
+                    borderRadius: 10,
                     padding: "36px 32px 32px",
                     width: "100%",
                     maxWidth: 400,
                     position: "relative",
-                    boxShadow: "0 24px 80px rgba(0,0,0,0.35), 0 0 0 1px rgba(5,150,105,0.08)",
+                    boxShadow: "0 24px 80px rgba(0,0,0,0.35), 0 0 0 1px rgba(37,99,235,0.08)",
                     animation: "loginModal-slideUp .22s cubic-bezier(.16,1,.3,1)",
                     boxSizing: "border-box",
                 }}
@@ -24269,20 +24746,20 @@ function LoginModal({ onClose, onLogin, theme }) {
                 {/* Logo */}
                 <div style={{ display: "flex", alignItems: "center", gap: 11, marginBottom: 24 }}>
                     <div style={{
-                        width: 38, height: 38, borderRadius: 8,
+                        width: 38, height: 38, borderRadius: 6,
                         overflow: "hidden",
                         display: "flex", alignItems: "center", justifyContent: "center",
                         flexShrink: 0,
                     }}>
                         <img src={BRAND_LOGO_SRC} alt="" aria-hidden="true" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
                     </div>
-                    <span style={{ fontFamily: "'Inter',sans-serif", fontSize: 16, letterSpacing: ".16em", textTransform: "uppercase", lineHeight: 1 }}>
-                        <span style={{ fontWeight: 500, color: isLight ? "#1E3A5F" : "#C9D1D9" }}>TRADE</span><span style={{ fontWeight: 700, color: "#22C55E" }}>EDGE</span>
+                    <span style={{ fontFamily: "'IBM Plex Sans',sans-serif", fontSize: 16, letterSpacing: ".16em", textTransform: "uppercase", lineHeight: 1 }}>
+                        <span style={{ fontWeight: 500, color: isLight ? "#1E3A5F" : "#C9D1D9" }}>TRADE</span><span style={{ fontWeight: 600, color: "#22C55E" }}>EDGE</span>
                     </span>
                 </div>
 
                 {/* Heading */}
-                <h2 style={{ fontSize: 21, fontWeight: 700, color: R.text, letterSpacing: "-.03em", marginBottom: 4 }}>
+                <h2 style={{ fontSize: 20, fontWeight: 600, color: R.text, letterSpacing: "-.03em", marginBottom: 4 }}>
                     {mode === "login" ? "Welcome back" : "Create account"}
                 </h2>
                 <p style={{ fontSize: 13, color: R.sub, marginBottom: 24, lineHeight: 1.5 }}>
@@ -24291,7 +24768,7 @@ function LoginModal({ onClose, onLogin, theme }) {
 
                 {/* Error */}
                 {err && (
-                    <div style={{ background: R.errorBg, border: `1px solid ${R.errorBorder}`, borderRadius: 8, padding: "10px 14px", fontSize: 13, color: R.errorText, marginBottom: 16 }}>
+                    <div style={{ background: R.errorBg, border: `1px solid ${R.errorBorder}`, borderRadius: 6, padding: "10px 14px", fontSize: 13, color: R.errorText, marginBottom: 16 }}>
                         {err}
                     </div>
                 )}
@@ -24566,13 +25043,13 @@ function LegalPage({ T, onClose, initialTab = "disclaimer" }) {
                         <div style={{ flex: 1, minWidth: 0 }}>
                             <span style={{
                                 display: "inline-flex", alignItems: "center", gap: 8, padding: "6px 10px", borderRadius: 999,
-                                fontSize: 12, fontWeight: 700, letterSpacing: ".08em", textTransform: "uppercase",
+                                fontSize: 12, fontWeight: 600, letterSpacing: ".08em", textTransform: "uppercase",
                                 color: T.accent, background: T.accentFill, border: `1px solid ${T.accent}38`,
                             }}>
                                 <span style={{ width: 6, height: 6, borderRadius: "50%", background: T.accent, display: "inline-block" }} />
                                 Transparent &middot; Secure &middot; Trusted
                             </span>
-                            <div style={{ fontSize: isMobile ? 25 : 31, fontWeight: 800, color: T.text, letterSpacing: "-0.03em", lineHeight: 1.1, margin: "14px 0 6px" }}>
+                            <div style={{ fontSize: isMobile ? 28 : 28, fontWeight: 600, color: T.text, letterSpacing: "-0.03em", lineHeight: 1.1, margin: "14px 0 6px" }}>
                                 About &amp; Policies
                             </div>
                             <div style={{ fontSize: 13, color: T.subtext, lineHeight: 1.5 }}>
@@ -24581,14 +25058,14 @@ function LegalPage({ T, onClose, initialTab = "disclaimer" }) {
                         </div>
 
                         <div style={{ display: "flex", gap: 8, flexShrink: 0, alignItems: "center" }}>
-                            <div style={{ display: "inline-flex", alignItems: "center", gap: 8, padding: "9px 12px", borderRadius: 12, background: T.mutedFill, border: `1px solid ${T.border}`, color: T.text }}>
+                            <div style={{ display: "inline-flex", alignItems: "center", gap: 8, padding: "9px 12px", borderRadius: 10, background: T.mutedFill, border: `1px solid ${T.border}`, color: T.text }}>
                                 <span style={{ fontSize: 12, color: T.subtext }}>Last updated</span>
-                                <span style={{ fontSize: 13, fontWeight: 700 }}>{LEGAL_LAST_UPDATED}</span>
+                                <span style={{ fontSize: 13, fontWeight: 600 }}>{LEGAL_LAST_UPDATED}</span>
                             </div>
                             {onClose && (
                                 <button onClick={onClose} title="Close" aria-label="Close" style={{
                                     background: T.card, border: `1px solid ${T.border}`, cursor: "pointer",
-                                    color: T.subtext, width: 36, height: 36, minHeight: 36, borderRadius: 12,
+                                    color: T.subtext, width: 36, height: 36, minHeight: 36, borderRadius: 10,
                                     display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0,
                                 }}>
                                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" /></svg>
@@ -24606,7 +25083,7 @@ function LegalPage({ T, onClose, initialTab = "disclaimer" }) {
                                     border: `1px solid ${active ? T.accent : T.border}`,
                                     background: active ? T.accentFill : T.card,
                                     color: active ? T.accent : T.text,
-                                    fontWeight: active ? 700 : 500,
+                                    fontWeight: active ? 600 : 500,
                                 }}>
                                     <LegalIcon name={col.icon} size={14} />
                                     {col.title}
@@ -24623,25 +25100,25 @@ function LegalPage({ T, onClose, initialTab = "disclaimer" }) {
                             <div style={{ minWidth: 0, display: "flex", flexDirection: "column", justifyContent: "center" }}>
                                 <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 14 }}>
                                     <span style={{ width: 22, height: 3, borderRadius: 2, background: gold, display: "inline-block" }} />
-                                    <span style={{ fontSize: 12, fontWeight: 700, letterSpacing: ".12em", textTransform: "uppercase", color: T.subtext }}>About TradeEdge</span>
+                                    <span style={{ fontSize: 12, fontWeight: 600, letterSpacing: ".12em", textTransform: "uppercase", color: T.subtext }}>About TradeEdge</span>
                                 </div>
-                                <h2 id="legalv2-about-title" style={{ margin: 0, fontSize: isMobile ? 26 : 36, fontWeight: 800, letterSpacing: "-0.04em", lineHeight: 1.08, color: T.text, maxWidth: 640 }}>
+                                <h2 id="legalv2-about-title" style={{ margin: 0, fontSize: isMobile ? 28 : 36, fontWeight: 600, letterSpacing: "-0.04em", lineHeight: 1.08, color: T.text, maxWidth: 640 }}>
                                     Market research for Indian investors, in one workspace.
                                 </h2>
                                 <p style={{ margin: "16px 0 0", fontSize: 15, lineHeight: 1.7, color: T.subtext, maxWidth: 620 }}>
                                     TradeEdge brings fundamentals, institutional flows, technical breadth, company announcements and a private trade journal together, so retail traders and investors can research NSE and BSE equities without juggling a dozen tabs.
                                 </p>
-                                <p style={{ margin: "12px 0 0", fontSize: 13.5, lineHeight: 1.7, color: T.subtext, maxWidth: 620 }}>
+                                <p style={{ margin: "12px 0 0", fontSize: 13, lineHeight: 1.7, color: T.subtext, maxWidth: 620 }}>
                                     We provide data and analytics for informational purposes only. TradeEdge is not a SEBI-registered investment adviser and nothing on the platform is a recommendation. We are committed to transparency, data security and a safe experience for every user.
                                 </p>
                             </div>
 
-                            <div style={{ background: T.mutedFill, border: `1px solid ${T.border}`, borderRadius: 14, padding: 12, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, alignContent: "stretch" }}>
+                            <div style={{ background: T.mutedFill, border: `1px solid ${T.border}`, borderRadius: 10, padding: 12, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, alignContent: "stretch" }}>
                                 {facts.map(f => (
-                                    <div key={f.label} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 12, padding: isMobile ? "14px 12px" : "18px 16px", display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 14, minWidth: 0 }}>
-                                        <div style={{ fontSize: 11, fontWeight: 800, textTransform: "uppercase", letterSpacing: ".09em", color: T.muted }}>{f.label}</div>
+                                    <div key={f.label} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, padding: isMobile ? "14px 12px" : "18px 16px", display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 14, minWidth: 0 }}>
+                                        <div style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: ".09em", color: T.muted }}>{f.label}</div>
                                         <div>
-                                            <div style={{ fontFamily: mono, fontSize: isMobile ? 17 : 21, fontWeight: 700, color: T.text, letterSpacing: "-0.02em", lineHeight: 1.1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{f.value}</div>
+                                            <div style={{ fontFamily: mono, fontSize: isMobile ? 15 : 20, fontWeight: 600, color: T.text, letterSpacing: "-0.02em", lineHeight: 1.1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{f.value}</div>
                                             <div style={{ fontSize: 12, color: T.subtext, marginTop: 5, lineHeight: 1.4 }}>{f.note}</div>
                                         </div>
                                     </div>
@@ -24652,16 +25129,16 @@ function LegalPage({ T, onClose, initialTab = "disclaimer" }) {
 
                     <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: radius, padding: isMobile ? "18px 14px" : "24px 24px" }}>
                         <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12, flexWrap: "wrap", marginBottom: 16 }}>
-                            <div style={{ fontSize: 12, fontWeight: 800, textTransform: "uppercase", letterSpacing: ".11em", color: T.muted }}>What&rsquo;s inside</div>
-                            <div style={{ fontSize: 12.5, color: T.subtext }}>One login, the full research workflow.</div>
+                            <div style={{ fontSize: 12, fontWeight: 600, textTransform: "uppercase", letterSpacing: ".11em", color: T.muted }}>What&rsquo;s inside</div>
+                            <div style={{ fontSize: 12, color: T.subtext }}>One login, the full research workflow.</div>
                         </div>
                         <div className="legalv2-mod-grid">
                             {ABOUT_MODULES.map(m => (
-                                <div key={m.title} className="legalv2-mod" style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 14, padding: "16px 16px 18px", display: "flex", flexDirection: "column", gap: 12 }}>
+                                <div key={m.title} className="legalv2-mod" style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, padding: "16px 16px 18px", display: "flex", flexDirection: "column", gap: 12 }}>
                                     {iconTile(34, 10, <LegalIcon name={m.icon} size={17} />)}
                                     <div>
-                                        <div style={{ fontSize: 13.5, fontWeight: 700, color: T.text, marginBottom: 4, letterSpacing: "-0.01em" }}>{m.title}</div>
-                                        <div style={{ fontSize: 12.5, color: T.subtext, lineHeight: 1.55 }}>{m.body}</div>
+                                        <div style={{ fontSize: 13, fontWeight: 600, color: T.text, marginBottom: 4, letterSpacing: "-0.01em" }}>{m.title}</div>
+                                        <div style={{ fontSize: 12, color: T.subtext, lineHeight: 1.55 }}>{m.body}</div>
                                     </div>
                                 </div>
                             ))}
@@ -24676,9 +25153,9 @@ function LegalPage({ T, onClose, initialTab = "disclaimer" }) {
                                     borderLeft: !isMobile && i > 0 ? `1px solid ${hairline}` : "none",
                                     borderTop: isMobile && i > 0 ? `1px solid ${hairline}` : "none",
                                 }}>
-                                    <div style={{ fontFamily: mono, fontSize: 12, fontWeight: 700, color: gold, letterSpacing: ".08em", marginBottom: 10 }}>{p.n}</div>
-                                    <div style={{ fontSize: 15, fontWeight: 800, color: T.text, letterSpacing: "-0.02em", marginBottom: 6 }}>{p.title}</div>
-                                    <div style={{ fontSize: 12.5, color: T.subtext, lineHeight: 1.6 }}>{p.body}</div>
+                                    <div style={{ fontFamily: mono, fontSize: 12, fontWeight: 600, color: gold, letterSpacing: ".08em", marginBottom: 10 }}>{p.n}</div>
+                                    <div style={{ fontSize: 15, fontWeight: 600, color: T.text, letterSpacing: "-0.02em", marginBottom: 6 }}>{p.title}</div>
+                                    <div style={{ fontSize: 12, color: T.subtext, lineHeight: 1.6 }}>{p.body}</div>
                                 </div>
                             ))}
                         </div>
@@ -24701,7 +25178,7 @@ function LegalPage({ T, onClose, initialTab = "disclaimer" }) {
                             >
                                 <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
                                     {iconTile(40, 12, <LegalIcon name={col.icon} size={21} />)}
-                                    <div style={{ fontSize: 16, fontWeight: 800, color: T.text, letterSpacing: "-0.02em" }}>{col.title}</div>
+                                    <div style={{ fontSize: 16, fontWeight: 600, color: T.text, letterSpacing: "-0.02em" }}>{col.title}</div>
                                 </div>
 
                                 <p style={{ fontSize: 13, color: T.subtext, lineHeight: 1.6, margin: "0 0 18px" }}>{col.intro}</p>
@@ -24711,14 +25188,14 @@ function LegalPage({ T, onClose, initialTab = "disclaimer" }) {
                                         <div key={item.title} style={{ display: "flex", gap: 11, alignItems: "flex-start", padding: "14px 0", borderBottom: `1px solid ${hairline}` }}>
                                             {iconTile(28, 8, <LegalIcon name={item.icon} size={15} />, "muted")}
                                             <div style={{ minWidth: 0 }}>
-                                                <div style={{ fontSize: 13, fontWeight: 700, color: T.text, marginBottom: 3 }}>{item.title}</div>
-                                                <div style={{ fontSize: 12.5, color: T.subtext, lineHeight: 1.55 }}>{item.body}</div>
+                                                <div style={{ fontSize: 13, fontWeight: 600, color: T.text, marginBottom: 3 }}>{item.title}</div>
+                                                <div style={{ fontSize: 12, color: T.subtext, lineHeight: 1.55 }}>{item.body}</div>
                                             </div>
                                         </div>
                                     ))}
                                 </div>
 
-                                <div style={{ marginTop: "auto", display: "flex", gap: 9, alignItems: "flex-start", background: T.mutedFill, border: `1px solid ${T.border}`, borderRadius: 12, padding: "12px 13px" }}>
+                                <div style={{ marginTop: "auto", display: "flex", gap: 9, alignItems: "flex-start", background: T.mutedFill, border: `1px solid ${T.border}`, borderRadius: 10, padding: "12px 13px" }}>
                                     <div style={{ color: T.accent, flexShrink: 0, marginTop: 1 }}><LegalIcon name={col.highlight.icon} size={14} /></div>
                                     <div style={{ fontSize: 12, color: T.subtext, lineHeight: 1.55 }}>{col.highlight.body}</div>
                                 </div>
@@ -24739,11 +25216,11 @@ function LegalPage({ T, onClose, initialTab = "disclaimer" }) {
                             <div key={f.label} style={{ display: "flex", alignItems: "flex-start", gap: 11, flex: "1 1 220px", minWidth: 200 }}>
                                 {iconTile(36, 10, <LegalIcon name={f.icon} size={17} />)}
                                 <div style={{ minWidth: 0 }}>
-                                    <div style={{ fontSize: 13, fontWeight: 700, color: T.text, marginBottom: 3 }}>{f.label}</div>
+                                    <div style={{ fontSize: 13, fontWeight: 600, color: T.text, marginBottom: 3 }}>{f.label}</div>
                                     {f.isLink ? (
-                                        <a href={f.href} style={{ fontSize: 12.5, color: T.accent, fontWeight: 600, textDecoration: "none" }}>{f.value}</a>
+                                        <a href={f.href} style={{ fontSize: 12, color: T.accent, fontWeight: 600, textDecoration: "none" }}>{f.value}</a>
                                     ) : (
-                                        <div style={{ fontSize: 12.5, color: T.subtext, lineHeight: 1.5 }}>{f.value}</div>
+                                        <div style={{ fontSize: 12, color: T.subtext, lineHeight: 1.5 }}>{f.value}</div>
                                     )}
                                 </div>
                             </div>
@@ -24758,11 +25235,20 @@ function LegalPage({ T, onClose, initialTab = "disclaimer" }) {
 export default function App() {
     const initialRoute = parseAppRoute(typeof window !== "undefined" ? window.location.pathname : "/");
     const restoringHistoryRef = useRef(false);
-    const [session, setSession] = useState(null);
+    // Start from the login saved in this browser so a reload never shows a logged-out flash
+    // (and never lets the persist effect below wipe the saved login before it is read).
+    const [session, setSession] = useState(() => {
+        const saved = loadPersistedSession();
+        if (saved) supabase._session = saved;
+        return saved;
+    });
     const [sessionExpiredNotice, setSessionExpiredNotice] = useState(false);
     const [openDropdown, setOpenDropdown] = useState(null);
     const [isDemo, setIsDemo] = useState(false);
     const [trades, setTrades] = useState([]);
+    const [jTags, setJTags] = useState([]);
+    const [jEntries, setJEntries] = useState({});
+    const [jReady, setJReady] = useState(false);
     const [quotes, setQuotes] = useState({});
     const [funds, setFunds] = useState([]);
     const [dividends, setDividends] = useState([]);
@@ -24947,9 +25433,11 @@ export default function App() {
         try { return localStorage.getItem("tv_theme") || "light"; } catch { return "light"; }
     });
 
+    // Save every real session. Clearing is done only by explicit logout paths
+    // (handleLogout / forced logout / account deletion) — clearing here whenever
+    // `session` was null is what used to wipe the saved login on every page load.
     useEffect(() => {
         if (session?.access_token && session?.user?.id) savePersistedSession(session);
-        else clearPersistedSession();
     }, [session]);
     const T = THEMES[theme];
     const journalTradeRows = useMemo(() => buildTradeRows(trades), [trades]);
@@ -25048,6 +25536,25 @@ export default function App() {
         }
     };
 
+    const loadJournal = async (sess) => {
+        try {
+            let res = await journalApi.load(sess.access_token);
+            if (res.ready && res.tags.length === 0) {
+                await journalApi.seed(sess.access_token);
+                res = await journalApi.load(sess.access_token);
+            }
+            setJReady(res.ready); setJTags(res.tags); setJEntries(res.entries);
+        } catch { setJReady(false); }
+    };
+
+    const handleCreateTag = async (kind, name) => {
+        const existing = jTags.find(t => t.kind === kind && t.name.toLowerCase() === name.toLowerCase());
+        if (existing) return existing;
+        const row = await journalApi.createTag(session.access_token, session.user?.id, kind, name);
+        if (row) setJTags(ts => [...ts, row]);
+        return row;
+    };
+
     const loadFunds = async (sess) => {
         try {
             const h = supabase._h(sess.access_token);
@@ -25088,23 +25595,40 @@ export default function App() {
     }, [trades, funds, dividends, session, isDemo]);
 
     useEffect(() => {
-        supabase.auth.getSessionFromHash().then(sess => {
+        supabase.auth.getSessionFromHash().then(async sess => {
             if (sess?.access_token && sess.user?.id) {
                 supabase._session = sess;
                 savePersistedSession(sess);
                 setSession(sess);
-                loadTrades(sess); loadFunds(sess); loadDividends(sess);
+                loadTrades(sess); loadFunds(sess); loadDividends(sess); loadJournal(sess);
                 setChecking(false);
                 return;
             }
 
             const persisted = loadPersistedSession();
             if (persisted?.access_token && persisted.user?.id) {
-                supabase._session = persisted;
-                setSession(persisted);
-                loadTrades(persisted); loadFunds(persisted); loadDividends(persisted);
-                setChecking(false);
-                return;
+                let active = persisted;
+                // Access tokens last ~1 hour; after a browser restart the saved one is usually
+                // expired. Renew it first so the initial data loads don't hit 401s.
+                if (!persisted.expires_at || persisted.expires_at - 60 <= Date.now() / 1000) {
+                    const out = await refreshPersistedSession(persisted);
+                    if (out.status === "ok") active = out.session;
+                    else if (out.status === "invalid") {
+                        // Session genuinely ended (signed out elsewhere, password changed, revoked).
+                        clearPersistedSession();
+                        supabase._session = null;
+                        setSession(null);
+                        active = null;
+                    }
+                    // "network": keep the saved login; the 401 interceptor / refresh timer renew it once online.
+                }
+                if (active) {
+                    supabase._session = active;
+                    setSession(active);
+                    loadTrades(active); loadFunds(active); loadDividends(active); loadJournal(active);
+                    setChecking(false);
+                    return;
+                }
             }
 
             // No session – load any previously saved guest data
@@ -25115,7 +25639,7 @@ export default function App() {
                 if (Array.isArray(guest.dividends)) setDividends(guest.dividends);
             }
             setChecking(false);
-        });
+        }).catch(() => setChecking(false));
     }, []);
 
     // ── Keep the session alive: refresh the access token before it expires,
@@ -25134,16 +25658,14 @@ export default function App() {
             const needsRefresh = !expiresAt || (Date.now() / 1000 > expiresAt - 300); // refresh 5 min before expiry
             if (!needsRefresh) return;
 
-            const refreshed = await supabase.auth.refreshSession(s.refresh_token, s.user);
-            if (refreshed?.access_token) {
-                supabase._session = refreshed;
-                savePersistedSession(refreshed);
-                setSession(refreshed);
-            } else {
+            const out = await refreshPersistedSession(s);
+            if (out.status === "ok") {
+                setSession(prev => (prev?.access_token === out.session.access_token ? prev : out.session));
+            } else if (out.status === "invalid") {
                 // Refresh token is dead — the session is genuinely over.
-                // Log the user out properly instead of leaving a stale "logged in" UI.
                 forceLogoutRef.current?.();
             }
+            // "network": offline or a server hiccup — stay signed in and retry on the next tick.
         };
 
         // Check immediately on mount/session-change, then poll periodically,
@@ -25154,19 +25676,34 @@ export default function App() {
         const onVisible = () => { if (document.visibilityState === "visible") checkAndRefresh(); };
         document.addEventListener("visibilitychange", onVisible);
         window.addEventListener("focus", onVisible);
+        window.addEventListener("online", checkAndRefresh);
 
         return () => {
             clearInterval(intervalId);
             document.removeEventListener("visibilitychange", onVisible);
             window.removeEventListener("focus", onVisible);
+            window.removeEventListener("online", checkAndRefresh);
         };
     }, [session?.user?.id, isDemo]);
 
-    const handleLogin = async (sess) => {
-        if (!sess?.access_token || !sess.user?.id) return;
+    const handleLogin = async (raw) => {
+        if (!raw?.access_token || !raw.user?.id) return;
+        // The email form passes Supabase's raw token response (expires_in, no expires_at);
+        // normalise it so the refresh timer knows when the token actually expires.
+        const sess = raw.expires_at ? raw : {
+            access_token: raw.access_token,
+            refresh_token: raw.refresh_token || null,
+            expires_at: Math.floor(Date.now() / 1000) + (Number(raw.expires_in) || 3600),
+            user: raw.user,
+        };
         supabase._session = sess;
+        savePersistedSession(sess);
         setSession(sess);
         setIsDemo(false);
+        // Close the login modal on EVERY successful login path. The email form
+        // closes it via its own onLogin callback, but the Google/native deep-link
+        // handler calls handleLogin() directly, which left the modal stuck open.
+        setShowLoginModal(false);
 
         // Upload any guest trades/funds/dividends to Supabase before reloading
         const guest = loadGuestData();
@@ -25189,7 +25726,7 @@ export default function App() {
             clearGuestData();
         }
 
-        loadTrades(sess); loadFunds(sess); loadDividends(sess);
+        loadTrades(sess); loadFunds(sess); loadDividends(sess); loadJournal(sess);
     };
 
     // ── Native (Capacitor) OAuth / email-confirm deep-link handler ──────────
@@ -25234,6 +25771,7 @@ export default function App() {
 
     const handleLogout = () => {
         supabase._session = null;
+        clearPersistedSession();
         setSession(null);
         setIsDemo(false);
         setProductTab(SAFE_PRODUCT_TAB);
@@ -25265,13 +25803,57 @@ export default function App() {
     // desktop or mobile — triggers a real logout immediately.
     useEffect(() => {
         window.__teForceLogout = () => forceLogoutRef.current?.();
-        return () => { window.__teForceLogout = null; };
+        // The 401 interceptor renews tokens outside React; push the new session into state.
+        window.__teSessionRefreshed = (s) => {
+            if (!s?.access_token) return;
+            supabase._session = s;
+            setSession(prev => (prev?.access_token === s.access_token ? prev : s));
+        };
+        return () => { window.__teForceLogout = null; window.__teSessionRefreshed = null; };
+    }, []);
+
+    // Keep every open tab on the same login: a refresh, sign-in or sign-out in one
+    // tab is picked up by the others via the `storage` event.
+    const handleLogoutRef = useRef(null);
+    handleLogoutRef.current = handleLogout;
+    useEffect(() => {
+        const onStorage = (e) => {
+            if (e.key !== AUTH_SESSION_KEY) return;
+            if (!e.newValue) {
+                if (sessionRef.current?.access_token) handleLogoutRef.current?.();
+                return;
+            }
+            try {
+                const s = JSON.parse(e.newValue);
+                if (!s?.access_token || !s.user?.id) return;
+                if (sessionRef.current?.user?.id && sessionRef.current.user.id !== s.user.id) {
+                    handleLoginRef.current?.(s); // different account signed in elsewhere: reload its data
+                    return;
+                }
+                supabase._session = s;
+                if (!sessionRef.current?.access_token) handleLoginRef.current?.(s);
+                else setSession(prev => (prev?.access_token === s.access_token ? prev : s));
+            } catch { /* ignore malformed values */ }
+        };
+        window.addEventListener("storage", onStorage);
+        return () => window.removeEventListener("storage", onStorage);
     }, []);
 
     const handleSave = async (form) => {
         // _tab is a UI-only hint, not a DB field
-        const { _tab, ...formData } = form;
+        const { _tab, _ctx, ...formData } = form;
         form = formData;
+
+        // Saves the plan/review for the trade and carries the plan to a partial-sell remainder.
+        const persistJournal = async (tradeId, remainderId) => {
+            if (!jReady || !_ctx || !tradeId) return;
+            if (jEntries[tradeId] || jnlHasContext(_ctx)) {
+                const r = await journalApi.saveEntry(session.access_token, session.user?.id, tradeId, _ctx);
+                if (!r.ok) { alert(`Trade saved, but the journal notes could not be saved: ${r.error}`); return; }
+            }
+            if (remainderId) await journalApi.clonePlan(session.access_token, tradeId, remainderId);
+            loadJournal(session);
+        };
         const ticker = form.ticker.toUpperCase();
         const buy_qty = parseFloat(form.buy_qty);
         const buy_price = parseFloat(form.buy_price);
@@ -25349,6 +25931,7 @@ export default function App() {
                     ...(Array.isArray(res) ? res : []),
                     ...(Array.isArray(remainderRes) ? remainderRes : []),
                 ]);
+                await persistJournal(Array.isArray(res) && res[0] ? res[0].id : null, Array.isArray(remainderRes) && remainderRes[0] ? remainderRes[0].id : null);
                 loadTrades(session);
             } else {
                 const updRes = await db.update(modal.trade.id, closedData);
@@ -25372,6 +25955,7 @@ export default function App() {
                     if (Array.isArray(remainderRes) && remainderRes[0]) return [...updated, remainderRes[0]];
                     return updated;
                 });
+                await persistJournal(modal.trade.id, Array.isArray(remainderRes) && remainderRes[0] ? remainderRes[0].id : null);
                 loadTrades(session);
             }
         }
@@ -25671,7 +26255,7 @@ export default function App() {
 
     if (checking) return (
         <>
-            <style>{`body{background:${T.bg};display:flex;align-items:center;justify-content:center;height:100vh;margin:0;font-family:'DM Sans',sans-serif;color:${T.subtext};font-size:14px}`}</style>
+            <style>{`body{background:${T.bg};display:flex;align-items:center;justify-content:center;height:100vh;margin:0;font-family:'IBM Plex Sans',sans-serif;color:${T.subtext};font-size:13px}`}</style>
             <div>Loading...</div>
         </>
     );
@@ -25888,15 +26472,15 @@ export default function App() {
                                     alignItems: "center",
                                     gap: 7,
                                     padding: "7px 16px",
-                                    background: "linear-gradient(135deg,#059669,#1d4ed8)",
+                                    background: D ? "#2563eb" : "#1e3a63",
                                     border: "none",
-                                    borderRadius: 8,
+                                    borderRadius: 6,
                                     color: "#fff",
                                     fontSize: 13,
                                     fontWeight: 600,
                                     fontFamily: "inherit",
                                     cursor: "pointer",
-                                    boxShadow: "0 2px 8px rgba(5,150,105,0.30)",
+                                    boxShadow: "0 2px 8px rgba(30,58,99,0.25)",
                                     transition: "opacity .15s, transform .1s",
                                     whiteSpace: "nowrap",
                                 }}
@@ -26051,6 +26635,7 @@ export default function App() {
 
                     {/*  MODULE CONTENT  */}
                     <div className="content-area">
+                    <OpenTickerContext.Provider value={navigateToTicker}>
 
                         {productTab === "delete-account" ? (
                             <DeleteAccountPage
@@ -26085,7 +26670,7 @@ export default function App() {
                                                         {page === "dashboard" && <Dashboard trades={trades} tradeRows={journalTradeRows} stats={journalStats} isDemo={isDemo} T={T} session={session} />}
                                                         {page === "trades" && <Trades trades={trades} tradeRows={journalTradeRows} onAdd={() => setModal({ mode: "add" })} onEdit={t => setModal({ mode: "edit", trade: t })} onDelete={handleDelete} onImportCSV={handleImportCSV} T={T} />}
                                                                                                                 {page === "fut-trades" && <FuturesJournal T={T} session={session} isDemo={isDemo} getToken={async () => (await supabase.getValidToken()) || session?.access_token} Hero={JournalHero} />}
-                                                        {page === "analytics" && <Analytics trades={trades} tradeRows={journalTradeRows} stats={journalStats} T={T} />}
+                                                        {page === "analytics" && <Analytics trades={trades} tradeRows={journalTradeRows} stats={journalStats} journal={{ ready: jReady, tags: jTags, entries: jEntries }} T={T} />}
                                                         {page === "capital-gains" && <CapitalGains trades={trades} tradeRows={journalTradeRows} rows={journalCapitalGainsRows} T={T} session={session} isDemo={isDemo} />}
                                                         {page === "funds" && <Funds funds={funds} trades={trades} onSave={handleFundSave} onDelete={handleFundDelete} onBulkDelete={handleFundBulkDelete} onImportCSV={handleFundImportCSV} T={T} session={session} />}
                                                         {page === "dividends" && <Dividends dividends={dividends} onSave={handleDividendSave} onDelete={handleDividendDelete} onImportCSV={handleDividendImportCSV} T={T} />}
@@ -26247,7 +26832,7 @@ export default function App() {
                             </>
                         )}
 
-
+                    </OpenTickerContext.Provider>
                     </div>
 
                     {/*  PERSISTENT FOOTER  */}
@@ -26286,7 +26871,7 @@ export default function App() {
                                             if (link.tabId === "delete-account") openDeleteAccount();
                                             else openLegal(link.tabId);
                                         }}
-                                        style={{ fontSize: 11, color: T.green, cursor: "pointer", padding: 0, fontFamily: "inherit", fontWeight: 500, opacity: .85, textDecoration: "none" }}
+                                        style={{ fontSize: 11, color: T.accent, cursor: "pointer", padding: 0, fontFamily: "inherit", fontWeight: 500, opacity: .85, textDecoration: "none" }}
                                     >{link.label}</a>
                                 </span>
                             ))}
@@ -26295,7 +26880,7 @@ export default function App() {
                 </div>
             </div>
 
-            {modal && <TradeModal trade={modal.mode === "edit" ? modal.trade : null} onClose={() => setModal(null)} onSave={handleSave} T={T} />}
+            {modal && <TradeModal trade={modal.mode === "edit" ? modal.trade : null} journal={{ ready: jReady, tags: jTags, entryCtx: modal.mode === "edit" ? jnlCtxFromEntry(jEntries[modal.trade.id]) : null, createTag: handleCreateTag }} onClose={() => setModal(null)} onSave={handleSave} T={T} />}
 
             {/* Login Modal — shown when user clicks Login in the top nav */}
             {showLoginModal && (
@@ -26307,4 +26892,4 @@ export default function App() {
             )}
         </>
     );
-}
+}
