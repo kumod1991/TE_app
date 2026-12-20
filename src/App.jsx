@@ -15,6 +15,7 @@ import { QuoteContext } from "./QuoteContext";
 import { Capacitor } from "@capacitor/core";
 import { Browser } from "@capacitor/browser";
 import { App as CapApp } from "@capacitor/app";
+import { Preferences } from "@capacitor/preferences";
 export { QuoteContext };
 
 
@@ -45,13 +46,33 @@ function loadPersistedSession() {
 function savePersistedSession(session) {
     try {
         if (session?.access_token && session?.user?.id) {
-            localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(session));
+            const value = JSON.stringify(session);
+            localStorage.setItem(AUTH_SESSION_KEY, value);
+            // Native app: keep a backup copy outside the WebView, which the OS can clear.
+            if (IS_NATIVE) Preferences.set({ key: AUTH_SESSION_KEY, value }).catch(() => { });
         }
     } catch { }
 }
 
 function clearPersistedSession() {
     try { localStorage.removeItem(AUTH_SESSION_KEY); } catch { }
+    if (IS_NATIVE) Preferences.remove({ key: AUTH_SESSION_KEY }).catch(() => { });
+}
+
+// Native app only: if the WebView's localStorage was wiped, restore the login
+// from the Capacitor Preferences backup.
+async function restoreNativeSession() {
+    if (!IS_NATIVE) return null;
+    try {
+        const { value } = await Preferences.get({ key: AUTH_SESSION_KEY });
+        if (!value) return null;
+        const session = JSON.parse(value);
+        if (!session?.access_token || !session?.user?.id) return null;
+        try { localStorage.setItem(AUTH_SESSION_KEY, value); } catch { }
+        return session;
+    } catch {
+        return null;
+    }
 }
 
 const SAFE_PRODUCT_TAB = "watchlist";
@@ -259,6 +280,10 @@ const supabase = {
 //   • and reports WHY it failed: "invalid" (the server rejected the refresh token —
 //     the session is really over) vs "network" (offline / timeout / 5xx — keep the
 //     user signed in and try again later).
+const DEAD_SESSION_CODES = new Set([
+    "refresh_token_not_found", "refresh_token_already_used",
+    "session_not_found", "session_expired", "user_not_found", "user_banned",
+]);
 async function _requestTokenRefresh(refresh_token, user) {
     if (!refresh_token) return { status: "invalid" };
     try {
@@ -280,8 +305,15 @@ async function _requestTokenRefresh(refresh_token, user) {
                 },
             };
         }
-        // 4xx from the auth server (except rate limiting) = refresh token revoked/expired/unknown.
-        if (r.status >= 400 && r.status < 500 && r.status !== 429) return { status: "invalid" };
+        // Log out only when Supabase itself says the session is over. Other 4xx responses
+        // (captive-portal / proxy pages on mobile networks, odd gateway errors) keep the
+        // user signed in and are retried later.
+        const code = data?.error_code || data?.code;
+        const msg = String(data?.error_description || data?.msg || data?.message || "");
+        if (r.status >= 400 && r.status < 500 && r.status !== 429 &&
+            (DEAD_SESSION_CODES.has(code) || /refresh token|session/i.test(msg))) {
+            return { status: "invalid" };
+        }
         return { status: "network" };
     } catch {
         return { status: "network" };
@@ -25605,7 +25637,7 @@ export default function App() {
                 return;
             }
 
-            const persisted = loadPersistedSession();
+            const persisted = loadPersistedSession() || await restoreNativeSession();
             if (persisted?.access_token && persisted.user?.id) {
                 let active = persisted;
                 // Access tokens last ~1 hour; after a browser restart the saved one is usually
