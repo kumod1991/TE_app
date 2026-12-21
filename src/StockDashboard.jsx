@@ -5694,7 +5694,58 @@ function ScreensPreviewVisual({ D, tint }) {
     );
 }
 
-// Learn, Journal, FII / DII Flows, Watchlist, Announcements, Sector Rotation and Technical Screens
+// Fundamental Screener (FinEdge › Screens): a pre-built scanner with three filter rows,
+// each showing a mini distribution with the passing range shaded, over its top matches.
+function ScreenerPreviewVisual({ D, tint }) {
+    const filters = [
+        { label: "ROCE", rule: "> 20%", pass: "1,184", bars: [2, 4, 7, 11, 14, 12, 9, 7, 5, 4, 3, 2], from: 7 },
+        { label: "Sales CAGR", rule: "> 15%", pass: "1,652", bars: [3, 5, 9, 13, 14, 11, 8, 6, 4, 3, 2, 1], from: 6 },
+        { label: "Debt / Equity", rule: "< 0.5", pass: "2,310", bars: [14, 11, 8, 6, 5, 4, 3, 3, 2, 2, 1, 1], to: 4 },
+    ];
+    const rows = [
+        { t: "BEL", s: 94 },
+        { t: "TRENT", s: 88 },
+        { t: "HAL", s: 83 },
+    ];
+    const max = 14;
+    const dim = withAlpha(D.muted, D.isDark ? 0.3 : 0.24);
+    return (
+        <div className="sd-xp-panel">
+            <PromoPanelHead D={D} label="Quality compounders" right={<span style={{ fontFamily: HERO_MONO, fontSize: 10.5, fontWeight: 600, color: tint }}>28 matches</span>} />
+            <div className="sd-xp-fill" style={{ justifyContent: "space-between", gap: 6 }}>
+                {filters.map(f => (
+                    <div key={f.label} style={{ flex: "1 1 0", minHeight: 30, maxHeight: 44, display: "flex", alignItems: "center", gap: 9, padding: "0 10px", borderRadius: 9, background: D.panelBg, border: `1px solid ${D.panelBorder}`, minWidth: 0 }}>
+                        <span style={{ flex: 1, minWidth: 0, fontSize: 12, fontWeight: 600, color: D.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                            {f.label} <span style={{ fontFamily: HERO_MONO, fontWeight: 600, color: tint }}>{f.rule}</span>
+                        </span>
+                        <span aria-hidden="true" style={{ display: "inline-flex", alignItems: "flex-end", gap: 1.5, height: 18, flex: "0 0 auto" }}>
+                            {f.bars.map((b, i) => {
+                                const on = f.from != null ? i >= f.from : i < f.to;
+                                return <span key={i} style={{ width: 3, height: `${Math.max(12, (b / max) * 100)}%`, borderRadius: 1, background: on ? tint : dim }} />;
+                            })}
+                        </span>
+                        <span style={{ fontFamily: HERO_MONO, fontSize: 10.5, fontWeight: 600, color: D.muted, minWidth: 38, textAlign: "right", whiteSpace: "nowrap" }}>{f.pass}</span>
+                    </div>
+                ))}
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 6, marginTop: 4 }}>
+                    {rows.map(r => (
+                        <div key={r.t} style={{ minWidth: 0, padding: "6px 8px", borderRadius: 8, background: D.panelBg, border: `1px solid ${D.panelBorder}` }}>
+                            <div style={{ fontFamily: HERO_MONO, fontSize: 11, fontWeight: 600, color: D.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{r.t}</div>
+                            <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 5 }}>
+                                <span aria-hidden="true" style={{ flex: 1, height: 4, borderRadius: 2, background: dim, overflow: "hidden" }}>
+                                    <span style={{ display: "block", width: `${r.s}%`, height: "100%", borderRadius: 2, background: D.pos || "#0e7a53" }} />
+                                </span>
+                                <span style={{ fontFamily: HERO_MONO, fontSize: 10.5, fontWeight: 600, color: D.muted }}>{r.s}</span>
+                            </div>
+                        </div>
+                    ))}
+                </div>
+            </div>
+        </div>
+    );
+}
+
+// Learn, Stock Screener, Journal, FII / DII Flows, Watchlist, Announcements, Sector Rotation and Technical Screens
 // share one swipeable row (same carousel as the cards above): two per view on
 // desktop with the next card peeking in, one per view on compact screens.
 const ExploreCards = React.memo(function ExploreCards({ D, isCompact, onNavigate, userToken, onLogin }) {
@@ -5705,6 +5756,7 @@ const ExploreCards = React.memo(function ExploreCards({ D, isCompact, onNavigate
     const rotTint = D.isDark ? "#22d3ee" : "#0e7490";
     const screenTint = D.isDark ? "#818cf8" : "#4338ca";
     const flowTint = D.isDark ? "#2dd4bf" : "#0f766e";
+    const screenerTint = D.isDark ? "#e0b354" : "#96721f";
     const iconProps = { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" };
     const items = useMemo(() => [
         {
@@ -5724,6 +5776,26 @@ const ExploreCards = React.memo(function ExploreCards({ D, isCompact, onNavigate
                     onOpen={() => onNavigate && onNavigate("learn")}
                 >
                     <LearnPathVisual D={D} tint={learnTint} />
+                </ExplorePromoCard>
+            ),
+        },
+        {
+            key: "fundamental-screener",
+            label: "Stock Screener",
+            node: (
+                <ExplorePromoCard
+                    D={D}
+                    isCompact={isCompact}
+                    tint={screenerTint}
+                    eyebrow="Stock Screener"
+                    icon={<svg {...iconProps}><path d="M3 3v18h18" /><rect x="7" y="12" width="3" height="5" rx="0.5" /><rect x="12" y="8" width="3" height="9" rx="0.5" /><rect x="17" y="5" width="3" height="12" rx="0.5" /></svg>}
+                    title="Find the next compounder"
+                    blurb="Screen every NSE company on 120+ fundamentals, or start from 20 ready-made scanners."
+                    chips={["Quality", "Growth", "Value", "Techno-Funda", "Forensic"]}
+                    cta="Open Screener"
+                    onOpen={() => onNavigate && onNavigate("financial", "screener")}
+                >
+                    <ScreenerPreviewVisual D={D} tint={screenerTint} />
                 </ExplorePromoCard>
             ),
         },
@@ -5847,7 +5919,7 @@ const ExploreCards = React.memo(function ExploreCards({ D, isCompact, onNavigate
                 </ExplorePromoCard>
             ),
         },
-    ], [D, isCompact, onNavigate, userToken, onLogin, learnTint, journalTint, flowTint, watchTint, annTint, rotTint, screenTint]);
+    ], [D, isCompact, onNavigate, userToken, onLogin, learnTint, journalTint, flowTint, screenerTint, watchTint, annTint, rotTint, screenTint]);
     return (
         <div style={{ minWidth: 0, marginTop: isCompact ? 14 : 18 }}>
             <style>{EXPLORE_CSS}</style>
@@ -5859,7 +5931,7 @@ const ExploreCards = React.memo(function ExploreCards({ D, isCompact, onNavigate
                 gap={isCompact ? 12 : 16}
                 peek={isCompact ? 0.1 : 0.2}
                 fadeBg={D.shellBg}
-                ariaLabel="Learn, journal, FII / DII flows, watchlist, announcements, sector rotation and technical screens"
+                ariaLabel="Learn, stock screener, journal, FII / DII flows, watchlist, announcements, sector rotation and technical screens"
             />
         </div>
     );

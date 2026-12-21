@@ -1,4 +1,5 @@
-import { useState, useEffect, useMemo, useDeferredValue, startTransition } from "react";
+import { useState, useEffect, useMemo, useRef, useContext, useDeferredValue, startTransition } from "react";
+import { OpenTickerContext, openTickerFromEvent } from "./StockDashboard";
 
 // ─── SUPABASE ─────────────────────────────────────────────────────────────────
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
@@ -198,9 +199,10 @@ export function prefetchOwnershipData() {
 // the network fetch with whatever render work the app is still doing, so by
 // the time the component mounts there's a decent chance data (or at least
 // the in-flight promise) is already there to grab.
-if (typeof window !== "undefined") {
-  prefetchOwnershipData();
-}
+// (The call itself sits at the very end of this file. It used to run here, before
+// OWNERSHIP_METRICS_TABLE and the other constants below were initialised, so the
+// fast company_shareholding_scans_mv path always threw and every cold load fell
+// back to the slow legacy computation.)
 
 // ─── PAGINATED FETCH (genuinely parallel) ─────────────────────────────────────
 // Previously this awaited each 250-row page one at a time in a while-loop —
@@ -814,192 +816,6 @@ const PHASE_CFG = {
   "Insufficient Data":  { color: "#6b7280", icon: "?" },
 };
 
-// ─── SIGNAL BADGE ─────────────────────────────────────────────────────────────
-function SignalBadge({ signal }) {
-  const cfg = SIG[signal] || SIG["Noise"];
-  return (
-    <span style={{
-      display: "inline-flex", alignItems: "center",
-      padding: "3px 10px", borderRadius: 99,
-      fontSize: 11, fontWeight: 600,
-      background: cfg.bg, color: cfg.color,
-      border: `1px solid ${cfg.border}`,
-      whiteSpace: "nowrap", letterSpacing: "0.02em",
-    }}>
-      {cfg.label}
-    </span>
-  );
-}
-
-
-// ─── DRILLDOWN MODAL ──────────────────────────────────────────────────────────
-function DrilldownModal({ stock, T, onClose }) {
-  const isDark = (T?.bg || "").toLowerCase() === "#060d1a";
-
-  // Full history isn't carried on the bulk list anymore (see
-  // normalizeOwnershipRow/processStock) — fetch it just for this one stock.
-  // `stock.last4` (already in memory, no request needed) covers the chart
-  // right away so the modal never shows a blank/empty state while it loads.
-  const [detailQuarterly, setDetailQuarterly] = useState(null);
-  useEffect(() => {
-    let cancelled = false;
-    fetchStockQuarterlyDetail(stock.ticker)
-      .then((q) => { if (!cancelled && q.length) setDetailQuarterly(q); })
-      .catch(() => {}); // best-effort — last4 fallback below still renders a useful chart
-    return () => { cancelled = true; };
-  }, [stock.ticker]);
-
-  const qs = (detailQuarterly && detailQuarterly.length ? detailQuarterly : (stock.last4 || [])).filter(Boolean);
-  const cfg = SIG[stock.signal] || SIG["Noise"];
-  const pCfg = PHASE_CFG[stock.phase] || PHASE_CFG["Consolidation"];
-  const quarterLabel = (q) => q?.period_label || q?.fy_label || q?.period || q?.date || "";
-  const latestQuarterLabel = quarterLabel(qs[qs.length - 1]);
-
-  const [isMobileModal, setIsMobileModal] = useState(
-    typeof window !== "undefined" ? window.innerWidth <= 768 : false
-  );
-  useEffect(() => {
-    const onResize = () => setIsMobileModal(window.innerWidth <= 768);
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
-
-  useEffect(() => {
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => { document.body.style.overflow = prev; };
-  }, []);
-
-  const chipPalette = ["#6366f1","#0ea5e9","#10b981","#f59e0b","#ef4444","#8b5cf6","#14b8a6","#f97316"];
-  const chipColor = chipPalette[stock.ticker.charCodeAt(0) % chipPalette.length];
-
-  const borderStyle = isDark ? "rgba(148,163,184,0.10)" : "rgba(15,23,42,0.07)";
-  const panelBg = isDark ? "rgba(255,255,255,0.02)" : "rgba(248,250,252,0.9)";
-
-  return (
-    <div style={{
-      position: "fixed", inset: 0, zIndex: 9999,
-      background: isDark ? "rgba(2,6,23,0.72)" : "rgba(15,23,42,0.48)",
-      backdropFilter: "blur(12px)", WebkitBackdropFilter: "blur(12px)",
-      display: "flex",
-      alignItems: isMobileModal ? "flex-end" : "center",
-      justifyContent: "center",
-      padding: isMobileModal ? 0 : 20,
-    }} onClick={e => e.target === e.currentTarget && onClose()}>
-
-      <style>{`
-        @keyframes slideUp { from { transform: translateY(40px); opacity: 0 } to { transform: translateY(0); opacity: 1 } }
-        @keyframes modalIn { from { transform: scale(0.96) translateY(8px); opacity: 0 } to { transform: scale(1) translateY(0); opacity: 1 } }
-      `}</style>
-
-      <div style={{
-        background: isDark ? "rgba(11,18,33,0.98)" : "rgba(255,255,255,0.99)",
-        border: `1px solid ${borderStyle}`,
-        borderRadius: isMobileModal ? "20px 20px 0 0" : 20,
-        width: isMobileModal ? "100vw" : "min(96vw, 760px)",
-        height: isMobileModal ? "calc(92dvh - env(safe-area-inset-top, 0px))" : "auto",
-        maxHeight: isMobileModal ? "calc(92dvh - env(safe-area-inset-top, 0px))" : "88vh",
-        display: "flex", flexDirection: "column", overflow: "hidden",
-        boxShadow: isDark
-          ? "0 -4px 0 rgba(255,255,255,0.04), 0 40px 100px rgba(0,0,0,0.5)"
-          : "0 -1px 0 rgba(15,23,42,0.05), 0 40px 100px rgba(15,23,42,0.22)",
-        animation: isMobileModal ? "slideUp .26s cubic-bezier(.16,1,.3,1)" : "modalIn .2s cubic-bezier(.16,1,.3,1)",
-      }}>
-
-        {/* Header */}
-        <div style={{
-          display: "flex", alignItems: "center", justifyContent: "space-between",
-          padding: isMobileModal ? "14px 16px 12px" : "22px 28px 16px",
-          flexShrink: 0,
-          borderBottom: `1px solid ${borderStyle}`,
-        }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 14, minWidth: 0 }}>
-            <div style={{
-              width: 46, height: 46, borderRadius: 12, flexShrink: 0,
-              background: `linear-gradient(180deg, ${chipColor}18 0%, ${chipColor}08 100%)`,
-              border: `1px solid ${chipColor}28`,
-              display: "flex", alignItems: "center", justifyContent: "center",
-            }}>
-              <span style={{ fontSize: 10, fontWeight: 800, color: chipColor, ...mono }}>{stock.ticker.slice(0,4)}</span>
-            </div>
-            <div style={{ minWidth: 0 }}>
-              <div style={{ fontSize: isMobileModal ? 17 : 20, fontWeight: 700, color: T.text, letterSpacing: "-0.025em", marginBottom: 3 }}>
-                {stock.name || stock.ticker}
-              </div>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                <span style={{ fontSize: 12, color: T.subtext, ...mono }}>{stock.ticker}</span>
-                {stock.sector && <span style={{ fontSize: 12, color: T.muted }}>· {stock.sector}</span>}
-                <SignalBadge signal={stock.signal} />
-                <span style={{ fontSize: 12, fontWeight: 600, color: pCfg.color }}>{pCfg.icon} {stock.phase}</span>
-              </div>
-              <div style={{ marginTop: 7, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                <span style={{
-                  fontSize: 10, fontWeight: 800, letterSpacing: ".1em", textTransform: "uppercase",
-                  color: cfg.color, background: cfg.bg, border: `1px solid ${cfg.border}`, borderRadius: 999, padding: "4px 10px"
-                }}>
-                  {qs.length ? `${qs.length} quarters` : "No quarterly data"}
-                </span>
-                {latestQuarterLabel && (
-                  <span style={{
-                    fontSize: 10, fontWeight: 700, color: T.subtext,
-                    background: isDark ? "rgba(255,255,255,0.03)" : "rgba(15,23,42,0.04)",
-                    border: `1px solid ${borderStyle}`, borderRadius: 999, padding: "4px 10px"
-                  }}>
-                    Latest: {latestQuarterLabel}
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
-          <button onClick={onClose} style={{
-            width: 32, height: 32, borderRadius: 8, flexShrink: 0,
-            background: isDark ? "rgba(148,163,184,0.08)" : "rgba(15,23,42,0.05)",
-            border: "none", cursor: "pointer", color: T.subtext,
-            display: "flex", alignItems: "center", justifyContent: "center",
-            fontSize: 18, lineHeight: 1,
-          }}>×</button>
-        </div>
-
-        {/* Scrollable body */}
-        <div style={{ flex: 1, overflow: "auto", padding: isMobileModal ? "14px 16px 24px" : "20px 28px 28px" }}>
-
-          {/* Quarterly table */}
-          <div style={{ border: `1px solid ${borderStyle}`, borderRadius: 16, overflow: "hidden", background: panelBg, boxShadow: isDark ? "0 10px 28px rgba(0,0,0,0.10)" : "0 10px 28px rgba(15,23,42,0.04)" }}>
-            <div style={{ padding: "10px 14px 9px", borderBottom: `1px solid ${borderStyle}`, background: isDark ? "rgba(255,255,255,0.02)" : "rgba(255,255,255,0.78)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
-              <div style={{ fontSize: 9, fontWeight: 700, color: T.muted, letterSpacing: ".09em", textTransform: "uppercase" }}>Quarterly Breakdown</div>
-              <div style={{ fontSize: 11, color: T.subtext, ...mono }}>Latest first</div>
-            </div>
-            <div style={{ overflowX: "auto", overflowY: "auto", maxHeight: isMobileModal ? "60vh" : 420 }}>
-              <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 520 }}>
-                <thead>
-                  <tr>
-                    {["Quarter","Promoter","FII","DII","Public"].map(h => (
-                      <th key={h} style={{ padding: "8px 14px", textAlign: h === "Quarter" ? "left" : "right", fontSize: 10, fontWeight: 600, textTransform: "uppercase", letterSpacing: ".07em", color: T.muted, background: panelBg, borderBottom: `1px solid ${borderStyle}`, whiteSpace: "nowrap", position: "sticky", top: 0, zIndex: 1 }}>{h}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {[...qs].reverse().map((q, i) => (
-                    <tr key={i} style={{ background: i % 2 === 0 ? "transparent" : (isDark ? "rgba(255,255,255,0.02)" : "rgba(255,255,255,0.45)") }}>
-                      <td style={{ padding: "10px 14px", fontSize: 12, borderTop: `1px solid ${borderStyle}`, color: T.text }}>
-                        <div style={{ fontWeight: 700, ...mono }}>{quarterLabel(q)}</div>
-                        <div style={{ fontSize: 10, color: T.muted, marginTop: 2, ...mono }}>{q.date || q.period || ""}</div>
-                      </td>
-                      {["promoters","fiis","diis","public"].map(k => (
-                        <td key={k} style={{ padding: "10px 14px", fontSize: 12, borderTop: `1px solid ${borderStyle}`, textAlign: "right", ...mono, color: T.text }}>{safeNum(q[k]).toFixed(1)}%</td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 // ─── DATA BUILDERS ────────────────────────────────────────────────────────────
 function buildSectorMap(mapping) {
   const sMap = {};
@@ -1073,625 +889,860 @@ function getInit() {
 }
 
 
-// ─── METRIC DEFINITIONS (the 3 cards) ────────────────────────────────────────
-const METRICS = {
-  dii: {
-    id: "dii",
-    key: "diiTrend",
-    cardTitle: "Domestic funds",
-    cardSub: "Indian mutual funds & insurers",
-    tableTitle: "Change in domestic fund holding",
-    colHeader: "DII change",
-    description: "Stocks ranked by how much Indian mutual funds and insurance companies have changed their stake over the last 4 quarters.",
-    color: "#8b5cf6",
-    icon: (c) => (
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M3 21h18" /><path d="M5 21V7l7-4 7 4v14" /><path d="M9 21v-6h6v6" /><path d="M9 11h.01" /><path d="M15 11h.01" />
-      </svg>
-    ),
-  },
+// ═════════════════════════════════════════════════════════════════════════════
+//  UI — premium redesign (data layer above is unchanged)
+// ═════════════════════════════════════════════════════════════════════════════
+
+function isDarkBg(hex) {
+  const h = String(hex || "").replace("#", "");
+  if (h.length < 6) return false;
+  const [r, g, b] = [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16));
+  return (0.299 * r + 0.587 * g + 0.114 * b) < 128;
+}
+
+function makeTokens(T) {
+  const dark = isDarkBg(T?.bg);
+  return {
+    dark,
+    bg: T?.bg || (dark ? "#060d1a" : "#f2f2f0"),
+    card: T?.card || T?.surface || (dark ? "#0f1a2b" : "#ffffff"),
+    border: T?.border || (dark ? "#1e293b" : "#e3e1da"),
+    borderStrong: T?.borderStrong || (dark ? "#2d3f55" : "#c7c3b6"),
+    text: T?.text || (dark ? "#e2eaf4" : "#12161f"),
+    sub: T?.subtext || (dark ? "#9aa8bf" : "#5c6270"),
+    muted: T?.muted || (dark ? "#7d93ab" : "#6b6d66"),
+    accent: dark ? "#7aa2f7" : (T?.accent || "#1e3a63"),
+    accentInk: dark ? "#0b1120" : "#ffffff",
+    pos: T?.posText || T?.pos || (dark ? "#34d399" : "#0d7a5f"),
+    neg: T?.negText || T?.neg || (dark ? "#fb7185" : "#b0273e"),
+    amber: T?.amber || (dark ? "#f59e0b" : "#b4650a"),
+    mono: "'IBM Plex Mono', ui-monospace, monospace",
+    sans: "'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+  };
+}
+
+// Holder groups. `series` reads a value out of one quarterly entry for sparklines / charts.
+const GROUPS = {
   fii: {
-    id: "fii",
-    key: "fiiTrend",
-    cardTitle: "Foreign funds",
-    cardSub: "Overseas institutional investors",
-    tableTitle: "Change in foreign fund holding",
-    colHeader: "FII change",
-    description: "Stocks ranked by how much foreign institutional investors have changed their stake over the last 4 quarters.",
-    color: "#3b82f6",
-    icon: (c) => (
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <circle cx="12" cy="12" r="9" /><path d="M3 12h18" /><path d="M12 3c2.5 2.5 3.8 5.7 3.8 9s-1.3 6.5-3.8 9c-2.5-2.5-3.8-5.7-3.8-9s1.3-6.5 3.8-9z" />
-      </svg>
-    ),
+    id: "fii", key: "fiiTrend", qoq: "deltaFii", own: "ownFii", hue: 214,
+    title: "Foreign funds", short: "FII", sub: "Overseas institutional investors",
+    desc: "Stocks ranked by the change in foreign institutional holding over the last four quarters.",
+    series: q => safeNum(q.fiis),
+  },
+  dii: {
+    id: "dii", key: "diiTrend", qoq: "deltaDii", own: "ownDii", hue: 266,
+    title: "Domestic funds", short: "DII", sub: "Indian mutual funds & insurers",
+    desc: "Stocks ranked by the change in domestic institutional holding over the last four quarters.",
+    series: q => safeNum(q.diis),
   },
   both: {
-    id: "both",
-    key: "combinedFlow",
-    cardTitle: "Foreign + domestic funds",
-    cardSub: "Combined institutional buying",
-    tableTitle: "Change in combined institutional holding",
-    colHeader: "Combined change",
-    description: "Stocks ranked by the combined change in stake from both foreign and domestic funds together over the last 4 quarters.",
-    color: "#059669",
-    icon: (c) => (
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <circle cx="8" cy="9" r="3.2" /><circle cx="15.5" cy="9" r="3.2" /><path d="M2.5 20c0-3.3 2.5-5.8 5.5-5.8s5.5 2.5 5.5 5.8" /><path d="M11 20c0-3.3 2-5.8 4.5-5.8S20 16.7 20 20" />
-      </svg>
-    ),
+    id: "both", key: "combinedFlow", qoq: null, own: null, hue: 158,
+    title: "All institutions", short: "FII + DII", sub: "Foreign and domestic funds together",
+    desc: "Stocks ranked by the combined change in FII and DII holding over the last four quarters.",
+    series: q => safeNum(q.fiis) + safeNum(q.diis),
   },
   promoter: {
-    id: "promoter",
-    key: "promoterTrend",
-    cardTitle: "Promoter buying",
-    cardSub: "Company insiders & founders",
-    tableTitle: "Change in promoter holding",
-    colHeader: "Promoter change",
-    description: "Stocks ranked by how much company promoters/insiders have changed their own stake over the last 4 quarters.",
-    color: "#f59e0b",
-    icon: (c) => (
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M12 2l8 5v13H4V7l8-5z" /><path d="M9 21v-6h6v6" /><path d="M9 11h.01" /><path d="M15 11h.01" /><path d="M12 6.5V2" />
-      </svg>
-    ),
+    id: "promoter", key: "promoterTrend", qoq: "deltaPromoter", own: "ownPromoter", hue: 36,
+    title: "Promoters", short: "Promoter", sub: "Founders & insiders",
+    desc: "Stocks ranked by the change in promoter holding over the last four quarters — insiders buying or selling their own company.",
+    series: q => safeNum(q.promoters),
   },
   nonPublic: {
-    id: "nonPublic",
-    key: "nonPublicTrend",
-    cardTitle: "Public reducing",
-    cardSub: "Promoter + FII + DII stake rising",
-    tableTitle: "Public stake falling the most",
-    colHeader: "Non-public change",
-    description: "Stocks ranked by how much the combined promoter + FII + DII stake has grown (equivalently, retail/public stake has shrunk) over the last 4 quarters.",
-    color: "#ef4444",
-    icon: (c) => (
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <circle cx="9" cy="7" r="3.2" /><path d="M2.5 20c0-3.6 2.9-6.3 6.5-6.3S15.5 16.4 15.5 20" />
-        <path d="M18 8l3 3m0 0l-3 3m3-3H14" />
-      </svg>
-    ),
+    id: "nonPublic", key: "nonPublicTrend", qoq: null, own: null, hue: 350,
+    title: "Public stake shrinking", short: "Non-public", sub: "Promoter + FII + DII rising",
+    desc: "Stocks where the retail/public float shrank the most — the combined promoter + institutional stake grew.",
+    series: q => 100 - safeNum(q.public),
   },
 };
+const GROUP_ORDER = ["fii", "dii", "both", "promoter", "nonPublic"];
 
-// ─── HOME CARD ────────────────────────────────────────────────────────────────
-function MetricCard({ metric, count, risingCount, fallingCount, T, isDark, isMobile, onSelect }) {
-  const [hover, setHover] = useState(false);
+const SIGNAL_STYLE = {
+  "Aggressive Accumulation": "pos", "Strong Accumulation": "pos", "Selective Accumulation": "sub",
+  "Promoter Led": "acc", "Distribution": "neg", "Noise": "mut",
+};
+const SIGNAL_FILTERS = [
+  { id: "all", label: "All signals" },
+  { id: "Aggressive Accumulation", label: "Heavy buying" },
+  { id: "Strong Accumulation", label: "Buying" },
+  { id: "Selective Accumulation", label: "Mild buying" },
+  { id: "Promoter Led", label: "Promoter buying" },
+  { id: "Distribution", label: "Selling" },
+];
+
+const groupColor = (tk, g, a = 1) => `hsla(${GROUPS[g]?.hue ?? 214}, ${tk.dark ? 70 : 58}%, ${tk.dark ? 66 : 42}%, ${a})`;
+const pctStr = (v, d = 2) => (v > 0 ? "+" : "") + Number(v || 0).toFixed(d);
+const fmtQuarter = d => {
+  if (!d) return "";
+  const s = String(d).slice(0, 10);
+  const m = /^(\d{4})-(\d{2})/.exec(s);
+  if (!m) return s;
+  return ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][Number(m[2]) - 1] + " " + m[1];
+};
+const titleCase = s => {
+  const t = String(s || "").trim();
+  if (!t || /[a-z]/.test(t)) return t;
+  return t.toLowerCase().replace(/(^|[\s(/&.-])([a-z])/g, (_, p, c) => p + c.toUpperCase());
+};
+
+function OwnStyles({ tk }) {
+  const css = `
+.os{--bg:${tk.bg};--card:${tk.card};--bd:${tk.border};--bd2:${tk.borderStrong};--tx:${tk.text};--sub:${tk.sub};--mut:${tk.muted};
+  --ac:${tk.accent};--acInk:${tk.accentInk};--pos:${tk.pos};--neg:${tk.neg};--amber:${tk.amber};
+  --acFill:${tk.dark ? "rgba(122,162,247,.12)" : "rgba(30,58,99,.07)"};--hover:${tk.dark ? "rgba(255,255,255,.035)" : "rgba(18,22,31,.028)"};
+  --line:${tk.dark ? "rgba(255,255,255,.06)" : "rgba(18,22,31,.07)"};--head:${tk.dark ? "#0d1828" : "#fafaf8"};
+  --shadow:${tk.dark ? "0 1px 0 rgba(255,255,255,.03), 0 18px 40px rgba(0,0,0,.28)" : "0 1px 0 rgba(18,22,31,.02), 0 14px 36px rgba(18,22,31,.06)"};
+  font-family:${tk.sans};color:var(--tx);background:var(--bg);width:100%;height:100%;overflow:auto;-webkit-font-smoothing:antialiased}
+.os *{box-sizing:border-box}
+.os-wrap{max-width:1360px;margin:0 auto;padding:26px 28px 56px}
+.os-mono{font-family:${tk.mono};font-variant-numeric:tabular-nums}
+.os-eyebrow{font:600 10.5px/1 ${tk.mono};letter-spacing:.16em;text-transform:uppercase;color:var(--ac)}
+.os-h1{font-size:30px;font-weight:600;letter-spacing:-.035em;line-height:1.1;margin:10px 0 8px}
+.os-lede{font-size:13.5px;line-height:1.65;color:var(--sub);max-width:620px;margin:0}
+.os-card{background:var(--card);border:1px solid var(--bd);border-radius:18px;box-shadow:var(--shadow)}
+.os-btn{display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 14px;border-radius:10px;border:1px solid var(--bd);background:var(--card);color:var(--tx);
+  font:500 12.5px ${tk.sans};cursor:pointer;transition:border-color .15s,background .15s;white-space:nowrap}
+.os-btn:hover{border-color:var(--bd2);background:var(--hover)}
+.os-btn:disabled{opacity:.5;cursor:default}
+.os-btn.ghost{border-color:transparent;background:transparent;color:var(--sub)}
+.os-btn.ghost:hover{background:var(--hover);color:var(--tx)}
+.os-seg{display:inline-flex;padding:3px;border-radius:11px;background:${tk.dark ? "rgba(255,255,255,.04)" : "rgba(18,22,31,.045)"};gap:2px;max-width:100%;overflow-x:auto;scrollbar-width:none}
+.os-seg button{height:30px;padding:0 13px;border-radius:8px;border:0;background:transparent;color:var(--sub);font:500 12.5px ${tk.sans};cursor:pointer;white-space:nowrap}
+.os-seg button[aria-pressed=true]{background:var(--card);color:var(--tx);box-shadow:0 1px 2px rgba(0,0,0,.08),0 0 0 1px var(--bd);font-weight:600}
+.os-chip{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:999px;border:1px solid var(--bd);background:var(--card);
+  color:var(--sub);font:500 12px ${tk.sans};cursor:pointer;white-space:nowrap;transition:.15s}
+.os-chip:hover{border-color:var(--bd2);color:var(--tx)}
+.os-chip[aria-pressed=true]{background:var(--tx);border-color:var(--tx);color:var(--bg)}
+.os-input{height:36px;border-radius:10px;border:1px solid var(--bd);background:${tk.dark ? "rgba(255,255,255,.03)" : "#fff"};color:var(--tx);
+  padding:0 12px 0 34px;font:500 13px ${tk.sans};outline:none;transition:border-color .15s,box-shadow .15s;width:100%}
+.os-input:focus{border-color:var(--ac);box-shadow:0 0 0 3px var(--acFill)}
+.os-select{appearance:none;-webkit-appearance:none;height:36px;border-radius:10px;border:1px solid var(--bd);background:${tk.dark ? "rgba(255,255,255,.03)" : "#fff"};
+  color:var(--tx);padding:0 28px 0 12px;font:500 12.5px ${tk.sans};outline:none;cursor:pointer;max-width:220px;
+  background-image:linear-gradient(45deg,transparent 50%,var(--mut) 50%),linear-gradient(135deg,var(--mut) 50%,transparent 50%);
+  background-position:calc(100% - 14px) 16px,calc(100% - 10px) 16px;background-size:4px 4px;background-repeat:no-repeat}
+.os-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.os-tile{padding:14px 16px;border-radius:14px;border:1px solid var(--bd);background:${tk.dark ? "rgba(255,255,255,.02)" : "rgba(255,255,255,.7)"}}
+.os-k{font:500 10.5px ${tk.mono};letter-spacing:.12em;text-transform:uppercase;color:var(--mut)}
+.os-v{font:600 22px/1.15 ${tk.mono};letter-spacing:-.02em;margin-top:8px}
+.os-s{font-size:11.5px;color:var(--sub);margin-top:3px}
+.os-groups{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px}
+.os-g{position:relative;padding:20px;cursor:pointer;text-align:left;font:inherit;color:inherit;overflow:hidden;transition:transform .18s,border-color .18s;display:flex;flex-direction:column;gap:14px;min-height:252px}
+.os-g:hover{transform:translateY(-2px);border-color:var(--bd2)}
+.os-g:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+.os-tbl-wrap{overflow:auto;max-height:calc(100vh - 260px);border-top:1px solid var(--bd)}
+.os-tbl{width:100%;border-collapse:separate;border-spacing:0;font-size:13px}
+.os-tbl th{position:sticky;top:0;z-index:3;background:var(--head);text-align:right;padding:11px 14px;font:600 10.5px ${tk.mono};letter-spacing:.08em;
+  text-transform:uppercase;color:var(--mut);border-bottom:1px solid var(--bd);white-space:nowrap;user-select:none}
+.os-tbl th.sort{cursor:pointer}.os-tbl th.sort:hover{color:var(--tx)}.os-tbl th.on{color:var(--ac)}
+.os-tbl th.l,.os-tbl td.l{text-align:left}
+.os-tbl th.stick,.os-tbl td.stick{position:sticky;left:0;z-index:2}.os-tbl th.stick{z-index:4}
+.os-tbl td{padding:12px 14px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap;font-family:${tk.mono};font-variant-numeric:tabular-nums;background:var(--card)}
+.os-tbl tr.row{cursor:pointer}
+.os-tbl tr.row:hover td{background:${tk.dark ? "#152238" : "#f7f7f4"}}
+.os-tbl td.on{background:${tk.dark ? "#112036" : "#f7f9fc"}}
+.os-tbl tr.row:hover td.on{background:${tk.dark ? "#162843" : "#f0f4fa"}}
+.os-pg{min-width:32px;height:32px;padding:0 9px;border-radius:9px;border:1px solid transparent;background:transparent;color:var(--sub);font:500 12.5px ${tk.mono};cursor:pointer}
+.os-pg:hover:not(:disabled){background:var(--hover);color:var(--tx)}
+.os-pg[aria-current=page]{border-color:var(--bd);background:var(--card);color:var(--tx);font-weight:600}
+.os-pg:disabled{opacity:.35;cursor:default}
+.os-badge{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 8px;border-radius:6px;font:600 11px ${tk.sans};white-space:nowrap}
+.os-skel{border-radius:8px;background:linear-gradient(90deg,var(--line) 25%,${tk.dark ? "rgba(255,255,255,.09)" : "rgba(18,22,31,.1)"} 50%,var(--line) 75%);background-size:200% 100%;animation:os-sh 1.3s infinite}
+@keyframes os-sh{0%{background-position:200% 0}100%{background-position:-200% 0}}
+.os-fade{animation:os-in .26s ease both}
+@keyframes os-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.os-modal-bg{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;padding:24px;
+  background:${tk.dark ? "rgba(2,6,23,.72)" : "rgba(15,23,42,.42)"};backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);animation:os-in .18s ease both}
+.os-modal{width:min(920px,100%);max-height:90vh;display:flex;flex-direction:column;overflow:hidden;border-radius:20px;background:var(--card);border:1px solid var(--bd);
+  box-shadow:0 40px 100px rgba(0,0,0,${tk.dark ? .55 : .22})}
+.os-qt{width:100%;border-collapse:separate;border-spacing:0;font-size:12.5px}
+.os-qt th{position:sticky;top:0;background:var(--head);padding:9px 14px;text-align:right;font:600 10px ${tk.mono};letter-spacing:.08em;text-transform:uppercase;color:var(--mut);border-bottom:1px solid var(--bd);white-space:nowrap}
+.os-qt td{padding:10px 14px;text-align:right;border-bottom:1px solid var(--line);font-family:${tk.mono};font-variant-numeric:tabular-nums;white-space:nowrap}
+.os-qt th:first-child,.os-qt td:first-child{text-align:left}
+@media (max-width:760px){
+  .os-wrap{padding:16px 14px 40px}.os-h1{font-size:23px}.os-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .os-groups{grid-template-columns:1fr}.os-g{min-height:0}
+  .os-modal-bg{padding:0;align-items:flex-end}.os-modal{border-radius:20px 20px 0 0;max-height:92dvh}
+}`;
+  return <style>{css}</style>;
+}
+
+const OIcon = {
+  back: <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M10 3 5 8l5 5" /></svg>,
+  search: <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3 3" /></svg>,
+  refresh: <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M13 3v3.5H9.5" /><path d="M13 6.5A5 5 0 1 0 13.5 10" /></svg>,
+  x: <svg width="13" height="13" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><path d="M3 3l6 6M9 3 3 9" /></svg>,
+  arrow: <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M3 8h10M9 4l4 4-4 4" /></svg>,
+  download: <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13h10" /></svg>,
+};
+
+function SignalTag({ signal, tk }) {
+  const kind = SIGNAL_STYLE[signal] || "mut";
+  const c = { pos: tk.pos, neg: tk.neg, acc: tk.accent, sub: tk.sub, mut: tk.muted }[kind];
+  const label = (SIG[signal] || SIG["Noise"]).label;
   return (
-    <button
-      onClick={() => onSelect(metric.id)}
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => setHover(false)}
-      style={{
-        textAlign: "left", cursor: "pointer", width: "100%", fontFamily: "inherit",
-        position: "relative", overflow: "hidden",
-        background: isDark
-          ? `linear-gradient(160deg, rgba(255,255,255,0.035) 0%, rgba(255,255,255,0.012) 100%)`
-          : `linear-gradient(160deg, #ffffff 0%, #fbfbfd 100%)`,
-        border: `1px solid ${hover ? `${metric.color}55` : T.border}`,
-        borderRadius: 20,
-        padding: isMobile ? "22px 20px" : "28px 26px",
-        display: "flex", flexDirection: "column", gap: isMobile ? 16 : 22,
-        boxShadow: hover
-          ? (isDark ? `0 16px 40px rgba(0,0,0,0.35)` : `0 16px 40px rgba(15,23,42,0.10)`)
-          : (isDark ? "0 1px 0 rgba(255,255,255,0.03)" : "0 1px 2px rgba(15,23,42,0.03)"),
-        transform: hover ? "translateY(-3px)" : "translateY(0)",
-        transition: "transform .22s cubic-bezier(.16,1,.3,1), box-shadow .22s, border-color .22s",
-      }}
-    >
-      {/* ambient glow */}
-      <div style={{
-        position: "absolute", top: -60, right: -60, width: 160, height: 160, borderRadius: "50%",
-        background: `radial-gradient(circle, ${metric.color}${isDark ? "26" : "18"} 0%, transparent 70%)`,
-        pointerEvents: "none", opacity: hover ? 1 : 0.7, transition: "opacity .22s",
-      }} />
-
-      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", position: "relative" }}>
-        <div style={{
-          width: 46, height: 46, borderRadius: 13, flexShrink: 0,
-          background: `${metric.color}${isDark ? "1c" : "12"}`,
-          border: `1px solid ${metric.color}30`,
-          display: "flex", alignItems: "center", justifyContent: "center",
-        }}>
-          {metric.icon(metric.color)}
-        </div>
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={T.subtext} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
-          style={{ opacity: hover ? 1 : 0.45, transform: hover ? "translateX(2px)" : "translateX(0)", transition: "all .2s", flexShrink: 0, marginTop: 4 }}>
-          <path d="M5 12h14" /><path d="M13 6l6 6-6 6" />
-        </svg>
-      </div>
-
-      <div style={{ position: "relative" }}>
-        <div style={{ fontSize: isMobile ? 18 : 19, fontWeight: 700, color: T.text, letterSpacing: "-0.015em", marginBottom: 4 }}>
-          {metric.cardTitle}
-        </div>
-        <div style={{ fontSize: 13, color: T.subtext, lineHeight: 1.5 }}>
-          {metric.cardSub}
-        </div>
-      </div>
-
-      <div style={{ display: "flex", alignItems: "center", gap: 14, position: "relative", paddingTop: 2, borderTop: `1px solid ${T.border}` }}>
-        <div style={{ paddingTop: 14 }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: "#059669", ...mono }}>{risingCount.toLocaleString()} rising</div>
-        </div>
-        <div style={{ width: 3, height: 3, borderRadius: "50%", background: T.subtext, opacity: 0.5, marginTop: 14 }} />
-        <div style={{ paddingTop: 14 }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: "#dc2626", ...mono }}>{fallingCount.toLocaleString()} falling</div>
-        </div>
-        <div style={{ marginLeft: "auto", paddingTop: 14, fontSize: 11, color: T.subtext, ...mono }}>{count.toLocaleString()} tracked</div>
-      </div>
-    </button>
+    <span className="os-badge" style={{ color: c, background: kind === "mut" ? "transparent" : `color-mix(in srgb, ${c} 11%, transparent)`, border: kind === "mut" ? "1px solid var(--bd)" : "1px solid transparent" }}>
+      {kind !== "mut" && <span style={{ width: 6, height: 6, borderRadius: 3, background: c }} />}{label}
+    </span>
   );
 }
 
-// ─── TABLE ROW ────────────────────────────────────────────────────────────────
-function MetricTableRow({ stock, metric, rank, T, isDark, onSelect, isMobile }) {
-  const chipPalette = ["#6366f1","#0ea5e9","#10b981","#f59e0b","#ef4444","#8b5cf6","#14b8a6","#f97316"];
-  const chipColor = chipPalette[stock.ticker.charCodeAt(0) % chipPalette.length];
-  const val = stock[metric.key] ?? 0;
-  const valColor = val > 0 ? "#059669" : val < 0 ? "#dc2626" : T.subtext;
-
-  if (isMobile) {
-    return (
-      <button onClick={() => onSelect(stock)} style={{
-        width: "100%", textAlign: "left", cursor: "pointer", fontFamily: "inherit",
-        display: "flex", alignItems: "center", gap: 12, padding: "14px 4px",
-        background: "transparent", border: "none", borderBottom: `1px solid ${T.border}`,
-      }}>
-        <span style={{ width: 20, fontSize: 11, color: T.subtext, ...mono, flexShrink: 0 }}>{rank}</span>
-        <div style={{ width: 36, height: 36, borderRadius: 9, flexShrink: 0, background: `${chipColor}15`, border: `1px solid ${chipColor}28`, display: "flex", alignItems: "center", justifyContent: "center" }}>
-          <span style={{ fontSize: 8, fontWeight: 800, color: chipColor, ...mono }}>{stock.ticker.slice(0, 4)}</span>
-        </div>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontSize: 14, fontWeight: 600, color: T.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{stock.name || stock.ticker}</div>
-          <div style={{ fontSize: 11, color: T.subtext, marginTop: 1 }}>{stock.sector || stock.ticker}</div>
-        </div>
-        <span style={{ fontSize: 14, fontWeight: 700, color: valColor, ...mono, flexShrink: 0 }}>{fmt(val)}%</span>
-      </button>
-    );
-  }
-
+function Spark({ values, tk, w = 84, h = 26 }) {
+  const v = (values || []).filter(x => Number.isFinite(x));
+  if (v.length < 2) return <span style={{ color: "var(--mut)", opacity: .5 }}>–</span>;
+  const lo = Math.min(...v), hi = Math.max(...v);
+  const span = hi - lo || 1;
+  const pts = v.map((x, i) => [i / (v.length - 1) * (w - 4) + 2, h - 3 - (x - lo) / span * (h - 6)]);
+  const up = v[v.length - 1] >= v[0];
+  const c = Math.abs(v[v.length - 1] - v[0]) < 0.005 ? tk.muted : up ? tk.pos : tk.neg;
+  const d = pts.map((p, i) => `${i ? "L" : "M"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
+  const area = `${d} L${pts[pts.length - 1][0].toFixed(1)},${h} L${pts[0][0].toFixed(1)},${h} Z`;
   return (
-    <button onClick={() => onSelect(stock)} style={{
-      width: "100%", textAlign: "left", cursor: "pointer", fontFamily: "inherit",
-      display: "flex", alignItems: "center", gap: 16, padding: "13px 18px",
-      background: "transparent", border: "none", borderBottom: `1px solid ${T.border}`,
-      transition: "background .12s",
-    }}
-      onMouseEnter={e => e.currentTarget.style.background = isDark ? "rgba(255,255,255,0.025)" : "rgba(15,23,42,0.02)"}
-      onMouseLeave={e => e.currentTarget.style.background = "transparent"}
-    >
-      <span style={{ width: 26, fontSize: 12, color: T.subtext, ...mono, flexShrink: 0 }}>{rank}</span>
-      <div style={{ width: 38, height: 38, borderRadius: 10, flexShrink: 0, background: `${chipColor}15`, border: `1px solid ${chipColor}28`, display: "flex", alignItems: "center", justifyContent: "center" }}>
-        <span style={{ fontSize: 8.5, fontWeight: 800, color: chipColor, ...mono }}>{stock.ticker.slice(0, 4)}</span>
-      </div>
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <span style={{ fontSize: 14.5, fontWeight: 600, color: T.text }}>{stock.name || stock.ticker}</span>
-          <span style={{ fontSize: 11.5, fontWeight: 600, color: "#6366f1", background: isDark ? "rgba(99,102,241,0.15)" : "#eef2ff", padding: "1px 7px", borderRadius: 5, ...mono }}>{stock.ticker}</span>
-        </div>
-        {stock.sector && <div style={{ fontSize: 12, color: T.subtext, marginTop: 2 }}>{stock.sector}</div>}
-      </div>
-      {metric.id === "both" && (
-        <div style={{ display: "flex", gap: 18, flexShrink: 0 }}>
-          <div style={{ textAlign: "right", minWidth: 64 }}>
-            <div style={{ fontSize: 9.5, color: T.subtext, textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 2 }}>Foreign</div>
-            <div style={{ fontSize: 13, fontWeight: 700, ...mono, color: stock.fiiTrend > 0 ? "#059669" : stock.fiiTrend < 0 ? "#dc2626" : T.subtext }}>{fmt(stock.fiiTrend)}%</div>
-          </div>
-          <div style={{ textAlign: "right", minWidth: 64 }}>
-            <div style={{ fontSize: 9.5, color: T.subtext, textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 2 }}>Domestic</div>
-            <div style={{ fontSize: 13, fontWeight: 700, ...mono, color: stock.diiTrend > 0 ? "#059669" : stock.diiTrend < 0 ? "#dc2626" : T.subtext }}>{fmt(stock.diiTrend)}%</div>
-          </div>
-        </div>
-      )}
-      <div style={{ textAlign: "right", minWidth: 84, flexShrink: 0 }}>
-        <div style={{ fontSize: 9.5, color: T.subtext, textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 2 }}>{metric.id === "both" ? "Combined" : metric.colHeader}</div>
-        <div style={{ fontSize: 15, fontWeight: 700, ...mono, color: valColor }}>{fmt(val)}%</div>
-      </div>
-    </button>
+    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} style={{ display: "block", marginLeft: "auto" }} aria-hidden="true">
+      <path d={area} fill={c} opacity=".1" />
+      <path d={d} fill="none" stroke={c} strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round" />
+      <circle cx={pts[pts.length - 1][0]} cy={pts[pts.length - 1][1]} r="2.2" fill={c} />
+    </svg>
   );
 }
 
-// ─── LOADING SKELETON (home) ─────────────────────────────────────────────────
-function HomeLoadingSkeleton({ T, isMobile }) {
-  const pulse = {
-    background: `linear-gradient(90deg, ${T.surface} 25%, ${T.tableHead} 50%, ${T.surface} 75%)`,
-    backgroundSize: "200% 100%",
-    animation: "shimmer 1.4s ease-in-out infinite",
-    borderRadius: 8,
-  };
+function ChangeBar({ v, max, tk }) {
+  const n = Number(v) || 0;
+  const w = max > 0 ? Math.min(1, Math.abs(n) / max) : 0;
+  const c = n > 0 ? tk.pos : n < 0 ? tk.neg : tk.muted;
   return (
-    <div style={{ padding: isMobile ? "20px 16px" : "28px 32px", maxWidth: 1100, margin: "0 auto" }}>
-      <style>{`@keyframes shimmer { 0% { background-position: 200% 0 } 100% { background-position: -200% 0 } }`}</style>
-      <div style={{ ...pulse, width: 220, height: 26, marginBottom: 10 }} />
-      <div style={{ ...pulse, width: 360, height: 14, marginBottom: 34 }} />
-      <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "repeat(3,1fr)", gap: 16 }}>
-        {[0, 1, 2].map(i => (
-          <div key={i} style={{ border: `1px solid ${T.border}`, borderRadius: 20, padding: 26, display: "flex", flexDirection: "column", gap: 20 }}>
-            <div style={{ ...pulse, width: 46, height: 46, borderRadius: 13 }} />
-            <div>
-              <div style={{ ...pulse, width: "70%", height: 18, marginBottom: 8 }} />
-              <div style={{ ...pulse, width: "90%", height: 13 }} />
-            </div>
-            <div style={{ ...pulse, width: "50%", height: 12 }} />
-          </div>
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 10, justifyContent: "flex-end" }}>
+      <span style={{ width: 64, height: 5, borderRadius: 3, background: "var(--line)", position: "relative", overflow: "hidden", display: "inline-block" }}>
+        <span style={{ position: "absolute", top: 0, bottom: 0, [n >= 0 ? "left" : "right"]: 0, width: `${Math.max(w * 100, n ? 4 : 0)}%`, background: c, borderRadius: 3 }} />
+      </span>
+      <span style={{ minWidth: 62, fontWeight: 600, color: c }}>{pctStr(n)}%</span>
+    </span>
+  );
+}
+
+// ─── Drilldown ────────────────────────────────────────────────────────────────
+function OwnershipChart({ qs, tk, narrow }) {
+  const W = narrow ? 340 : 820, H = 220, padL = 34, padR = 22, padT = 14, padB = 26;
+  const series = [
+    { k: "promoters", label: "Promoter", c: `hsla(36,${tk.dark ? 80 : 70}%,${tk.dark ? 62 : 44}%,1)` },
+    { k: "fiis", label: "FII", c: `hsla(214,${tk.dark ? 80 : 62}%,${tk.dark ? 66 : 46}%,1)` },
+    { k: "diis", label: "DII", c: `hsla(266,${tk.dark ? 70 : 52}%,${tk.dark ? 70 : 50}%,1)` },
+    { k: "public", label: "Public", c: tk.muted },
+  ];
+  if (qs.length < 2) return <div style={{ padding: 24, fontSize: 13, color: "var(--sub)" }}>Not enough filings to chart yet.</div>;
+  const all = qs.flatMap(q => series.map(s => safeNum(q[s.k])));
+  const hi = Math.min(100, Math.ceil((Math.max(...all) + 2) / 20) * 20);
+  const lo = 0;
+  const x = i => padL + i / (qs.length - 1) * (W - padL - padR);
+  const y = v => padT + (1 - (v - lo) / (hi - lo)) * (H - padT - padB);
+  const ticks = [0, hi / 4, hi / 2, (3 * hi) / 4, hi];
+  const every = Math.max(1, Math.ceil(qs.length / (narrow ? 4 : 8)));
+  return (
+    <div>
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" style={{ display: "block" }} role="img" aria-label="Shareholding over time">
+        {ticks.map(t => (
+          <g key={t}>
+            <line x1={padL} x2={W - padR} y1={y(t)} y2={y(t)} stroke="var(--line)" />
+            <text x={padL - 6} y={y(t) + 3} textAnchor="end" fontSize="9.5" fill="var(--mut)" fontFamily={tk.mono}>{Math.round(t)}%</text>
+          </g>
+        ))}
+        {qs.map((q, i) => (i % every === 0 || i === qs.length - 1) && (
+          <text key={i} x={x(i)} y={H - 8} textAnchor={i === qs.length - 1 ? "end" : i === 0 ? "start" : "middle"} fontSize="9.5" fill="var(--mut)" fontFamily={tk.mono}>{fmtQuarter(q.date || q.period)}</text>
+        ))}
+        {series.map(s => {
+          const d = qs.map((q, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(safeNum(q[s.k])).toFixed(1)}`).join(" ");
+          return (
+            <g key={s.k}>
+              <path d={d} fill="none" stroke={s.c} strokeWidth={s.k === "public" ? 1.4 : 2} strokeDasharray={s.k === "public" ? "4 3" : undefined} strokeLinejoin="round" />
+              <circle cx={x(qs.length - 1)} cy={y(safeNum(qs[qs.length - 1][s.k]))} r="3" fill={s.c} />
+            </g>
+          );
+        })}
+      </svg>
+      <div style={{ display: "flex", gap: 16, flexWrap: "wrap", padding: "6px 0 0 34px" }}>
+        {series.map(s => (
+          <span key={s.k} style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "var(--sub)" }}>
+            <span style={{ width: 14, height: 2, background: s.c, borderRadius: 1 }} />{s.label}
+          </span>
         ))}
       </div>
     </div>
   );
 }
 
-// ─── MAIN COMPONENT ───────────────────────────────────────────────────────────
+function Drilldown({ stock, tk, onClose, narrow, openTicker }) {
+  const [detail, setDetail] = useState(null);
+  const [loadingDetail, setLoadingDetail] = useState(true);
+  useEffect(() => {
+    let off = false;
+    setLoadingDetail(true);
+    fetchStockQuarterlyDetail(stock.ticker)
+      .then(q => { if (!off && q.length) setDetail(q); })
+      .catch(() => { })
+      .finally(() => { if (!off) setLoadingDetail(false); });
+    return () => { off = true; };
+  }, [stock.ticker]);
+  useEffect(() => {
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const k = e => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", k);
+    return () => { document.body.style.overflow = prev; window.removeEventListener("keydown", k); };
+  }, [onClose]);
+
+  const qs = (detail && detail.length ? detail : stock.last4 || []).filter(Boolean);
+  const first = qs[0], last = qs[qs.length - 1];
+  const kpis = [
+    ["Promoter", "promoters", stock.ownPromoter, stock.promoterTrend, stock.deltaPromoter],
+    ["FII", "fiis", stock.ownFii, stock.fiiTrend, stock.deltaFii],
+    ["DII", "diis", stock.ownDii, stock.diiTrend, stock.deltaDii],
+    ["Public", "public", stock.ownPublic, stock.publicTrend, stock.deltaPublic],
+  ];
+  const phaseC = { "Accumulation Phase": tk.pos, "Early Entry": tk.amber, "Distribution Phase": tk.neg }[stock.phase] || tk.muted;
+  const rows = [...qs].reverse();
+
+  return (
+    <div className="os-modal-bg" onClick={e => e.target === e.currentTarget && onClose()} role="dialog" aria-modal="true" aria-label={`${stock.name || stock.ticker} shareholding`}>
+      <div className="os-modal os-fade">
+        <div style={{ padding: narrow ? "16px 16px 14px" : "22px 26px 18px", borderBottom: "1px solid var(--bd)", display: "flex", gap: 14, alignItems: "flex-start" }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              <span style={{ font: `600 ${narrow ? 18 : 22}px ${tk.sans}`, letterSpacing: "-.025em" }}>{titleCase(stock.name) || stock.ticker}</span>
+              <SignalTag signal={stock.signal} tk={tk} />
+            </div>
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: 6, fontSize: 12.5, color: "var(--sub)" }}>
+              <span style={{ font: `600 12px ${tk.mono}`, color: "var(--tx)" }}>{stock.ticker}</span>
+              {stock.sector && <span>· {stock.sector}</span>}
+              <span>·</span>
+              <span style={{ color: phaseC, fontWeight: 600 }}>{stock.phase}</span>
+              {last && <span style={{ font: `500 11.5px ${tk.mono}`, color: "var(--mut)" }}>· latest filing {fmtQuarter(last.date || last.period)}</span>}
+            </div>
+          </div>
+          {openTicker && <button className="os-btn" onClick={e => openTickerFromEvent(e, stock.ticker, openTicker)}>Open stock {OIcon.arrow}</button>}
+          <button className="os-btn ghost" onClick={onClose} aria-label="Close" style={{ width: 36, padding: 0, justifyContent: "center" }}>{OIcon.x}</button>
+        </div>
+
+        <div style={{ overflow: "auto", padding: narrow ? 16 : "20px 26px 26px", display: "grid", gap: 18 }}>
+          {(stock.insight || stock.story) && (
+            <div style={{ padding: "12px 14px", borderRadius: 12, background: "var(--acFill)", fontSize: 13, lineHeight: 1.6, color: "var(--tx)" }}>
+              {stock.story || stock.insight}
+            </div>
+          )}
+
+          <div className="os-tiles">
+            {kpis.map(([label, , own, trend, qoq]) => (
+              <div key={label} className="os-tile">
+                <div className="os-k">{label}</div>
+                <div className="os-v">{Number(own || 0).toFixed(2)}%</div>
+                <div style={{ display: "flex", gap: 10, marginTop: 6, font: `500 11.5px ${tk.mono}` }}>
+                  <span style={{ color: trend > 0 ? "var(--pos)" : trend < 0 ? "var(--neg)" : "var(--mut)" }}>{pctStr(trend)} <span style={{ color: "var(--mut)" }}>4Q</span></span>
+                  <span style={{ color: qoq > 0 ? "var(--pos)" : qoq < 0 ? "var(--neg)" : "var(--mut)" }}>{pctStr(qoq)} <span style={{ color: "var(--mut)" }}>QoQ</span></span>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="os-card" style={{ padding: "16px 16px 12px", boxShadow: "none" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 8, gap: 10 }}>
+              <span style={{ fontWeight: 600, fontSize: 14 }}>Shareholding over time</span>
+              <span style={{ font: `500 11px ${tk.mono}`, color: "var(--mut)" }}>
+                {loadingDetail && !detail ? "loading full history…" : `${qs.length} filings${first ? ` · since ${fmtQuarter(first.date || first.period)}` : ""}`}
+              </span>
+            </div>
+            <OwnershipChart qs={qs} tk={tk} narrow={narrow} />
+          </div>
+
+          <div className="os-card" style={{ overflow: "hidden", boxShadow: "none" }}>
+            <div style={{ padding: "12px 16px", borderBottom: "1px solid var(--bd)", display: "flex", justifyContent: "space-between", gap: 10 }}>
+              <span style={{ fontWeight: 600, fontSize: 14 }}>Quarterly filings</span>
+              <span style={{ font: `500 11px ${tk.mono}`, color: "var(--mut)" }}>latest first · change vs previous filing</span>
+            </div>
+            <div style={{ overflow: "auto", maxHeight: 360 }}>
+              <table className="os-qt">
+                <thead><tr><th>Quarter</th><th>Promoter</th><th>FII</th><th>DII</th><th>Public</th></tr></thead>
+                <tbody>
+                  {rows.map((q, i) => {
+                    const prev = rows[i + 1];
+                    return (
+                      <tr key={(q.date || q.period || "") + i}>
+                        <td style={{ fontWeight: 600 }}>{fmtQuarter(q.date || q.period)}</td>
+                        {["promoters", "fiis", "diis", "public"].map(k => {
+                          const v = safeNum(q[k]);
+                          const d = prev ? v - safeNum(prev[k]) : null;
+                          return (
+                            <td key={k}>
+                              {v.toFixed(2)}%
+                              {d != null && Math.abs(d) >= 0.005 && <span style={{ marginLeft: 8, fontSize: 11, color: d > 0 ? "var(--pos)" : "var(--neg)" }}>{pctStr(d)}</span>}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── Loading skeleton ─────────────────────────────────────────────────────────
+function OwnSkeleton({ tk }) {
+  return (
+    <div className="os"><OwnStyles tk={tk} />
+      <div className="os-wrap">
+        <div className="os-skel" style={{ width: 160, height: 11, marginBottom: 14 }} />
+        <div className="os-skel" style={{ width: 340, height: 28, marginBottom: 12 }} />
+        <div className="os-skel" style={{ width: 460, height: 14, marginBottom: 28 }} />
+        <div className="os-tiles" style={{ marginBottom: 24 }}>{[0, 1, 2, 3].map(i => <div key={i} className="os-tile"><div className="os-skel" style={{ height: 50 }} /></div>)}</div>
+        <div className="os-groups">{[0, 1, 2].map(i => <div key={i} className="os-card" style={{ padding: 20, height: 252 }}><div className="os-skel" style={{ height: "100%" }} /></div>)}</div>
+      </div>
+    </div>
+  );
+}
+
+// ─── MAIN ─────────────────────────────────────────────────────────────────────
 export default function OwnershipScansModule({ T }) {
-  const getIsMobile = () => (typeof window !== "undefined" ? window.innerWidth <= 768 : false);
-  const isDark = (T?.bg || "").toLowerCase() === "#060d1a";
+  const tk = useMemo(() => makeTokens(T), [T]);
+  const openTicker = useContext(OpenTickerContext);
+  const getNarrow = () => (typeof window !== "undefined" ? window.innerWidth <= 760 : false);
   const init = getInit();
 
-  const [processed,  setProcessed]  = useState(() => init.processed);
-  const [loading,    setLoading]    = useState(() => init.loading);
+  const [processed, setProcessed] = useState(() => init.processed);
+  const [loading, setLoading] = useState(() => init.loading);
   const [refreshing, setRefreshing] = useState(() => init.refreshing);
-  const [error,      setError]      = useState(null);
-  const [selected,   setSelected]   = useState(null);
-  const [isMobile,   setIsMobile]   = useState(getIsMobile);
+  const [error, setError] = useState(null);
+  const [selected, setSelected] = useState(null);
+  const [narrow, setNarrow] = useState(getNarrow);
 
-  const [view, setView] = useState("home");        // 'home' | 'table'
-  const [activeMetricId, setActiveMetricId] = useState(null);
+  const [view, setView] = useState("home");   // home | table
+  const [groupId, setGroupId] = useState("fii");
   const [searchQ, setSearchQ] = useState("");
   const deferredSearchQ = useDeferredValue(searchQ);
-  const [sortDir, setSortDir] = useState("desc");   // 'desc' = rising first, 'asc' = falling first
-  const [visibleCount, setVisibleCount] = useState(20);
-  const SHOW_MORE_STEP = 20;
+  const [sortKey, setSortKey] = useState(null); // null = the group's 4Q change
+  const [sortDir, setSortDir] = useState("desc");
+  const [signal, setSignal] = useState("all");
+  const [sector, setSector] = useState("");
+  const [page, setPage] = useState(1);
+  const PER_PAGE = 50;
+  const rootRef = useRef(null);
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const onResize = () => setIsMobile(getIsMobile());
-    onResize();
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    const on = () => setNarrow(getNarrow());
+    window.addEventListener("resize", on);
+    return () => window.removeEventListener("resize", on);
   }, []);
 
+  // ── data loading (same flow as before) ──
   useEffect(() => {
     async function load() {
       setError(null);
       const w = initFromCacheIfPossible() || window.__ownershipInit;
-
       if (w && !w.loading && !w.refreshing) {
         olog("mount: instant path — data already available, no wait");
-        setProcessed(w.processed);
-        setLoading(false);
-        setRefreshing(false);
+        setProcessed(w.processed); setLoading(false); setRefreshing(false);
         return;
       }
-
       if (w && !w.loading && w.refreshing) {
         olog("mount: showing stale-but-cached data instantly, refreshing in background");
-        setProcessed(w.processed || []);
-        setLoading(false);
-        setRefreshing(true);
-        // A previous background refresh may have already finished and
-        // cleared _prefetchPromise, in which case there's nothing in
-        // flight — without this, stale data would just sit there until the
-        // 7-day cache TTL expires or a manual refresh, instead of quietly
-        // updating in the background like it's supposed to.
+        setProcessed(w.processed || []); setLoading(false); setRefreshing(true);
         await (_prefetchPromise || prefetchOwnershipData());
         const fresh = window.__ownershipInit;
         if (fresh) setProcessed(fresh.processed);
         setRefreshing(false);
         return;
       }
-
       olog("mount: BLOCKING path — no usable cache or in-memory data, showing skeleton until fetch completes");
       setLoading(true);
       let previewApplied = false;
       try {
         if (_prefetchPromise) {
           if (_previewPromise) {
-            _previewPromise.then((previewRows) => {
+            _previewPromise.then(previewRows => {
               if (previewRows?.length && window.__ownershipInit?.partial) {
                 previewApplied = true;
-                setProcessed(previewRows);
-                setLoading(false);
-                setRefreshing(true);
+                setProcessed(previewRows); setLoading(false); setRefreshing(true);
               }
-            }).catch(() => {});
+            }).catch(() => { });
           }
           await _prefetchPromise;
           const fresh = window.__ownershipInit || initFromCacheIfPossible();
           if (fresh?.processed) setProcessed(fresh.processed);
           setRefreshing(false);
         } else {
-          const processed = await fetchOwnershipUniverse();
-          assertCompleteUniverse(processed, processed.length);
-          cacheWrite(processed);
-          window.__ownershipInit = {
-            processed,
-            loading: false,
-            refreshing: false,
-            cacheAge: 0,
-            fetchedAt: Date.now(),
-          };
-          setProcessed(processed);
+          const p = await fetchOwnershipUniverse();
+          assertCompleteUniverse(p, p.length);
+          cacheWrite(p);
+          window.__ownershipInit = { processed: p, loading: false, refreshing: false, cacheAge: 0, fetchedAt: Date.now() };
+          setProcessed(p);
         }
       } catch (e) {
         const cached = initFromCacheIfPossible();
-        if (cached?.processed?.length) {
-          setProcessed(cached.processed);
-          setRefreshing(true);
-          setError(null);
-        } else if (previewApplied) {
-          setRefreshing(false);
-          setError(null);
-        } else {
+        if (cached?.processed?.length) { setProcessed(cached.processed); setRefreshing(true); setError(null); }
+        else if (previewApplied) { setRefreshing(false); setError(null); }
+        else {
           try {
-            const processed = await fetchLegacyOwnershipProcessed();
-            cacheWrite(processed);
-            window.__ownershipInit = {
-              processed,
-              loading: false,
-              refreshing: false,
-              cacheAge: 0,
-              fetchedAt: Date.now(),
-            };
-            setProcessed(processed);
-            setError(null);
+            const p = await fetchLegacyOwnershipProcessed();
+            cacheWrite(p);
+            window.__ownershipInit = { processed: p, loading: false, refreshing: false, cacheAge: 0, fetchedAt: Date.now() };
+            setProcessed(p); setError(null);
           } catch (legacyErr) {
             setError(!isTimeoutLikeError(legacyErr) ? (legacyErr?.message || e.message || "Failed to load ownership data") : "Failed to load ownership data");
           }
         }
-      }
-      finally { setLoading(false); }
+      } finally { setLoading(false); }
     }
     load();
   }, []);
 
   function handleRefresh() {
     cacheInvalidate();
-    setLoading(true);
     const cached = initFromCacheIfPossible();
-    if (cached?.processed?.length) {
-      setProcessed(cached.processed);
-      setRefreshing(true);
-    }
+    if (cached?.processed?.length) { setProcessed(cached.processed); setRefreshing(true); } else setLoading(true);
     fetchOwnershipUniverse()
-      .then((processed) => {
-        assertCompleteUniverse(processed, processed.length);
-        cacheWrite(processed);
-        window.__ownershipInit = { processed, loading: false, refreshing: false, cacheAge: 0, fetchedAt: Date.now() };
-        setProcessed(processed);
-        setRefreshing(false);
+      .then(p => {
+        assertCompleteUniverse(p, p.length);
+        cacheWrite(p);
+        window.__ownershipInit = { processed: p, loading: false, refreshing: false, cacheAge: 0, fetchedAt: Date.now() };
+        setProcessed(p); setRefreshing(false); setError(null);
       })
       .catch(() => {
-        const fallback = initFromCacheIfPossible();
-        if (fallback?.processed?.length) {
-          window.__ownershipInit = { ...fallback, loading: false, refreshing: false };
-          setProcessed(fallback.processed);
-          setRefreshing(false);
-          setError(null);
+        const fb = initFromCacheIfPossible();
+        if (fb?.processed?.length) {
+          window.__ownershipInit = { ...fb, loading: false, refreshing: false };
+          setProcessed(fb.processed); setRefreshing(false); setError(null);
           return;
         }
-        setError("Failed to load ownership data");
-        setRefreshing(false);
+        setError("Failed to load ownership data"); setRefreshing(false);
       })
       .finally(() => setLoading(false));
   }
 
-  // Counts for each metric card
-  const metricCounts = useMemo(() => {
+  // Stocks where public holding jumped >5 pts are usually equity issuance / promoter exits —
+  // kept out of the rankings as before.
+  const eligible = useMemo(() => processed.filter(x => (x.publicTrend ?? 0) <= 5), [processed]);
+
+  const stats = useMemo(() => {
     const out = {};
-    for (const id of Object.keys(METRICS)) {
-      const key = METRICS[id].key;
+    for (const id of GROUP_ORDER) {
+      const g = GROUPS[id];
       let rising = 0, falling = 0;
-      for (const s of processed) {
-        if ((s.publicTrend ?? 0) > 5) continue; // exclude stocks where public shareholding rose >5%
-        const v = s[key] ?? 0;
-        if (v > 0) rising++; else if (v < 0) falling++;
-      }
-      out[id] = { rising, falling };
+      for (const s of eligible) { const v = s[g.key] ?? 0; if (v > 0.01) rising++; else if (v < -0.01) falling++; }
+      const top = [...eligible].sort((a, b) => (b[g.key] ?? 0) - (a[g.key] ?? 0)).slice(0, 3);
+      out[id] = { rising, falling, top };
     }
     return out;
+  }, [eligible]);
+
+  const pulse = useMemo(() => {
+    const latest = processed.reduce((d, r) => { const x = String(r.latestDate || ""); return x > d ? x : d; }, "");
+    const strong = processed.filter(r => r.signal === "Aggressive Accumulation" || r.signal === "Strong Accumulation").length;
+    const selling = processed.filter(r => r.signal === "Distribution").length;
+    const promo = processed.filter(r => r.signal === "Promoter Led").length;
+    return { latest, strong, selling, promo };
   }, [processed]);
 
-  const activeMetric = activeMetricId ? METRICS[activeMetricId] : null;
+  const sectors = useMemo(() => [...new Set(processed.map(r => r.sector).filter(Boolean))].sort(), [processed]);
+  const g = GROUPS[groupId];
+  const activeSort = sortKey || g.key;
 
   const tableRows = useMemo(() => {
-    if (!activeMetric) return [];
-    let list = processed.filter(x => (x.publicTrend ?? 0) <= 5); // exclude public shareholding up >5%
+    let list = eligible;
+    if (signal !== "all") list = list.filter(x => x.signal === signal);
+    if (sector) list = list.filter(x => x.sector === sector);
     const q = deferredSearchQ.trim().toLowerCase();
     if (q) list = list.filter(x => x.ticker.toLowerCase().includes(q) || (x.name || "").toLowerCase().includes(q));
+    const val = r => activeSort === "name" ? String(r.name || r.ticker) : (r[activeSort] ?? 0);
     return [...list].sort((a, b) => {
-      const va = a[activeMetric.key] ?? 0, vb = b[activeMetric.key] ?? 0;
+      const va = val(a), vb = val(b);
+      if (typeof va === "string") return sortDir === "desc" ? vb.localeCompare(va) : va.localeCompare(vb);
       return sortDir === "desc" ? vb - va : va - vb;
     });
-  }, [processed, activeMetric, deferredSearchQ, sortDir]);
+  }, [eligible, signal, sector, deferredSearchQ, activeSort, sortDir]);
 
-  function openMetric(id) {
-    setActiveMetricId(id);
-    setView("table");
-    setSearchQ("");
-    setSortDir("desc");
-    setVisibleCount(20);
-  }
+  const maxAbs = useMemo(() => {
+    const v = tableRows.slice(0, 200).map(r => Math.abs(r[g.key] ?? 0)).sort((a, b) => b - a);
+    return v[Math.min(v.length - 1, 4)] || 1; // ignore the top few outliers when scaling bars
+  }, [tableRows, g.key]);
 
-  function goHome() {
-    setView("home");
-    setActiveMetricId(null);
-  }
+  useEffect(() => { setPage(1); }, [groupId, signal, sector, searchQ, sortKey, sortDir]);
+  const pages = Math.max(1, Math.ceil(tableRows.length / PER_PAGE));
+  const safePage = Math.min(page, pages);
+  const shown = tableRows.slice((safePage - 1) * PER_PAGE, safePage * PER_PAGE);
 
-  useEffect(() => { setVisibleCount(20); }, [searchQ, sortDir]);
+  const openGroup = id => {
+    startTransition(() => { setGroupId(id); setView("table"); setSortKey(null); setSortDir("desc"); setSignal("all"); setSector(""); setSearchQ(""); });
+    rootRef.current?.scrollTo?.({ top: 0 });
+  };
+  const toggleSort = key => {
+    startTransition(() => {
+      if ((sortKey || g.key) === key) setSortDir(d => (d === "desc" ? "asc" : "desc"));
+      else { setSortKey(key === g.key ? null : key); setSortDir(key === "name" ? "asc" : "desc"); }
+    });
+  };
+  const exportCsv = () => {
+    const head = ["Ticker", "Company", "Sector", "Promoter %", "FII %", "DII %", "Public %", "Promoter 4Q", "FII 4Q", "DII 4Q", "FII+DII 4Q", "Public 4Q", "Signal", "Latest filing"];
+    const esc = s => { const t = s == null ? "" : String(s); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+    const body = tableRows.map(r => [r.ticker, r.name, r.sector, r.ownPromoter, r.ownFii, r.ownDii, r.ownPublic, r.promoterTrend, r.fiiTrend, r.diiTrend, r.combinedFlow, r.publicTrend, (SIG[r.signal] || SIG.Noise).label, r.latestDate]);
+    const blob = new Blob([[head, ...body].map(l => l.map(esc).join(",")).join("\n")], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `ownership ${g.short} ${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
 
-  const commitOwnershipChange = (fn) => startTransition(fn);
+  if (loading && !processed.length) return <OwnSkeleton tk={tk} />;
 
-  // ─── LOADING ─────────────────────────────────────────────────────────────────
-  if (loading) return <HomeLoadingSkeleton T={T} isMobile={isMobile} />;
-
-  // ─── ERROR ───────────────────────────────────────────────────────────────────
-  if (error) return (
-    <div style={{ width: "100%", minHeight: "100%", background: T.bg, display: "flex", alignItems: "center", justifyContent: "center", padding: "40px 24px", boxSizing: "border-box" }}>
-      <div style={{ background: T.surface, border: `1px solid ${isDark ? "rgba(239,68,68,0.3)" : "#fecaca"}`, borderRadius: 14, padding: "24px 32px", textAlign: "center", maxWidth: 440, width: "100%" }}>
-        <div style={{ fontSize: 20, marginBottom: 10 }}>⚠️</div>
-        <div style={{ fontSize: 14, color: "#dc2626", marginBottom: 8, fontWeight: 700 }}>Failed to load ownership data</div>
-        <div style={{ fontSize: 13, color: T.subtext, lineHeight: 1.65, marginBottom: 16 }}>{error}</div>
-        <button onClick={handleRefresh} style={{ padding: "10px 20px", borderRadius: 8, border: `1.5px solid #dc2626`, background: "transparent", color: "#dc2626", fontSize: 13, fontWeight: 600, cursor: "pointer", fontFamily: "inherit" }}>
-          Retry
-        </button>
+  if (error && !processed.length) return (
+    <div className="os"><OwnStyles tk={tk} />
+      <div className="os-wrap" style={{ display: "flex", justifyContent: "center", paddingTop: 80 }}>
+        <div className="os-card" style={{ padding: "32px 36px", textAlign: "center", maxWidth: 460 }}>
+          <div style={{ fontSize: 16, fontWeight: 600 }}>Couldn't load ownership data</div>
+          <div style={{ fontSize: 13, color: "var(--sub)", lineHeight: 1.6, margin: "8px 0 18px" }}>{error}</div>
+          <button className="os-btn" onClick={handleRefresh}>{OIcon.refresh} Try again</button>
+        </div>
       </div>
     </div>
   );
 
-  const shown = tableRows.slice(0, visibleCount);
+  const header = (
+    <div style={{ display: "flex", alignItems: view === "home" ? "flex-end" : "center", justifyContent: "space-between", gap: 18, flexWrap: "wrap", marginBottom: view === "home" ? 22 : 16 }}>
+      <div>
+        <div className="os-eyebrow">FinEdge · Ownership</div>
+        {view === "home" && <h1 className="os-h1">Follow the smart money</h1>}
+        {view === "home" && <p className="os-lede">How promoters, foreign funds and domestic funds have changed their stakes over the last four quarterly filings. Pick a holder group to see the biggest buyers and sellers.</p>}
+      </div>
+      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <span style={{ font: `500 11.5px ${tk.mono}`, color: "var(--mut)" }}>
+          {refreshing ? "updating…" : pulse.latest ? `latest filing ${fmtQuarter(pulse.latest)}` : ""}
+        </span>
+        <button className="os-btn" onClick={handleRefresh} disabled={refreshing || loading} title="Reload ownership data">{OIcon.refresh}{!narrow && " Refresh"}</button>
+      </div>
+    </div>
+  );
 
-  // ─── MAIN RENDER ─────────────────────────────────────────────────────────────
   return (
-    <div style={{ width: "100%", minHeight: "100%", overflowY: "auto", boxSizing: "border-box", fontFamily: "inherit", color: T.text, background: T.bg }}>
-      <div style={{ width: "100%", maxWidth: 1400, margin: "0 auto", padding: isMobile ? "20px 16px 40px" : "32px 32px 48px" }}>
+    <div className="os" ref={rootRef}>
+      <OwnStyles tk={tk} />
+      <div className="os-wrap">
+        {header}
 
         {view === "home" && (
-          <>
-            <div style={{ marginBottom: isMobile ? 24 : 34 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
-                <h1 style={{ margin: 0, fontSize: isMobile ? 21 : 25, fontWeight: 700, letterSpacing: "-0.02em", color: T.text }}>Ownership</h1>
-                {refreshing && <span style={{ fontSize: 10.5, fontWeight: 600, color: T.subtext, ...mono }}>updating…</span>}
-              </div>
-              <p style={{ margin: 0, fontSize: 14, color: T.subtext, lineHeight: 1.6, maxWidth: 560 }}>
-                See where big investors are moving. Pick a group below to see which stocks they've been buying or selling the most. (YoY Change)
-              </p>
-            </div>
-
-            <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "repeat(3,1fr)", gap: isMobile ? 14 : 18 }}>
-              {Object.values(METRICS).map(m => (
-                <MetricCard
-                  key={m.id}
-                  metric={m}
-                  T={T}
-                  isDark={isDark}
-                  isMobile={isMobile}
-                  count={processed.length}
-                  risingCount={metricCounts[m.id]?.rising || 0}
-                  fallingCount={metricCounts[m.id]?.falling || 0}
-                  onSelect={openMetric}
-                />
+          <div className="os-fade">
+            <div className="os-tiles" style={{ marginBottom: 26 }}>
+              {[
+                ["Tracked", processed.length.toLocaleString("en-IN"), "companies with 2+ filings"],
+                ["Institutions buying", pulse.strong.toLocaleString("en-IN"), "FII and DII both adding"],
+                ["Promoter-led", pulse.promo.toLocaleString("en-IN"), "insiders adding, funds flat"],
+                ["Institutions selling", pulse.selling.toLocaleString("en-IN"), "FII and DII both cutting"],
+              ].map(([k, v, s]) => (
+                <div key={k} className="os-tile"><div className="os-k">{k}</div><div className="os-v">{v}</div><div className="os-s">{s}</div></div>
               ))}
             </div>
-          </>
+
+            <div className="os-groups">
+              {GROUP_ORDER.map(id => {
+                const gg = GROUPS[id], st = stats[id];
+                const tot = st.rising + st.falling || 1;
+                return (
+                  <button key={id} className="os-card os-g" onClick={() => openGroup(id)}>
+                    <div style={{ position: "absolute", inset: "0 0 auto 0", height: 3, background: groupColor(tk, id, .85) }} />
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
+                      <div>
+                        <span className="os-badge" style={{ color: groupColor(tk, id), background: groupColor(tk, id, tk.dark ? .14 : .09) }}>{gg.short}</span>
+                        <div style={{ fontSize: 17, fontWeight: 600, letterSpacing: "-.015em", marginTop: 12 }}>{gg.title}</div>
+                        <div style={{ fontSize: 12.5, color: "var(--sub)", marginTop: 3 }}>{gg.sub}</div>
+                      </div>
+                      <span style={{ color: "var(--mut)", marginTop: 4 }}>{OIcon.arrow}</span>
+                    </div>
+
+                    <div>
+                      <div style={{ display: "flex", justifyContent: "space-between", font: `600 12px ${tk.mono}`, marginBottom: 7 }}>
+                        <span style={{ color: "var(--pos)" }}>{st.rising.toLocaleString("en-IN")} adding</span>
+                        <span style={{ color: "var(--neg)" }}>{st.falling.toLocaleString("en-IN")} cutting</span>
+                      </div>
+                      <div style={{ display: "flex", height: 6, borderRadius: 3, overflow: "hidden", background: "var(--line)" }}>
+                        <span style={{ width: `${st.rising / tot * 100}%`, background: "var(--pos)" }} />
+                        <span style={{ flex: 1 }} />
+                        <span style={{ width: `${st.falling / tot * 100}%`, background: "var(--neg)" }} />
+                      </div>
+                    </div>
+
+                    <div style={{ borderTop: "1px solid var(--line)", paddingTop: 12, marginTop: "auto" }}>
+                      <div className="os-k" style={{ marginBottom: 8 }}>Biggest 4-quarter increase</div>
+                      <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr)", gap: 6 }}>
+                        {st.top.map(r => (
+                          <div key={r.ticker} style={{ display: "flex", justifyContent: "space-between", gap: 10, fontSize: 12.5 }}>
+                            <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                              <span style={{ font: `600 12px ${tk.mono}` }}>{r.ticker}</span>
+                              <span style={{ color: "var(--mut)" }}> · {titleCase(r.name)}</span>
+                            </span>
+                            <span style={{ font: `600 12px ${tk.mono}`, color: "var(--pos)", flexShrink: 0 }}>{pctStr(r[gg.key])}%</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+            <p style={{ font: `500 11px ${tk.mono}`, color: "var(--mut)", marginTop: 16, lineHeight: 1.6 }}>
+              Changes are in percentage points of total shares, latest filing vs four quarters earlier. Stocks whose public stake rose more than 5 points (usually fresh issuance) are left out of the rankings.
+            </p>
+          </div>
         )}
 
-        {view === "table" && activeMetric && (
-          <>
-            <button onClick={goHome} style={{
-              display: "inline-flex", alignItems: "center", gap: 6, marginBottom: 18,
-              background: "transparent", border: "none", cursor: "pointer", padding: "6px 0",
-              color: T.subtext, fontSize: 13, fontWeight: 600, fontFamily: "inherit",
-            }}>
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M19 12H5" /><path d="M11 18l-6-6 6-6" />
-              </svg>
-              All groups
-            </button>
-
-            <div style={{ display: "flex", alignItems: "flex-start", gap: 14, marginBottom: 22, flexWrap: "wrap" }}>
-              <div style={{
-                width: 44, height: 44, borderRadius: 12, flexShrink: 0,
-                background: `${activeMetric.color}${isDark ? "1c" : "12"}`, border: `1px solid ${activeMetric.color}30`,
-                display: "flex", alignItems: "center", justifyContent: "center",
-              }}>
-                {activeMetric.icon(activeMetric.color)}
-              </div>
+        {view === "table" && (
+          <div className="os-fade">
+            <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 14, flexWrap: "wrap" }}>
+              <button className="os-btn ghost" onClick={() => setView("home")} aria-label="Back to groups">{OIcon.back}</button>
               <div style={{ flex: 1, minWidth: 200 }}>
-                <h1 style={{ margin: "0 0 4px", fontSize: isMobile ? 18 : 21, fontWeight: 700, letterSpacing: "-0.015em", color: T.text }}>{activeMetric.tableTitle}</h1>
-                <p style={{ margin: 0, fontSize: 13, color: T.subtext, lineHeight: 1.55, maxWidth: 560 }}>{activeMetric.description}</p>
+                <div style={{ font: `600 22px ${tk.sans}`, letterSpacing: "-.025em" }}>{g.title}</div>
+                <div style={{ fontSize: 12.5, color: "var(--sub)", marginTop: 3, lineHeight: 1.5 }}>{g.desc}</div>
               </div>
             </div>
 
-            {/* Search + sort */}
-            <div style={{ display: "flex", gap: 10, marginBottom: 18, flexWrap: "wrap", alignItems: "center" }}>
-              <div style={{ position: "relative", flex: "1 1 260px", minWidth: 200 }}>
-                <svg style={{ position: "absolute", left: 13, top: "50%", transform: "translateY(-50%)", opacity: 0.4, pointerEvents: "none" }} width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={T.text} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
-                </svg>
-                <input
-                  value={searchQ}
-                  onChange={e => setSearchQ(e.target.value)}
-                  placeholder="Search company or ticker…"
-                  style={{ width: "100%", padding: "10px 14px 10px 36px", border: `1.5px solid ${T.border}`, borderRadius: 10, background: T.surface, color: T.text, fontSize: 14, outline: "none", boxSizing: "border-box", fontFamily: "inherit" }}
-                  onFocus={e => e.target.style.borderColor = activeMetric.color}
-                  onBlur={e => e.target.style.borderColor = T.border}
-                />
-              </div>
-              <div style={{ display: "flex", border: `1.5px solid ${T.border}`, borderRadius: 10, overflow: "hidden", flexShrink: 0 }}>
-                <button onClick={() => commitOwnershipChange(() => setSortDir("desc"))} style={{
-                  padding: "9px 14px", fontSize: 13, fontWeight: 600, fontFamily: "inherit", cursor: "pointer", border: "none",
-                  background: sortDir === "desc" ? (isDark ? `${activeMetric.color}28` : `${activeMetric.color}12`) : "transparent",
-                  color: sortDir === "desc" ? activeMetric.color : T.subtext,
-                }}>Rising first</button>
-                <button onClick={() => commitOwnershipChange(() => setSortDir("asc"))} style={{
-                  padding: "9px 14px", fontSize: 13, fontWeight: 600, fontFamily: "inherit", cursor: "pointer", border: "none",
-                  borderLeft: `1.5px solid ${T.border}`,
-                  background: sortDir === "asc" ? (isDark ? `${activeMetric.color}28` : `${activeMetric.color}12`) : "transparent",
-                  color: sortDir === "asc" ? activeMetric.color : T.subtext,
-                }}>Falling first</button>
-              </div>
+            <div className="os-seg" style={{ marginBottom: 14 }} role="tablist">
+              {GROUP_ORDER.map(id => (
+                <button key={id} role="tab" aria-pressed={groupId === id} onClick={() => startTransition(() => { setGroupId(id); setSortKey(null); setSortDir("desc"); })}>
+                  <span style={{ display: "inline-block", width: 7, height: 7, borderRadius: 4, background: groupColor(tk, id), marginRight: 7 }} />{GROUPS[id].title}
+                </button>
+              ))}
             </div>
 
-            <div style={{ fontSize: 12.5, color: T.subtext, marginBottom: 10, ...mono }}>
-              {tableRows.length.toLocaleString()} results{searchQ.trim() ? ` for "${searchQ.trim()}"` : ""}
-            </div>
-
-            {/* Table */}
-            {tableRows.length === 0 ? (
-              <div style={{ textAlign: "center", padding: "70px 20px", color: T.subtext, fontSize: 14 }}>
-                No stocks match your search.
-              </div>
-            ) : (
-              <div style={{ background: T.surface, border: `1px solid ${T.border}`, borderRadius: 16, overflow: "hidden" }}>
-                {!isMobile && (
-                  <div style={{ display: "flex", alignItems: "center", gap: 16, padding: "10px 18px", background: T.tableHead, borderBottom: `1px solid ${T.border}` }}>
-                    <span style={{ width: 26, fontSize: 10.5, fontWeight: 700, color: T.subtext, textTransform: "uppercase", letterSpacing: "0.06em" }}>#</span>
-                    <span style={{ width: 38, flexShrink: 0 }} />
-                    <span style={{ flex: 1, fontSize: 10.5, fontWeight: 700, color: T.subtext, textTransform: "uppercase", letterSpacing: "0.06em" }}>Company</span>
-                    {activeMetric.id === "both" && (
-                      <>
-                        <span style={{ minWidth: 64, textAlign: "right", fontSize: 10.5, fontWeight: 700, color: T.subtext, textTransform: "uppercase", letterSpacing: "0.06em" }}>Foreign</span>
-                        <span style={{ minWidth: 64, textAlign: "right", fontSize: 10.5, fontWeight: 700, color: T.subtext, textTransform: "uppercase", letterSpacing: "0.06em" }}>Domestic</span>
-                      </>
-                    )}
-                    <span style={{ minWidth: 84, textAlign: "right", fontSize: 10.5, fontWeight: 700, color: T.subtext, textTransform: "uppercase", letterSpacing: "0.06em" }}>{activeMetric.id === "both" ? "Combined" : activeMetric.colHeader}</span>
-                  </div>
+            <div className="os-card" style={{ overflow: "visible" }}>
+              <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", padding: "14px 18px" }}>
+                <div style={{ position: "relative", flex: "1 1 240px", maxWidth: 320 }}>
+                  <span style={{ position: "absolute", left: 11, top: 11, color: "var(--mut)", display: "inline-flex" }}>{OIcon.search}</span>
+                  <input className="os-input" value={searchQ} onChange={e => setSearchQ(e.target.value)} placeholder="Search company or ticker" />
+                </div>
+                <div className="os-seg">
+                  <button aria-pressed={!sortKey && sortDir === "desc"} onClick={() => startTransition(() => { setSortKey(null); setSortDir("desc"); })}>Biggest buyers</button>
+                  <button aria-pressed={!sortKey && sortDir === "asc"} onClick={() => startTransition(() => { setSortKey(null); setSortDir("asc"); })}>Biggest sellers</button>
+                </div>
+                <select className="os-select" value={signal} onChange={e => setSignal(e.target.value)} aria-label="Signal">
+                  {SIGNAL_FILTERS.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
+                </select>
+                {sectors.length > 0 && (
+                  <select className="os-select" value={sector} onChange={e => setSector(e.target.value)} aria-label="Sector">
+                    <option value="">All sectors</option>
+                    {sectors.map(s => <option key={s} value={s}>{s}</option>)}
+                  </select>
                 )}
-                <div style={{ padding: isMobile ? "0 4px" : 0 }}>
-                  {shown.map((stock, i) => (
-                    <MetricTableRow
-                      key={stock.ticker}
-                      stock={stock}
-                      metric={activeMetric}
-                      rank={i + 1}
-                      T={T}
-                      isDark={isDark}
-                      isMobile={isMobile}
-                      onSelect={setSelected}
-                    />
+                <span style={{ flex: 1 }} />
+                <span style={{ font: `500 12px ${tk.mono}`, color: "var(--mut)" }}>{tableRows.length.toLocaleString("en-IN")} stocks</span>
+                <button className="os-btn" onClick={exportCsv} disabled={!tableRows.length}>{OIcon.download}{!narrow && " CSV"}</button>
+              </div>
+
+              {tableRows.length === 0 ? (
+                <div style={{ padding: "56px 20px", textAlign: "center", borderTop: "1px solid var(--bd)" }}>
+                  <div style={{ fontSize: 15, fontWeight: 600 }}>No stocks match</div>
+                  <div style={{ fontSize: 13, color: "var(--sub)", marginTop: 6 }}>Try clearing the search, signal or sector filter.</div>
+                </div>
+              ) : narrow ? (
+                <div style={{ borderTop: "1px solid var(--bd)" }}>
+                  {shown.map((r, i) => (
+                    <button key={r.ticker} onClick={() => setSelected(r)} style={{ display: "flex", width: "100%", alignItems: "center", gap: 12, padding: "13px 16px", border: 0, borderBottom: "1px solid var(--line)", background: "transparent", color: "inherit", textAlign: "left", cursor: "pointer", font: "inherit" }}>
+                      <span style={{ font: `500 11px ${tk.mono}`, color: "var(--mut)", width: 22 }}>{(safePage - 1) * PER_PAGE + i + 1}</span>
+                      <span style={{ flex: 1, minWidth: 0 }}>
+                        <span style={{ display: "block", font: `600 13px ${tk.mono}` }}>{r.ticker}</span>
+                        <span style={{ display: "block", fontSize: 12, color: "var(--sub)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{titleCase(r.name)}</span>
+                      </span>
+                      <span style={{ textAlign: "right" }}>
+                        <span style={{ display: "block", font: `600 14px ${tk.mono}`, color: (r[g.key] ?? 0) > 0 ? "var(--pos)" : (r[g.key] ?? 0) < 0 ? "var(--neg)" : "var(--mut)" }}>{pctStr(r[g.key])}%</span>
+                        <span style={{ display: "block", font: `500 10.5px ${tk.mono}`, color: "var(--mut)" }}>4Q change</span>
+                      </span>
+                    </button>
                   ))}
                 </div>
-              </div>
-            )}
+              ) : (
+                <div className="os-tbl-wrap">
+                  <table className="os-tbl">
+                    <thead>
+                      <tr>
+                        <th className="l stick" style={{ width: 52, paddingLeft: 18 }}>#</th>
+                        <th className={`l stick sort${activeSort === "name" ? " on" : ""}`} style={{ left: 52, minWidth: 250, boxShadow: "1px 0 0 var(--bd)" }} onClick={() => toggleSort("name")}>Company</th>
+                        {[["ownPromoter", "Promoter"], ["ownFii", "FII"], ["ownDii", "DII"], ["ownPublic", "Public"]].map(([k, l]) => (
+                          <th key={k} className={`sort${activeSort === k ? " on" : ""}`} onClick={() => toggleSort(k)}>{l} %{activeSort === k ? (sortDir === "desc" ? " ↓" : " ↑") : ""}</th>
+                        ))}
+                        {g.qoq && <th className={`sort${activeSort === g.qoq ? " on" : ""}`} onClick={() => toggleSort(g.qoq)}>{g.short} Δ QoQ{activeSort === g.qoq ? (sortDir === "desc" ? " ↓" : " ↑") : ""}</th>}
+                        {g.id === "both" && <>
+                          <th className={`sort${activeSort === "fiiTrend" ? " on" : ""}`} onClick={() => toggleSort("fiiTrend")}>FII 4Q</th>
+                          <th className={`sort${activeSort === "diiTrend" ? " on" : ""}`} onClick={() => toggleSort("diiTrend")}>DII 4Q</th>
+                        </>}
+                        <th className={`sort${activeSort === g.key ? " on" : ""}`} onClick={() => toggleSort(g.key)} style={{ minWidth: 170 }}>{g.short} Δ 4Q{activeSort === g.key ? (sortDir === "desc" ? " ↓" : " ↑") : ""}</th>
+                        <th style={{ cursor: "default" }}>Trend</th>
+                        <th className="l" style={{ cursor: "default" }}>Signal</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {shown.map((r, i) => {
+                        const on = k => (activeSort === k ? "on" : "");
+                        const signed = v => ({ color: v > 0.004 ? "var(--pos)" : v < -0.004 ? "var(--neg)" : "var(--mut)" });
+                        return (
+                          <tr key={r.ticker} className="row" onClick={() => setSelected(r)}>
+                            <td className="l stick" style={{ paddingLeft: 18, color: "var(--mut)", fontSize: 12 }}>{(safePage - 1) * PER_PAGE + i + 1}</td>
+                            <td className={`l stick ${on("name")}`} style={{ left: 52, boxShadow: "1px 0 0 var(--bd)", fontFamily: tk.sans, maxWidth: 320 }}>
+                              <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
+                                <span style={{ font: `600 13px ${tk.mono}` }}>{r.ticker}</span>
+                                <span style={{ fontSize: 12, color: "var(--sub)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 290 }}>
+                                  {titleCase(r.name)}{r.sector ? <span style={{ color: "var(--mut)" }}> · {r.sector}</span> : null}
+                                </span>
+                              </div>
+                            </td>
+                            <td className={on("ownPromoter")}>{Number(r.ownPromoter).toFixed(2)}</td>
+                            <td className={on("ownFii")}>{Number(r.ownFii).toFixed(2)}</td>
+                            <td className={on("ownDii")}>{Number(r.ownDii).toFixed(2)}</td>
+                            <td className={on("ownPublic")}>{Number(r.ownPublic).toFixed(2)}</td>
+                            {g.qoq && <td className={on(g.qoq)} style={signed(r[g.qoq])}>{pctStr(r[g.qoq])}</td>}
+                            {g.id === "both" && <>
+                              <td className={on("fiiTrend")} style={signed(r.fiiTrend)}>{pctStr(r.fiiTrend)}</td>
+                              <td className={on("diiTrend")} style={signed(r.diiTrend)}>{pctStr(r.diiTrend)}</td>
+                            </>}
+                            <td className={on(g.key)}><ChangeBar v={r[g.key]} max={maxAbs} tk={tk} /></td>
+                            <td><Spark values={(r.last4 || []).map(g.series)} tk={tk} /></td>
+                            <td className="l" style={{ fontFamily: tk.sans }}><SignalTag signal={r.signal} tk={tk} /></td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
 
-            {tableRows.length > visibleCount && (
-              <div style={{ textAlign: "center", paddingTop: 20 }}>
-                <button onClick={() => setVisibleCount(c => c + SHOW_MORE_STEP)} style={{
-                  padding: "11px 30px", borderRadius: 10, border: `1.5px solid ${T.border}`, background: "transparent",
-                  color: T.text, cursor: "pointer", fontSize: 14, fontWeight: 500, fontFamily: "inherit", transition: "background .15s",
-                }}
-                  onMouseEnter={e => e.currentTarget.style.background = T.surface}
-                  onMouseLeave={e => e.currentTarget.style.background = "transparent"}
-                >
-                  Show more +{SHOW_MORE_STEP}
-                </button>
-              </div>
-            )}
-          </>
+              {tableRows.length > 0 && (
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, padding: "12px 18px", borderTop: "1px solid var(--bd)", flexWrap: "wrap" }}>
+                  <span style={{ font: `500 12px ${tk.mono}`, color: "var(--mut)" }}>
+                    {((safePage - 1) * PER_PAGE + 1).toLocaleString("en-IN")}–{Math.min(safePage * PER_PAGE, tableRows.length).toLocaleString("en-IN")} of {tableRows.length.toLocaleString("en-IN")}
+                  </span>
+                  <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
+                    <button className="os-pg" disabled={safePage === 1} onClick={() => setPage(safePage - 1)} aria-label="Previous page">‹</button>
+                    {Array.from({ length: pages }, (_, i) => i + 1)
+                      .filter(p => p === 1 || p === pages || Math.abs(p - safePage) <= 1)
+                      .reduce((acc, p) => { if (acc.length && p - acc[acc.length - 1] > 1) acc.push("…"); acc.push(p); return acc; }, [])
+                      .map((p, i) => p === "…" ? <span key={"e" + i} style={{ color: "var(--mut)", padding: "0 4px" }}>…</span>
+                        : <button key={p} className="os-pg" aria-current={p === safePage ? "page" : undefined} onClick={() => setPage(p)}>{p}</button>)}
+                    <button className="os-pg" disabled={safePage === pages} onClick={() => setPage(safePage + 1)} aria-label="Next page">›</button>
+                  </div>
+                </div>
+              )}
+            </div>
+            <p style={{ font: `500 11px ${tk.mono}`, color: "var(--mut)", marginTop: 12, lineHeight: 1.6 }}>
+              Holdings in % of total shares. Δ figures are percentage-point changes. Click a row for the full filing history.
+            </p>
+          </div>
         )}
       </div>
 
-      {/* DRILLDOWN MODAL */}
-      {selected && <DrilldownModal stock={selected} T={T} onClose={() => setSelected(null)} />}
+      {selected && <Drilldown stock={selected} tk={tk} narrow={narrow} openTicker={openTicker} onClose={() => setSelected(null)} />}
     </div>
   );
+}
+
+// Kick off the background load as soon as the module is evaluated — placed last so every
+// constant and helper above is initialised first (see note near prefetchOwnershipData).
+if (typeof window !== "undefined") {
+  prefetchOwnershipData();
 }
