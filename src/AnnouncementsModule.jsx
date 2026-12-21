@@ -1,317 +1,241 @@
-import { useState, useEffect, useCallback, useRef, useMemo, memo } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo, useContext, memo } from "react";
+import { OpenTickerContext, openTickerFromEvent } from "./StockDashboard";
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY;
 const ANNOUNCEMENTS_SELECT = "seq_id,symbol,company_name,category,announcement_text,announcement_datetime,attachment_url,industry,tags,priority";
 
+// ═════════════════════════════════════════════════════════════════════════════
+//  Theme tokens (same scheme as the Screener and Ownership modules)
+// ═════════════════════════════════════════════════════════════════════════════
 
-function groupByDate(items) {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const yesterday = new Date(today);
-    yesterday.setDate(yesterday.getDate() - 1);
+function isDarkBg(hex) {
+    const h = String(hex || "").replace("#", "");
+    if (h.length < 6) return false;
+    const [r, g, b] = [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16));
+    return (0.299 * r + 0.587 * g + 0.114 * b) < 128;
+}
 
-    const groups = {};
-    items.forEach((item) => {
+function makeTokens(T) {
+    const dark = isDarkBg(T?.bg);
+    return {
+        dark,
+        bg: T?.bg || (dark ? "#060d1a" : "#f2f2f0"),
+        card: T?.card || T?.surface || (dark ? "#0f1a2b" : "#ffffff"),
+        border: T?.border || (dark ? "#1e293b" : "#e3e1da"),
+        borderStrong: T?.borderStrong || (dark ? "#2d3f55" : "#c7c3b6"),
+        text: T?.text || (dark ? "#e2eaf4" : "#12161f"),
+        sub: T?.subtext || (dark ? "#9aa8bf" : "#5c6270"),
+        muted: T?.muted || (dark ? "#7d93ab" : "#6b6d66"),
+        accent: dark ? "#7aa2f7" : (T?.accent || "#1e3a63"),
+        accentInk: dark ? "#0b1120" : "#ffffff",
+        pos: T?.posText || T?.pos || (dark ? "#34d399" : "#0d7a5f"),
+        neg: T?.negText || T?.neg || (dark ? "#fb7185" : "#b0273e"),
+        amber: T?.amber || (dark ? "#f59e0b" : "#b4650a"),
+        mono: "'IBM Plex Mono', ui-monospace, monospace",
+        sans: "'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+    };
+}
+
+const hueColor = (tk, hue, a = 1) => (hue == null
+    ? (tk.dark ? `rgba(154,168,191,${a})` : `rgba(92,98,112,${a})`)
+    : `hsla(${hue}, ${tk.dark ? 70 : 58}%, ${tk.dark ? 68 : 40}%, ${a})`);
+
+// ─── Icons ───────────────────────────────────────────────────────────────────
+const sv = (d, size = 16, w = 2) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={w} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{d}</svg>
+);
+const IC = {
+    search: sv(<><circle cx="11" cy="11" r="7.5" /><line x1="20.5" y1="20.5" x2="16.4" y2="16.4" /></>, 16, 2.2),
+    x: sv(<><line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" /></>, 12, 2.6),
+    clock: sv(<><circle cx="12" cy="12" r="9" /><polyline points="12 7 12 12 15.5 14" /></>, 14),
+    pdf: sv(<><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="9" y1="15" x2="15" y2="15" /></>, 14),
+    ext: sv(<><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /><polyline points="15 3 21 3 21 9" /><line x1="10" y1="14" x2="21" y2="3" /></>, 13),
+    chev: sv(<polyline points="6 9 12 15 18 9" />, 15),
+    arrow: sv(<><line x1="5" y1="12" x2="19" y2="12" /><polyline points="13 6 19 12 13 18" /></>, 13),
+    plus: sv(<><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></>, 13, 2.4),
+    edit: sv(<><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" /></>, 11),
+    refresh: sv(<><path d="M21 12a9 9 0 1 1-3-6.7" /><polyline points="21 3 21 9 15 9" /></>, 14),
+    filter: sv(<path d="M3 4h18l-7 8.5V19l-4 2v-8.5z" />, 13),
+    // kind icons
+    chart: sv(<><path d="M3 3v18h18" /><path d="M7 15l4-4 3 3 5-6" /></>),
+    users: sv(<><path d="M17 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2" /><circle cx="10" cy="7" r="4" /><path d="M21 21v-2a4 4 0 0 0-3-3.9" /></>),
+    coin: sv(<><circle cx="12" cy="12" r="9" /><path d="M9 8h6M9 12h6M12 12c2.5 0 3 4-1 4" /></>),
+    brief: sv(<><rect x="3" y="7" width="18" height="13" rx="2" /><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2" /></>),
+    merge: sv(<><circle cx="6" cy="6" r="2.5" /><circle cx="6" cy="18" r="2.5" /><circle cx="18" cy="12" r="2.5" /><path d="M6 8.5v7M8.3 7l7.4 4M8.3 17l7.4-4" /></>),
+    user: sv(<><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></>),
+    mic: sv(<><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v4" /></>),
+    lock: sv(<><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></>),
+    layers: sv(<><polygon points="12 2 2 7 12 12 22 7 12 2" /><polyline points="2 17 12 22 22 17" /><polyline points="2 12 12 17 22 12" /></>),
+    doc: sv(<><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="8" y1="13" x2="16" y2="13" /><line x1="8" y1="17" x2="13" y2="17" /></>),
+};
+
+// ─── Filing kinds — derived from category text, then the AI tags ─────────────
+const KINDS = [
+    { id: "results", label: "Results", hue: 158, icon: "chart", re: /financial result|quarterly result|annual result|audited|unaudited|\bresults?\b/i },
+    { id: "deal", label: "M&A", hue: 22, icon: "merge", re: /acqui|merger|amalgamat|demerger|scheme of arrangement|takeover|divest/i },
+    { id: "order", label: "Orders", hue: 266, icon: "brief", re: /\border|contract|award|bagg|letter of (intent|award)/i },
+    { id: "dividend", label: "Dividend", hue: 40, icon: "coin", re: /dividend|record date|book closure/i },
+    { id: "capital", label: "Capital", hue: 196, icon: "layers", re: /allotment|preferential|\bqip\b|rights issue|buy-?back|warrant|esop|esos|split|bonus|fund rais/i },
+    { id: "people", label: "Management", hue: 330, icon: "user", re: /resign|appoint|cessation|re-?designat|director|\bceo\b|\bcfo\b|auditor|key managerial|company secretary/i },
+    { id: "investor", label: "Investor meet", hue: 214, icon: "mic", re: /investor|analyst|conference call|earnings call|con-?call|presentation|transcript/i },
+    { id: "board", label: "Board meeting", hue: 238, icon: "users", re: /board meeting|outcome of board|meeting of the board/i },
+    { id: "window", label: "Trading window", hue: 0, icon: "lock", re: /trading window|insider|\bsast\b|pledge|encumbr/i },
+];
+const OTHER_KIND = { id: "other", label: "Other filings", hue: null, icon: "doc" };
+const TAG_TO_KIND = { "M&A": "deal", ORDER_FLOW: "order", MANAGEMENT_CHANGE: "people", INVESTOR_ACTIVITY: "investor", BOARD_MEETING: "board", INSIDER_WINDOW: "window" };
+const KIND_BY_ID = Object.fromEntries([...KINDS, OTHER_KIND].map(k => [k.id, k]));
+
+const TAG_META = {
+    "M&A": { label: "M&A", hue: 22 },
+    BOARD_MEETING: { label: "Board meeting", hue: 238 },
+    MANAGEMENT_CHANGE: { label: "Management", hue: 330 },
+    INVESTOR_ACTIVITY: { label: "Investor activity", hue: 214 },
+    ORDER_FLOW: { label: "Order flow", hue: 266 },
+    INSIDER_WINDOW: { label: "Trading window", hue: 0 },
+    GENERAL_UPDATE: { label: "Update", hue: null },
+};
+
+function parseTags(raw) {
+    try {
+        const t = typeof raw === "string" ? JSON.parse(raw) : (raw || []);
+        return Array.isArray(t) ? t.filter(x => typeof x === "string" && x !== "OTHER") : [];
+    } catch { return []; }
+}
+
+function kindOf(item) {
+    const cat = item.category || "";
+    for (const k of KINDS) if (k.re.test(cat)) return k;
+    for (const t of parseTags(item.tags)) if (TAG_TO_KIND[t]) return KIND_BY_ID[TAG_TO_KIND[t]];
+    const head = String(item.announcement_text || "").slice(0, 220);
+    for (const k of KINDS) if (k.re.test(head)) return k;
+    return OTHER_KIND;
+}
+
+const titleCase = s => {
+    const t = String(s || "").trim();
+    if (!t || /[a-z]/.test(t)) return t;
+    return t.toLowerCase().replace(/(^|[\s(/&.-])([a-z])/g, (_, p, c) => p + c.toUpperCase())
+        .replace(/\b(Ltd|Pvt|Llp)\b/g, m => m)
+        .replace(/\b(Ii|Iii|Iv)\b/g, m => m.toUpperCase());
+};
+
+function dayKey(d) { return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`; }
+
+function groupByDay(items) {
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const yest = new Date(today); yest.setDate(yest.getDate() - 1);
+    const out = [];
+    const idx = new Map();
+    for (const item of items) {
         const d = new Date(item.announcement_datetime);
-        d.setHours(0, 0, 0, 0);
-        let label;
-        if (d.getTime() === today.getTime()) label = "Today";
-        else if (d.getTime() === yesterday.getTime()) label = "Yesterday";
-        else {
-            label = d.toLocaleDateString("en-IN", {
-                day: "numeric",
-                month: "long",
-                year: "numeric",
-            });
+        if (Number.isNaN(d.getTime())) continue;
+        const k = dayKey(d);
+        if (!idx.has(k)) {
+            const d0 = new Date(d); d0.setHours(0, 0, 0, 0);
+            const label = d0.getTime() === today.getTime() ? "Today"
+                : d0.getTime() === yest.getTime() ? "Yesterday"
+                    : d0.toLocaleDateString("en-IN", { weekday: "long" });
+            const sub = d0.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+            idx.set(k, out.length);
+            out.push({ key: k, label, sub, isToday: label === "Today", items: [] });
         }
-        if (!groups[label]) groups[label] = [];
-        groups[label].push(item);
-    });
-    return groups;
+        out[idx.get(k)].items.push(item);
+    }
+    return out;
 }
 
 function formatTime(dt) {
     if (!dt) return "";
     const d = new Date(dt);
-    return d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true });
+    if (Number.isNaN(d.getTime())) return "";
+    return d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true }).toUpperCase();
 }
 
-// Tag pill colours
-const TAG_COLORS = {
-    "M&A":               { bg: "#fef3c7", color: "#92400e" },
-    BOARD_MEETING:       { bg: "#dbeafe", color: "#1e40af" },
-    MANAGEMENT_CHANGE:   { bg: "#fce7f3", color: "#9d174d" },
-    INVESTOR_ACTIVITY:   { bg: "#d1fae5", color: "#065f46" },
-    ORDER_FLOW:          { bg: "#ede9fe", color: "#5b21b6" },
-    INSIDER_WINDOW:      { bg: "#fee2e2", color: "#991b1b" },
-    GENERAL_UPDATE:      { bg: "#f1f5f9", color: "#475569" },
-    OTHER:               { bg: "#f1f5f9", color: "#64748b" },
-};
-
-function TagPill({ tag, darkMode }) {
-    const style = TAG_COLORS[tag] || TAG_COLORS.OTHER;
-    return (
-        <span style={{
-            fontSize: 11,
-            fontWeight: 600,
-            letterSpacing: "0.07em",
-            padding: "3px 10px",
-            borderRadius: 99,
-            background: darkMode ? "rgba(255,255,255,0.08)" : style.bg,
-            color: darkMode ? "rgba(255,255,255,0.6)" : style.color,
-            whiteSpace: "nowrap",
-            textTransform: "uppercase",
-        }}>
-            {tag.replace(/_/g, " ")}
-        </span>
-    );
+function agoText(dt, now) {
+    const ms = now - new Date(dt).getTime();
+    if (!(ms >= 0)) return "";
+    const m = Math.floor(ms / 60000);
+    if (m < 1) return "just now";
+    if (m < 60) return `${m}m ago`;
+    const h = Math.floor(m / 60);
+    if (h < 24) return `${h}h ago`;
+    return "";
 }
 
-// ─── Add / Edit Filter Modal ─────────────────────────────────────────────────
+// ─── Saved-filter modal ──────────────────────────────────────────────────────
 
 const EXAMPLE_QUERIES = [
-    "Mergers and de-mergers",
-    "Capacity expansions",
-    "Resignations",
-    "Warnings",
-    "Approvals and awards",
-    "Concalls or presentations",
-    "Electric vehicle",
-    "Dividend",
-    "QIP",
-    "Buyback",
+    "Mergers and de-mergers", "Capacity expansions", "Resignations", "Warnings",
+    "Approvals and awards", "Concalls or presentations", "Electric vehicle",
+    "Dividend", "QIP", "Buyback",
 ];
 
-function FilterModal({ existing, onSave, onClose, T }) {
+function FilterModal({ existing, onSave, onClose }) {
     const [query, setQuery] = useState(existing || "");
     const inputRef = useRef(null);
-
     useEffect(() => { inputRef.current?.focus(); }, []);
-
+    useEffect(() => {
+        const onKey = e => { if (e.key === "Escape") onClose(); };
+        window.addEventListener("keydown", onKey);
+        return () => window.removeEventListener("keydown", onKey);
+    }, [onClose]);
+    const ok = !!query.trim();
     return (
-        <div style={{
-            position: "fixed", inset: 0, zIndex: 9999,
-            background: "rgba(0,0,0,0.45)", display: "flex",
-            alignItems: "center", justifyContent: "center",
-        }}
-            onClick={onClose}
-        >
-            <div
-                onClick={(e) => e.stopPropagation()}
-                style={{
-                    background: T.surface,
-                    border: `1px solid ${T.border}`,
-                    borderRadius: 14,
-                    padding: "36px 40px 32px",
-                    width: "min(580px, 94vw)",
-                    boxShadow: "0 20px 60px rgba(0,0,0,0.25)",
-                }}
-            >
-                <h2 style={{ margin: "0 0 8px", fontSize: 24, fontWeight: 700, color: T.text, letterSpacing: "-0.02em" }}>
-                    {existing ? "Edit filter" : "Add new search filter"}
-                </h2>
-                <p style={{ margin: "0 0 28px", fontSize: 15, color: T.subtext, lineHeight: 1.6 }}>
-                    Create a filter for tracking latest announcements.
-                </p>
+        <div className="an-ovl" onClick={onClose}>
+            <div className="an-modal" role="dialog" aria-modal="true" aria-labelledby="an-modal-title" onClick={e => e.stopPropagation()}>
+                <div className="an-modal-head">
+                    <div>
+                        <div className="an-eyebrow">Saved filter</div>
+                        <h2 id="an-modal-title" className="an-modal-title">{existing ? "Edit filter" : "Track a topic"}</h2>
+                        <p className="an-modal-sub">Save a query as a tab. New filings that match show up whenever you open it.</p>
+                    </div>
+                    <button type="button" className="an-icobtn" aria-label="Close" onClick={onClose}>{IC.x}</button>
+                </div>
 
-                <label style={{ fontSize: 14, fontWeight: 600, color: T.text, display: "block", marginBottom: 10, letterSpacing: "-0.01em" }}>
-                    Query
-                </label>
-                <input
-                    ref={inputRef}
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === "Enter" && query.trim()) onSave(query.trim()); }}
-                    placeholder="e.g. merger OR acquisition"
-                    style={{
-                        width: "100%", padding: "13px 16px", borderRadius: 10,
-                        border: `1.5px solid ${T.border}`, background: T.bg,
-                        color: T.text, fontSize: 15, boxSizing: "border-box",
-                        outline: "none",
-                        transition: "border-color .15s",
-                    }}
-                    onFocus={(e) => e.target.style.borderColor = "#6366f1"}
-                    onBlur={(e) => e.target.style.borderColor = T.border}
-                />
+                <label className="an-label" htmlFor="an-filter-q">Query</label>
+                <div className="an-sbox an-sbox-modal">
+                    <span className="an-sico">{IC.filter}</span>
+                    <input
+                        id="an-filter-q" ref={inputRef} value={query}
+                        onChange={e => setQuery(e.target.value)}
+                        onKeyDown={e => { if (e.key === "Enter" && ok) onSave(query.trim()); }}
+                        placeholder="e.g. merger OR acquisition"
+                        className="an-input" autoComplete="off" spellCheck={false}
+                    />
+                </div>
 
-                <button
-                    onClick={() => query.trim() && onSave(query.trim())}
-                    style={{
-                        marginTop: 16, padding: "13px 26px", borderRadius: 10,
-                        background: "#5b5bd6", color: "#fff",
-                        border: "none", cursor: "pointer", fontWeight: 600,
-                        fontSize: 14, display: "flex", alignItems: "center", gap: 6,
-                        opacity: query.trim() ? 1 : 0.5,
-                        letterSpacing: "0.04em",
-                    }}
-                >
-                    SHOW RESULTS ›
-                </button>
-
-                <hr style={{ margin: "28px 0", border: "none", borderTop: `1px solid ${T.border}` }} />
-
-                <p style={{ fontSize: 14, fontWeight: 600, color: T.text, marginBottom: 14, letterSpacing: "-0.01em" }}>Examples</p>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 24 }}>
-                    {EXAMPLE_QUERIES.map((eq) => (
-                        <button key={eq}
-                            onClick={() => setQuery(eq)}
-                            style={{
-                                padding: "7px 15px", borderRadius: 8, fontSize: 13,
-                                border: `1px solid ${T.border}`, background: "transparent",
-                                color: T.text, cursor: "pointer",
-                                transition: "background .12s",
-                            }}
-                            onMouseEnter={(e) => e.currentTarget.style.background = T.hover || "rgba(0,0,0,0.05)"}
-                            onMouseLeave={(e) => e.currentTarget.style.background = "transparent"}
-                        >
-                            {eq}
-                        </button>
+                <div className="an-label" style={{ marginTop: 18 }}>Examples</div>
+                <div className="an-chips">
+                    {EXAMPLE_QUERIES.map(eq => (
+                        <button key={eq} type="button" className={`an-pill${query === eq ? " on" : ""}`} onClick={() => setQuery(eq)}>{eq}</button>
                     ))}
                 </div>
 
-                <p style={{ fontSize: 14, fontWeight: 600, color: T.text, marginBottom: 10 }}>Query language</p>
-                <ul style={{ margin: 0, padding: "0 0 0 18px", display: "flex", flexDirection: "column", gap: 8 }}>
-                    {[
-                        <>Results include derived words. Searching for <code>warning</code> will include <code>warned</code>.</>,
-                        <>Results include partial words. Searching for <code>flag</code> will include <code>flagship</code>.</>,
-                        <>Use double quotes for specific phrases: <code>"scheme of arrangement"</code>.</>,
-                        <>Use <code>OR</code> to search for any of multiple terms.</>,
-                        <>Prefix with <code>-</code> to exclude: <code>financial results -book -closer</code></>,
-                    ].map((text, i) => (
-                        <li key={i} style={{ fontSize: 13.5, color: T.subtext, lineHeight: 1.6 }}>
-                            {text}
-                        </li>
-                    ))}
-                </ul>
+                <div className="an-help">
+                    <div className="an-label" style={{ marginBottom: 8 }}>Query language</div>
+                    <div className="an-help-grid">
+                        <code>"scheme of arrangement"</code><span>Exact phrase</span>
+                        <code>order OR contract</code><span>Any of the terms</span>
+                        <code>results -book -closer</code><span>Exclude words with a minus</span>
+                        <code>flag</code><span>Partial words match too (flagship)</span>
+                    </div>
+                </div>
+
+                <div className="an-modal-foot">
+                    <button type="button" className="an-btn" onClick={onClose}>Cancel</button>
+                    <button type="button" className="an-btn pri" disabled={!ok} onClick={() => ok && onSave(query.trim())}>
+                        {existing ? "Save changes" : "Save & show results"} {IC.arrow}
+                    </button>
+                </div>
             </div>
         </div>
     );
 }
 
-
-const AnnouncementCard = memo(function AnnouncementCard({ item, T, darkMode, termRe, markStyle }) {
-    const companyLabel = item.company_name
-        ? (item.company_name.length > 40 ? item.company_name.slice(0, 40) + "…" : item.company_name)
-        : item.symbol;
-    const snippet = useMemo(() => snippetFor(item.announcement_text, termRe), [item.announcement_text, termRe]);
-    const tags = useMemo(() => {
-        try {
-            return typeof item.tags === "string" ? JSON.parse(item.tags) : (item.tags || []);
-        } catch { return []; }
-    }, [item.tags]);
-
-    return (
-        <div style={{
-            display: "flex", gap: 18, padding: "18px 20px",
-            background: T.surface,
-            border: `1px solid ${T.border}`,
-            borderRadius: 14, alignItems: "flex-start",
-            transition: "box-shadow .2s, border-color .2s",
-            // Skip layout/paint work for cards scrolled out of view — the
-            // browser treats them as roughly this size until they're near
-            // the viewport, then renders them for real. Keeps long lists
-            // cheap without needing a windowing library.
-            contentVisibility: "auto",
-            containIntrinsicSize: "0 96px",
-        }}
-            onMouseEnter={(e) => {
-                e.currentTarget.style.boxShadow = darkMode ? "0 4px 24px rgba(0,0,0,0.45)" : "0 4px 20px rgba(0,0,0,0.09)";
-                e.currentTarget.style.borderColor = darkMode ? "rgba(99,102,241,0.4)" : "#c7d2fe";
-            }}
-            onMouseLeave={(e) => {
-                e.currentTarget.style.boxShadow = "none";
-                e.currentTarget.style.borderColor = T.border;
-            }}
-        >
-            {/* Icon / Avatar */}
-            <div style={{
-                width: 42, height: 42, borderRadius: 10, flexShrink: 0,
-                background: darkMode ? "rgba(99,102,241,0.18)" : "#eef2ff",
-                display: "flex", alignItems: "center", justifyContent: "center",
-                border: `1px solid ${darkMode ? "rgba(99,102,241,0.3)" : "#c7d2fe"}`,
-            }}>
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={darkMode ? "#818cf8" : "#6366f1"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                    <polyline points="14 2 14 8 20 8" />
-                    <line x1="16" y1="13" x2="8" y2="13" />
-                    <line x1="16" y1="17" x2="8" y2="17" />
-                    <polyline points="10 9 9 9 8 9" />
-                </svg>
-            </div>
-
-            {/* Content */}
-            <div style={{ flex: 1, minWidth: 0 }}>
-                {/* Company + time row */}
-                <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 5, flexWrap: "wrap" }}>
-                    <span style={{ fontSize: 15, fontWeight: 700, color: T.text, letterSpacing: "-0.01em" }}>
-                        <Highlight text={companyLabel} re={termRe} markStyle={markStyle} />
-                    </span>
-                    <span style={{
-                        fontSize: 12, fontWeight: 600, color: "#6366f1",
-                        background: darkMode ? "rgba(99,102,241,0.15)" : "#eef2ff",
-                        padding: "2px 8px", borderRadius: 5,
-                        letterSpacing: "0.02em",
-                    }}>
-                        <Highlight text={item.symbol} re={termRe} markStyle={markStyle} />
-                    </span>
-                    {item.industry && (
-                        <span style={{ fontSize: 13, color: T.subtext }}>· {item.industry}</span>
-                    )}
-                    <span style={{ fontSize: 13, color: T.subtext, marginLeft: "auto", whiteSpace: "nowrap" }}>
-                        {formatTime(item.announcement_datetime)}
-                    </span>
-                </div>
-
-                {/* Category / title link */}
-                <a
-                    href={item.attachment_url || undefined}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    style={{
-                        fontSize: 15, fontWeight: 500,
-                        color: "#5b5bd6",
-                        textDecoration: "none",
-                        display: "inline-flex", alignItems: "center", gap: 5,
-                        lineHeight: 1.5,
-                    }}
-                    onMouseEnter={(e) => e.currentTarget.style.textDecoration = "underline"}
-                    onMouseLeave={(e) => e.currentTarget.style.textDecoration = "none"}
-                >
-                    <Highlight text={item.category} re={termRe} markStyle={markStyle} />
-                    {item.attachment_url && (
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, opacity: 0.7 }}>
-                            <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
-                        </svg>
-                    )}
-                </a>
-
-                {/* Announcement text summary */}
-                {item.announcement_text && (
-                    <p style={{
-                        margin: "6px 0 0", fontSize: 13.5, color: T.subtext,
-                        lineHeight: 1.65,
-                        display: "-webkit-box",
-                        WebkitLineClamp: 2,
-                        WebkitBoxOrient: "vertical",
-                        overflow: "hidden",
-                    }}>
-                        <Highlight text={snippet} re={termRe} markStyle={markStyle} />
-                    </p>
-                )}
-
-                {/* Tags */}
-                {tags.filter(t => t !== "OTHER").length > 0 && (
-                    <div style={{ display: "flex", gap: 6, marginTop: 10, flexWrap: "wrap" }}>
-                        {tags.filter(t => t !== "OTHER").map((tag) => (
-                            <TagPill key={tag} tag={tag} darkMode={darkMode} />
-                        ))}
-                    </div>
-                )}
-            </div>
-        </div>
-    );
-});
+// ═════════════════════════════════════════════════════════════════════════════
+//  Data layer (unchanged)
+// ═════════════════════════════════════════════════════════════════════════════
 
 // ─── Main Module ─────────────────────────────────────────────────────────────
 
@@ -677,126 +601,481 @@ function snippetFor(text, re) {
     return "…" + text.slice(start, start + 260).trimStart();
 }
 
-// ─── Loading / error / empty states ──────────────────────────────────────────
+// ═════════════════════════════════════════════════════════════════════════════
+//  UI
+// ═════════════════════════════════════════════════════════════════════════════
 
-function SkeletonCards({ T, darkMode, count = 5 }) {
-    const base = darkMode ? "rgba(255,255,255,0.06)" : "rgba(15,23,42,0.06)";
-    const shine = darkMode ? "rgba(255,255,255,0.12)" : "rgba(15,23,42,0.11)";
-    const bar = (w, h = 12, extra = {}) => (
-        <div style={{
-            width: w, height: h, borderRadius: 6,
-            background: `linear-gradient(90deg, ${base} 25%, ${shine} 50%, ${base} 75%)`,
-            backgroundSize: "200% 100%", animation: "te-shimmer 1.4s ease-in-out infinite", ...extra,
-        }} />
-    );
+function AnnStyles({ tk }) {
+    const css = `
+.an{--bg:${tk.bg};--card:${tk.card};--bd:${tk.border};--bd2:${tk.borderStrong};--tx:${tk.text};--sub:${tk.sub};--mut:${tk.muted};
+  --ac:${tk.accent};--acInk:${tk.accentInk};--pos:${tk.pos};--neg:${tk.neg};--amber:${tk.amber};
+  --acFill:${tk.dark ? "rgba(122,162,247,.13)" : "rgba(30,58,99,.07)"};--acRing:${tk.dark ? "rgba(122,162,247,.22)" : "rgba(30,58,99,.12)"};
+  --hover:${tk.dark ? "rgba(255,255,255,.028)" : "rgba(18,22,31,.022)"};--line:${tk.dark ? "rgba(255,255,255,.06)" : "rgba(18,22,31,.07)"};
+  --field:${tk.dark ? "rgba(255,255,255,.035)" : "#fafaf8"};--skel:${tk.dark ? "rgba(255,255,255,.06)" : "rgba(18,22,31,.06)"};--skel2:${tk.dark ? "rgba(255,255,255,.12)" : "rgba(18,22,31,.11)"};
+  --shadow:${tk.dark ? "0 1px 0 rgba(255,255,255,.03), 0 18px 40px rgba(0,0,0,.28)" : "0 1px 0 rgba(18,22,31,.02), 0 14px 36px rgba(18,22,31,.06)"};
+  --pop:${tk.dark ? "0 24px 60px -12px rgba(0,0,0,.7)" : "0 24px 60px -16px rgba(18,22,31,.3)"};
+  font-family:${tk.sans};color:var(--tx);background:var(--bg);width:100%;height:100%;overflow:auto;-webkit-font-smoothing:antialiased;font-size:14px}
+.an *{box-sizing:border-box}
+.an button{font-family:inherit}
+.an-wrap{max-width:1360px;margin:0 auto;padding:26px 28px 56px}
+.an-mono{font-family:${tk.mono};font-variant-numeric:tabular-nums}
+.an-eyebrow{font:600 10.5px/1 ${tk.mono};letter-spacing:.16em;text-transform:uppercase;color:var(--ac)}
+.an-head{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;margin-bottom:18px}
+.an-h1{font-size:30px;font-weight:600;letter-spacing:-.035em;line-height:1.1;margin:10px 0 8px}
+.an-lede{font-size:13.5px;line-height:1.65;color:var(--sub);max-width:600px;margin:0}
+.an-headr{display:flex;align-items:center;gap:10px;flex-shrink:0}
+.an-live{display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 13px;border-radius:999px;border:1px solid var(--bd);background:var(--card);font:600 11px/1 ${tk.mono};letter-spacing:.08em;text-transform:uppercase;color:var(--sub);white-space:nowrap}
+.an-dot{width:7px;height:7px;border-radius:50%;background:var(--pos);box-shadow:0 0 0 0 var(--pos);animation:an-pulse 2s ease-out infinite}
+@keyframes an-pulse{0%{box-shadow:0 0 0 0 ${tk.dark ? "rgba(52,211,153,.5)" : "rgba(13,122,95,.4)"}}70%{box-shadow:0 0 0 7px rgba(0,0,0,0)}100%{box-shadow:0 0 0 0 rgba(0,0,0,0)}}
+
+.an-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:34px;padding:0 14px;border-radius:9px;border:1px solid var(--bd);background:var(--card);color:var(--tx);font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap;transition:border-color .15s,background .15s,transform .1s}
+.an-btn:hover{border-color:var(--bd2)}
+.an-btn:active{transform:translateY(1px)}
+.an-btn.pri{background:var(--ac);color:var(--acInk);border-color:transparent;box-shadow:0 8px 18px -10px var(--ac)}
+.an-btn.pri:hover{filter:brightness(1.07)}
+.an-btn:disabled{opacity:.45;cursor:not-allowed}
+.an-btn.ghost{background:transparent}
+.an-btn .spin{animation:an-spin .8s linear infinite;display:inline-flex}
+.an-icobtn{width:30px;height:30px;border-radius:8px;border:1px solid var(--bd);background:transparent;color:var(--sub);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0}
+.an-icobtn:hover{color:var(--tx);border-color:var(--bd2)}
+.an-link{background:none;border:none;padding:0;color:var(--ac);font-size:12.5px;font-weight:600;cursor:pointer}
+.an-link:hover{text-decoration:underline}
+
+/* toolbar */
+.an-bar{position:sticky;top:0;z-index:30;padding:10px 0 12px;margin:0 -6px;padding-left:6px;padding-right:6px;background:linear-gradient(var(--bg) 78%, ${tk.dark ? "rgba(6,13,26,0)" : "rgba(242,242,240,0)"})}
+.an-barcard{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px;border:1px solid var(--bd);border-radius:14px;background:var(--card);box-shadow:var(--shadow)}
+.an-search{position:relative;flex:1 1 360px;min-width:0}
+.an-sbox{position:relative;display:flex;align-items:center;height:40px;border-radius:10px;border:1px solid var(--bd);background:var(--field);overflow:hidden;transition:border-color .15s,box-shadow .2s}
+.an-sbox.focus{border-color:var(--ac);box-shadow:0 0 0 3px var(--acRing);background:var(--card)}
+.an-sico{width:40px;display:flex;align-items:center;justify-content:center;color:var(--mut);flex-shrink:0}
+.an-sbox.focus .an-sico{color:var(--ac)}
+.an-input{flex:1;min-width:0;height:100%;border:none;outline:none;background:transparent;color:var(--tx);font-size:14px;font-family:inherit;padding:0}
+.an-input::placeholder{color:var(--mut)}
+.an-input::-webkit-search-cancel-button{display:none}
+.an-kbd{margin:0 10px 0 6px;min-width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;border-radius:6px;font:600 11px/1 ${tk.mono};color:var(--mut);border:1px solid var(--bd);background:var(--card)}
+.an-clear{width:22px;height:22px;border-radius:50%;border:none;margin:0 10px 0 6px;background:var(--skel);color:var(--sub);display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;padding:0}
+.an-spinner{width:14px;height:14px;border-radius:50%;border:2px solid var(--acRing);border-top-color:var(--ac);animation:an-spin .7s linear infinite}
+.an-progress{position:absolute;left:0;right:0;bottom:0;height:2px;overflow:hidden}
+.an-progress>i{display:block;width:30%;height:100%;background:linear-gradient(90deg,transparent,var(--ac),transparent);animation:an-bar 1.1s ease-in-out infinite}
+@keyframes an-spin{to{transform:rotate(360deg)}}
+@keyframes an-bar{0%{transform:translateX(-100%)}100%{transform:translateX(350%)}}
+@keyframes an-shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
+@keyframes an-pop{from{opacity:0;transform:translateY(6px) scale(.985)}to{opacity:1;transform:none}}
+
+.an-seg{display:inline-flex;padding:3px;border-radius:10px;background:var(--field);border:1px solid var(--bd);gap:2px;flex-shrink:0}
+.an-seg button{height:32px;padding:0 14px;border:none;border-radius:7px;background:transparent;color:var(--sub);font-size:12.5px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:7px;transition:background .15s,color .15s}
+.an-seg button:hover{color:var(--tx)}
+.an-seg button.on{background:var(--card);color:var(--tx);box-shadow:0 1px 2px rgba(0,0,0,.08),0 0 0 1px var(--bd)}
+.an-seg .sw{width:6px;height:6px;border-radius:50%}
+
+.an-saved{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px}
+.an-saved-l{font:600 10.5px/1 ${tk.mono};letter-spacing:.12em;text-transform:uppercase;color:var(--mut);margin-right:2px}
+.an-sf{display:inline-flex;align-items:center;height:30px;border-radius:8px;border:1px solid var(--bd);background:var(--card);overflow:hidden;max-width:260px}
+.an-sf.on{border-color:var(--ac);background:var(--acFill)}
+.an-sf>button{height:100%;border:none;background:transparent;cursor:pointer;color:var(--sub);display:inline-flex;align-items:center}
+.an-sf .lbl{padding:0 10px;font-size:12.5px;font-weight:600;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;line-height:30px}
+.an-sf.on .lbl{color:var(--ac)}
+.an-sf .mini{width:26px;justify-content:center;border-left:1px solid var(--line)}
+.an-sf .mini:hover{color:var(--tx);background:var(--hover)}
+.an-sf .mini.rm:hover{color:var(--neg)}
+.an-addf{height:30px;border-radius:8px;border:1px dashed var(--bd2);background:transparent;color:var(--ac);font-size:12.5px;font-weight:600;padding:0 11px;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.an-addf:hover{background:var(--acFill)}
+
+/* dropdown */
+.an-menu{position:absolute;top:46px;left:0;right:0;z-index:40;padding:8px;background:var(--card);border:1px solid var(--bd);border-radius:12px;box-shadow:var(--pop);animation:an-pop .16s ease both}
+.an-menu-h{display:flex;justify-content:space-between;align-items:center;padding:6px 8px;font:600 10.5px/1 ${tk.mono};letter-spacing:.12em;text-transform:uppercase;color:var(--mut)}
+.an-menu-row{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;cursor:pointer;color:var(--tx);font-size:13.5px}
+.an-menu-row.on{background:var(--acFill)}
+.an-menu-row .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.an-menu-row .ic{color:var(--mut);display:inline-flex}
+.an-menu-row .rm{background:none;border:none;color:var(--mut);cursor:pointer;padding:2px 4px;display:inline-flex}
+.an-chips{display:flex;flex-wrap:wrap;gap:6px}
+.an-menu .an-chips{padding:2px 8px 6px}
+.an-pill{height:28px;padding:0 11px;border-radius:999px;border:1px solid var(--bd);background:transparent;color:var(--tx);font-size:12.5px;cursor:pointer;transition:border-color .12s,background .12s;white-space:nowrap}
+.an-pill:hover,.an-pill.on{border-color:var(--ac);background:var(--acFill)}
+.an-hint{font-size:12px;color:var(--mut);margin:6px 4px 0}
+
+/* meta line */
+.an-meta{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:2px 2px 14px;font-size:13px;color:var(--sub);min-height:24px}
+.an-meta strong{color:var(--tx);font-weight:600}
+.an-badge{display:inline-flex;align-items:center;gap:7px;height:24px;padding:0 10px;border-radius:999px;font-size:11.5px;font-weight:600;color:var(--ac);background:var(--acFill)}
+.an-badge .an-spinner{width:10px;height:10px;border-width:1.5px}
+.an-notice{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;padding:11px 14px;border-radius:12px;font-size:13px;line-height:1.5;
+  background:${tk.dark ? "rgba(245,158,11,.09)" : "#fffbeb"};border:1px solid ${tk.dark ? "rgba(245,158,11,.26)" : "#fde68a"};color:${tk.dark ? "#fbbf24" : "#92400e"}}
+.an-notice .an-btn{height:30px;background:transparent;color:inherit;border-color:currentColor}
+
+/* layout */
+.an-grid{display:grid;grid-template-columns:minmax(0,1fr) 296px;gap:22px;align-items:start}
+.an-aside{position:sticky;top:78px;margin-top:27px;display:flex;flex-direction:column;gap:14px}
+.an-feed{display:flex;flex-direction:column;gap:22px;transition:opacity .2s;min-width:0}
+.an-feed.dim{opacity:.5}
+
+.an-day{content-visibility:auto;contain-intrinsic-size:0 520px}
+.an-dayh{display:flex;align-items:center;gap:10px;margin:0 2px 10px}
+.an-dayh .l{font-size:13px;font-weight:600;color:var(--tx);letter-spacing:-.01em}
+.an-dayh .s{font:500 11.5px/1 ${tk.mono};color:var(--mut)}
+.an-dayh .rule{flex:1;height:1px;background:var(--line)}
+.an-dayh .n{font:600 11px/1 ${tk.mono};color:var(--mut);letter-spacing:.04em}
+.an-list{border:1px solid var(--bd);border-radius:14px;background:var(--card);box-shadow:var(--shadow);overflow:hidden}
+
+/* row */
+.an-row{position:relative;display:grid;grid-template-columns:70px 36px minmax(0,1fr) auto;column-gap:14px;padding:15px 18px 15px 16px;cursor:pointer;transition:background .12s;content-visibility:auto;contain-intrinsic-size:0 104px}
+.an-row+.an-row{border-top:1px solid var(--line)}
+.an-row:hover{background:var(--hover)}
+.an-row:focus-visible{outline:2px solid var(--ac);outline-offset:-2px}
+.an-row.imp::before{content:"";position:absolute;left:0;top:14px;bottom:14px;width:3px;border-radius:0 3px 3px 0;background:var(--amber)}
+.an-row.open{background:var(--hover);content-visibility:visible}
+.an-tm{padding-top:2px}
+.an-tm .t{font:600 12.5px/1.2 ${tk.mono};color:var(--tx);font-variant-numeric:tabular-nums;white-space:nowrap}
+.an-tm .a{font:500 11px/1.2 ${tk.mono};color:var(--mut);margin-top:5px;white-space:nowrap}
+.an-ico{width:36px;height:36px;border-radius:10px;display:flex;align-items:center;justify-content:center}
+.an-body{min-width:0}
+.an-l1{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.an-co{font-size:14.5px;font-weight:600;letter-spacing:-.012em;color:var(--tx);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.an-sym{font:600 11px/1 ${tk.mono};letter-spacing:.02em;padding:4px 7px;border-radius:6px;color:var(--ac);background:var(--acFill);border:none;cursor:pointer;white-space:nowrap}
+.an-sym:hover{box-shadow:inset 0 0 0 1px var(--ac)}
+.an-sym[disabled]{cursor:default;box-shadow:none}
+.an-ind{font-size:12px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.an-tin{display:none}
+.an-cat{display:flex;align-items:center;gap:8px;margin-top:5px;font-size:13.5px;font-weight:500;color:var(--tx);line-height:1.45}
+.an-kind{font:600 10px/1 ${tk.mono};letter-spacing:.1em;text-transform:uppercase;padding:4px 6px;border-radius:5px;white-space:nowrap;flex-shrink:0}
+.an-cat .c{min-width:0}
+.an-snip{margin:5px 0 0;font-size:13px;line-height:1.6;color:var(--sub);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.an-tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}
+.an-tag{font-size:10.5px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;padding:3px 8px;border-radius:999px;white-space:nowrap}
+.an-act{display:flex;flex-direction:column;align-items:flex-end;gap:8px;padding-top:1px}
+.an-pdf{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:8px;border:1px solid var(--bd);background:var(--card);color:var(--sub);font-size:12px;font-weight:600;text-decoration:none;white-space:nowrap}
+.an-pdf:hover{color:var(--ac);border-color:var(--ac)}
+.an-chev{width:28px;height:28px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;color:var(--mut);transition:transform .2s,color .15s}
+.an-row:hover .an-chev{color:var(--tx)}
+.an-row.open .an-chev{transform:rotate(180deg);color:var(--ac)}
+.an-exp{grid-column:3 / -1;margin-top:12px;cursor:default;animation:an-pop .18s ease both}
+.an-full{font-size:13.5px;line-height:1.75;color:var(--tx);white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow:auto;padding:14px 16px;border-radius:10px;background:var(--field);border:1px solid var(--line)}
+.an-exp-act{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.an-exp-act .an-btn{height:32px;font-size:12px}
+mark.an-mark{background:${tk.dark ? "rgba(122,162,247,.28)" : "rgba(250,204,21,.38)"};color:inherit;border-radius:3px;padding:0 1px}
+
+/* aside */
+.an-side{border:1px solid var(--bd);border-radius:14px;background:var(--card);box-shadow:var(--shadow);padding:16px}
+.an-side-h{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px}
+.an-side-t{font:600 10.5px/1 ${tk.mono};letter-spacing:.14em;text-transform:uppercase;color:var(--mut)}
+.an-side-n{font-size:11px;color:var(--mut)}
+.an-kpis{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.an-kpi{padding:10px 11px;border-radius:10px;background:var(--field);border:1px solid var(--line);min-width:0}
+.an-kpi .v{font:600 19px/1 ${tk.mono};letter-spacing:-.03em;color:var(--tx);font-variant-numeric:tabular-nums}
+.an-kpi .k{font-size:11px;color:var(--mut);margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.an-mix{display:flex;flex-direction:column;gap:9px}
+.an-mixr{display:grid;grid-template-columns:18px minmax(0,1fr) 30px;align-items:center;gap:9px;font-size:12.5px}
+.an-mixr .ic{display:inline-flex}
+.an-mixr .nm{display:flex;flex-direction:column;gap:4px;min-width:0}
+.an-mixr .nm span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--tx)}
+.an-mixr .tr{height:4px;border-radius:2px;background:var(--skel);overflow:hidden}
+.an-mixr .tr i{display:block;height:100%;border-radius:2px}
+.an-mixr .c{font:600 11.5px/1 ${tk.mono};color:var(--sub);text-align:right}
+.an-top{display:flex;flex-direction:column}
+.an-topr{display:flex;align-items:center;gap:10px;padding:8px 6px;margin:0 -6px;border-radius:8px;border:none;background:transparent;cursor:pointer;text-align:left;color:var(--tx);width:calc(100% + 12px)}
+.an-topr:hover{background:var(--hover)}
+.an-topr .s{font:600 11.5px/1 ${tk.mono};color:var(--ac);min-width:0;flex:0 0 auto;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.an-topr .nm{flex:1;min-width:0;font-size:12.5px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.an-topr .c{font:600 11.5px/1 ${tk.mono};color:var(--mut)}
+
+/* states */
+.an-state{display:flex;flex-direction:column;align-items:center;text-align:center;padding:56px 24px;border-radius:14px;border:1px solid var(--bd);background:var(--card);box-shadow:var(--shadow);animation:an-pop .25s ease both}
+.an-state-ic{width:52px;height:52px;border-radius:14px;display:flex;align-items:center;justify-content:center;margin-bottom:16px}
+.an-state-t{font-size:17px;font-weight:600;letter-spacing:-.015em;margin-bottom:8px}
+.an-state-b{font-size:13.5px;color:var(--sub);line-height:1.65;max-width:440px;margin-bottom:20px}
+.an-state-a{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.an-sk{border-radius:6px;background:linear-gradient(90deg,var(--skel) 25%,var(--skel2) 50%,var(--skel) 75%);background-size:200% 100%;animation:an-shimmer 1.4s ease-in-out infinite}
+.an-more{display:flex;justify-content:center;padding:4px 0 6px}
+.an-end{text-align:center;font:500 11.5px/1 ${tk.mono};letter-spacing:.1em;text-transform:uppercase;color:var(--mut);padding:6px 0 10px}
+
+/* modal */
+.an-ovl{position:fixed;inset:0;z-index:9999;background:${tk.dark ? "rgba(2,6,14,.66)" : "rgba(18,22,31,.38)"};backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;padding:16px;font-family:${tk.sans}}
+.an-modal{width:min(560px,100%);max-height:calc(100vh - 32px);overflow:auto;background:var(--card);border:1px solid var(--bd);border-radius:16px;box-shadow:var(--pop);padding:24px 26px 20px;color:var(--tx);animation:an-pop .2s ease both}
+.an-modal-head{display:flex;justify-content:space-between;gap:16px;margin-bottom:18px}
+.an-modal-title{margin:9px 0 6px;font-size:21px;font-weight:600;letter-spacing:-.025em}
+.an-modal-sub{margin:0;font-size:13px;color:var(--sub);line-height:1.6}
+.an-label{display:block;font-size:12px;font-weight:600;color:var(--sub);margin-bottom:8px}
+.an-sbox-modal:focus-within{border-color:var(--ac);box-shadow:0 0 0 3px var(--acRing);background:var(--card)}
+.an-sbox-modal .an-input{font-size:14.5px}
+.an-help{margin-top:18px;padding:14px 16px;border-radius:12px;background:var(--field);border:1px solid var(--line)}
+.an-help-grid{display:grid;grid-template-columns:auto 1fr;gap:8px 14px;align-items:center;font-size:12.5px;color:var(--sub)}
+.an-help-grid code{font:500 12px/1.4 ${tk.mono};color:var(--tx);background:var(--card);border:1px solid var(--bd);padding:2px 7px;border-radius:6px;white-space:nowrap}
+.an-modal-foot{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}
+
+@media (max-width:1180px){.an-grid{grid-template-columns:minmax(0,1fr)}.an-aside{display:none}}
+@media (max-width:767px){
+  .an-wrap{padding:16px 12px 40px}
+  .an-head{flex-direction:column;align-items:flex-start;gap:12px;margin-bottom:12px}
+  .an-h1{font-size:23px;margin:8px 0 6px}
+  .an-lede{font-size:13px}
+  .an-headr{width:100%}
+  .an-bar{margin:0 -12px;padding:8px 12px 10px}
+  .an-barcard{padding:6px;gap:6px;border-radius:12px}
+  .an-search{flex-basis:100%}
+  .an-seg{width:100%}
+  .an-seg button{flex:1;justify-content:center;padding:0 8px}
+  .an-row{grid-template-columns:minmax(0,1fr);padding:13px 14px}
+  .an-tm,.an-ico{display:none}
+  .an-tin{display:inline;margin-left:auto;font:500 11px/1 ${tk.mono};color:var(--mut);white-space:nowrap}
+  .an-l1{flex-wrap:nowrap}
+  .an-co{font-size:14px;flex:0 1 auto}
+  .an-sym{flex-shrink:0}
+  .an-tin{flex-shrink:0}
+  .an-ind{display:none}
+  .an-act{flex-direction:row;justify-content:space-between;align-items:center;margin-top:10px}
+  .an-exp{grid-column:1}
+  .an-list{border-radius:12px}
+  .an-modal{padding:20px 18px 16px}
+  .an-help-grid{grid-template-columns:1fr;gap:4px}
+  .an-help-grid span{margin-bottom:6px}
+}
+@media (prefers-reduced-motion:reduce){.an *{animation:none!important;transition:none!important}}
+`;
+    return <style>{css}</style>;
+}
+
+function HighlightMark({ text, re }) {
+    if (!text) return null;
+    if (!re) return text;
+    const out = [];
+    let last = 0;
+    let m;
+    re.lastIndex = 0;
+    while ((m = re.exec(text)) !== null) {
+        if (m[0].length === 0) { re.lastIndex++; continue; }
+        if (m.index > last) out.push(text.slice(last, m.index));
+        out.push(<mark key={m.index} className="an-mark">{m[0]}</mark>);
+        last = m.index + m[0].length;
+    }
+    re.lastIndex = 0;
+    if (last < text.length) out.push(text.slice(last));
+    return out;
+}
+
+const AnnouncementRow = memo(function AnnouncementRow({ item, tk, termRe, now, isToday, expanded, onToggle, openTicker }) {
+    const kind = useMemo(() => kindOf(item), [item]);
+    const tags = useMemo(() => parseTags(item.tags).filter(t => t !== "GENERAL_UPDATE" && TAG_TO_KIND[t] !== kind.id), [item.tags, kind]);
+    const company = titleCase(item.company_name) || item.symbol;
+    const snippet = useMemo(() => snippetFor(item.announcement_text, termRe), [item.announcement_text, termRe]);
+    const time = formatTime(item.announcement_datetime);
+    const ago = isToday ? agoText(item.announcement_datetime, now) : "";
+    const important = Number(item.priority) >= 2;
+    const fullText = String(item.announcement_text || "").trim();
+    const hasMoreText = fullText.length > 0;
+
+    const toggle = () => onToggle(item.seq_id);
+    const stop = e => e.stopPropagation();
+
     return (
-        <div aria-hidden="true" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-            {Array.from({ length: count }).map((_, i) => (
-                <div key={i} style={{
-                    display: "flex", gap: 18, padding: "18px 20px", background: T.surface,
-                    border: `1px solid ${T.border}`, borderRadius: 14, alignItems: "flex-start",
-                    opacity: 1 - i * 0.12,
-                }}>
-                    {bar(42, 42, { borderRadius: 10, flexShrink: 0 })}
-                    <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 10 }}>
-                        <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-                            {bar(180, 15)}{bar(64, 18, { borderRadius: 5 })}
-                        </div>
-                        {bar("62%", 13)}
-                        {bar("88%", 11)}
+        <div
+            className={`an-row${important ? " imp" : ""}${expanded ? " open" : ""}`}
+            role="button" tabIndex={0} aria-expanded={expanded}
+            onClick={toggle}
+            onKeyDown={e => { if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) { e.preventDefault(); toggle(); } }}
+        >
+            <div className="an-tm">
+                <div className="t">{time}</div>
+                {ago && <div className="a">{ago}</div>}
+            </div>
+            <div className="an-ico" style={{ color: hueColor(tk, kind.hue), background: hueColor(tk, kind.hue, tk.dark ? 0.14 : 0.09), border: `1px solid ${hueColor(tk, kind.hue, tk.dark ? 0.28 : 0.18)}` }} title={kind.label}>
+                {IC[kind.icon]}
+            </div>
+            <div className="an-body">
+                <div className="an-l1">
+                    <span className="an-co" title={company}><HighlightMark text={company} re={termRe} /></span>
+                    {item.symbol && (
+                        <button
+                            type="button" className="an-sym" disabled={!openTicker}
+                            title={openTicker ? `Open ${item.symbol}` : item.symbol}
+                            onClick={e => { stop(e); openTickerFromEvent(e, item.symbol, openTicker); }}
+                        ><HighlightMark text={item.symbol} re={termRe} /></button>
+                    )}
+                    {item.industry && <span className="an-ind">{item.industry}</span>}
+                    <span className="an-tin">{time}{ago ? ` · ${ago}` : ""}</span>
+                </div>
+                <div className="an-cat">
+                    <span className="an-kind" style={{ color: hueColor(tk, kind.hue), background: hueColor(tk, kind.hue, tk.dark ? 0.14 : 0.09) }}>{kind.id === "other" ? "Filing" : kind.label}</span>
+                    <span className="c"><HighlightMark text={item.category || "Announcement"} re={termRe} /></span>
+                </div>
+                {!expanded && snippet && <p className="an-snip"><HighlightMark text={snippet} re={termRe} /></p>}
+                {tags.length > 0 && (
+                    <div className="an-tags">
+                        {tags.map(t => {
+                            const m = TAG_META[t] || { label: t.replace(/_/g, " ").toLowerCase(), hue: null };
+                            return <span key={t} className="an-tag" style={{ color: hueColor(tk, m.hue), background: hueColor(tk, m.hue, tk.dark ? 0.13 : 0.08) }}>{m.label}</span>;
+                        })}
+                        {important && <span className="an-tag" style={{ color: tk.amber, background: hueColor(tk, 36, tk.dark ? 0.13 : 0.09) }}>Important</span>}
                     </div>
+                )}
+            </div>
+            <div className="an-act">
+                {item.attachment_url ? (
+                    <a className="an-pdf" href={item.attachment_url} target="_blank" rel="noopener noreferrer" onClick={stop} title="Open the filing (PDF)">
+                        {IC.pdf}PDF
+                    </a>
+                ) : <span />}
+                {hasMoreText && <span className="an-chev" aria-hidden="true">{IC.chev}</span>}
+            </div>
+            {expanded && (
+                <div className="an-exp" onClick={stop}>
+                    {hasMoreText && <div className="an-full"><HighlightMark text={fullText} re={termRe} /></div>}
+                    <div className="an-exp-act">
+                        {item.attachment_url && (
+                            <a className="an-btn pri" href={item.attachment_url} target="_blank" rel="noopener noreferrer" style={{ textDecoration: "none" }}>Open filing {IC.ext}</a>
+                        )}
+                        {openTicker && item.symbol && (
+                            <button type="button" className="an-btn" onClick={e => openTickerFromEvent(e, item.symbol, openTicker)}>Open {item.symbol} {IC.arrow}</button>
+                        )}
+                        <button type="button" className="an-btn ghost" onClick={toggle}>Collapse</button>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+});
+
+function SkeletonList({ count = 5 }) {
+    return (
+        <div className="an-list" aria-hidden="true">
+            {Array.from({ length: count }).map((_, i) => (
+                <div key={i} className="an-row" style={{ cursor: "default", opacity: 1 - i * 0.12 }}>
+                    <div className="an-tm"><div className="an-sk" style={{ width: 54, height: 12 }} /></div>
+                    <div className="an-ico an-sk" style={{ borderRadius: 10 }} />
+                    <div className="an-body" style={{ display: "flex", flexDirection: "column", gap: 9 }}>
+                        <div style={{ display: "flex", gap: 8 }}><div className="an-sk" style={{ width: 190, height: 14 }} /><div className="an-sk" style={{ width: 62, height: 16 }} /></div>
+                        <div className="an-sk" style={{ width: "58%", height: 12 }} />
+                        <div className="an-sk" style={{ width: "86%", height: 10 }} />
+                    </div>
+                    <div />
                 </div>
             ))}
         </div>
     );
 }
 
-const primaryBtn = {
-    padding: "10px 20px", borderRadius: 10, border: "none", cursor: "pointer",
-    background: "linear-gradient(135deg,#6366f1,#5b5bd6)", color: "#fff",
-    fontSize: 14, fontWeight: 600, letterSpacing: "0.01em",
-    boxShadow: "0 10px 22px -12px rgba(99,102,241,0.9)",
-};
-
-function StateCard({ T, darkMode, tint, icon, title, body, children }) {
+function StateCard({ tk, hue, icon, title, body, children }) {
     return (
-        <div role="status" style={{
-            display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center",
-            padding: "56px 24px", borderRadius: 18,
-            border: `1px solid ${T.border}`,
-            background: darkMode ? "rgba(255,255,255,0.02)" : "linear-gradient(180deg, rgba(99,102,241,0.035), transparent 60%)",
-            animation: "te-pop .25s ease both",
-        }}>
-            <div style={{
-                width: 56, height: 56, borderRadius: 16, display: "flex", alignItems: "center", justifyContent: "center",
-                background: `${tint}1f`, border: `1px solid ${tint}40`, color: tint, marginBottom: 18,
-            }}>{icon}</div>
-            <div style={{ fontSize: 18, fontWeight: 650, color: T.text, letterSpacing: "-0.015em", marginBottom: 8 }}>{title}</div>
-            <div style={{ fontSize: 14, color: T.subtext, lineHeight: 1.65, maxWidth: 440, marginBottom: 22 }}>{body}</div>
-            <div style={{ display: "flex", gap: 10, flexWrap: "wrap", justifyContent: "center" }}>{children}</div>
+        <div className="an-state" role="status">
+            <div className="an-state-ic" style={{ color: hueColor(tk, hue), background: hueColor(tk, hue, 0.12), border: `1px solid ${hueColor(tk, hue, 0.25)}` }}>{icon}</div>
+            <div className="an-state-t">{title}</div>
+            <div className="an-state-b">{body}</div>
+            <div className="an-state-a">{children}</div>
         </div>
     );
 }
 
-function ErrorState({ T, darkMode, error, searching, onRetry, onClear }) {
+function ErrorState({ tk, error, searching, onRetry, onClear }) {
     const offline = error?.kind === "network";
-    const icon = offline ? (
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <line x1="2" y1="2" x2="22" y2="22" /><path d="M8.5 16.4a5 5 0 0 1 7 0" /><path d="M2 8.8a15 15 0 0 1 4.2-2.6" /><path d="M10.7 5.1A15 15 0 0 1 22 8.8" /><path d="M5 12.9a10 10 0 0 1 5.2-2.8" /><path d="M13.8 10.1A10 10 0 0 1 19 12.9" /><line x1="12" y1="20" x2="12.01" y2="20" />
-        </svg>
-    ) : (
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /><line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" />
-        </svg>
-    );
+    const icon = offline
+        ? sv(<><line x1="2" y1="2" x2="22" y2="22" /><path d="M8.5 16.4a5 5 0 0 1 7 0" /><path d="M2 8.8a15 15 0 0 1 4.2-2.6" /><path d="M10.7 5.1A15 15 0 0 1 22 8.8" /><line x1="12" y1="20" x2="12.01" y2="20" /></>, 22)
+        : sv(<><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /><line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" /></>, 22);
     return (
-        <StateCard T={T} darkMode={darkMode} tint={offline ? "#64748b" : "#f59e0b"} icon={icon}
-            title={error?.title || "Announcements are temporarily unavailable"}
-            body={error?.body || "Please try again."}>
-            <button onClick={onRetry} style={primaryBtn}>Try again</button>
-            {searching && (
-                <button onClick={onClear} style={{
-                    padding: "10px 18px", borderRadius: 10, cursor: "pointer", fontSize: 14, fontWeight: 500,
-                    background: "transparent", color: T.text, border: `1.5px solid ${T.border}`,
-                }}>Clear search</button>
-            )}
+        <StateCard tk={tk} hue={offline ? null : 36} icon={icon}
+            title={error?.title || "Announcements are temporarily unavailable"} body={error?.body || "Please try again."}>
+            <button type="button" className="an-btn pri" onClick={onRetry}>{IC.refresh} Try again</button>
+            {searching && <button type="button" className="an-btn" onClick={onClear}>Clear search</button>}
         </StateCard>
     );
 }
 
-function EmptyState({ T, darkMode, term, canWiden, onClear, onWiden }) {
+function EmptyState({ tk, term, canWiden, onClear, onWiden }) {
     return (
-        <StateCard T={T} darkMode={darkMode} tint="#6366f1"
-            icon={
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /><line x1="8.5" y1="8.5" x2="13.5" y2="13.5" /><line x1="13.5" y1="8.5" x2="8.5" y2="13.5" />
-                </svg>
-            }
-            title={term ? `No announcements found for “${term}”` : "No announcements yet"}
-            body={term
-                ? "Check the spelling, or try a ticker (e.g. RELIANCE), a company name, or a broader keyword."
-                : "No announcements match the current filter."}>
-            {term && <button onClick={onClear} style={primaryBtn}>Clear search</button>}
-            {term && canWiden && (
-                <button onClick={onWiden} style={{
-                    padding: "10px 18px", borderRadius: 10, cursor: "pointer", fontSize: 14, fontWeight: 500,
-                    background: "transparent", color: T.text, border: `1.5px solid ${T.border}`,
-                }}>Search all announcements</button>
-            )}
+        <StateCard tk={tk} hue={214} icon={sv(<><circle cx="11" cy="11" r="7.5" /><line x1="20.5" y1="20.5" x2="16.4" y2="16.4" /><line x1="8.5" y1="8.5" x2="13.5" y2="13.5" /><line x1="13.5" y1="8.5" x2="8.5" y2="13.5" /></>, 22)}
+            title={term ? `No announcements for “${term}”` : "No announcements yet"}
+            body={term ? "Check the spelling, or try a ticker (RELIANCE), a company name, or a broader keyword." : "Nothing matches the current filter."}>
+            {term && <button type="button" className="an-btn pri" onClick={onClear}>Clear search</button>}
+            {term && canWiden && <button type="button" className="an-btn" onClick={onWiden}>Search all announcements</button>}
         </StateCard>
+    );
+}
+
+function FeedAside({ tk, items, onSearch }) {
+    const stats = useMemo(() => {
+        const cos = new Map();
+        const kinds = new Map();
+        let imp = 0, pdf = 0;
+        for (const it of items) {
+            if (Number(it.priority) >= 2) imp++;
+            if (it.attachment_url) pdf++;
+            const k = kindOf(it);
+            kinds.set(k.id, (kinds.get(k.id) || 0) + 1);
+            if (it.symbol) {
+                const c = cos.get(it.symbol) || { symbol: it.symbol, name: titleCase(it.company_name) || it.symbol, n: 0 };
+                c.n++; cos.set(it.symbol, c);
+            }
+        }
+        const mix = [...kinds.entries()].map(([id, n]) => ({ k: KIND_BY_ID[id], n })).sort((a, b) => b.n - a.n).slice(0, 7);
+        const top = [...cos.values()].filter(c => c.n > 1).sort((a, b) => b.n - a.n).slice(0, 5);
+        return { total: items.length, companies: cos.size, imp, pdf, mix, top };
+    }, [items]);
+    const maxMix = stats.mix[0]?.n || 1;
+    if (!items.length) return null;
+    return (
+        <aside className="an-aside" aria-label="Feed summary">
+            <div className="an-side">
+                <div className="an-side-h"><span className="an-side-t">In this feed</span><span className="an-side-n">Loaded so far</span></div>
+                <div className="an-kpis">
+                    <div className="an-kpi"><div className="v">{stats.total}</div><div className="k">Filings</div></div>
+                    <div className="an-kpi"><div className="v">{stats.companies}</div><div className="k">Companies</div></div>
+                    <div className="an-kpi"><div className="v" style={{ color: stats.imp ? tk.amber : undefined }}>{stats.imp}</div><div className="k">Important</div></div>
+                    <div className="an-kpi"><div className="v">{stats.pdf}</div><div className="k">With PDF</div></div>
+                </div>
+            </div>
+            <div className="an-side">
+                <div className="an-side-h"><span className="an-side-t">By type</span></div>
+                <div className="an-mix">
+                    {stats.mix.map(({ k, n }) => (
+                        <div key={k.id} className="an-mixr">
+                            <span className="ic" style={{ color: hueColor(tk, k.hue) }}>{IC[k.icon]}</span>
+                            <span className="nm"><span>{k.label}</span><span className="tr"><i style={{ width: `${(n / maxMix) * 100}%`, background: hueColor(tk, k.hue, 0.85) }} /></span></span>
+                            <span className="c">{n}</span>
+                        </div>
+                    ))}
+                </div>
+            </div>
+            {stats.top.length > 0 && (
+                <div className="an-side">
+                    <div className="an-side-h"><span className="an-side-t">Most active</span></div>
+                    <div className="an-top">
+                        {stats.top.map(c => (
+                            <button key={c.symbol} type="button" className="an-topr" onClick={() => onSearch(c.symbol)} title={`Search ${c.symbol}`}>
+                                <span className="s">{c.symbol}</span><span className="nm">{c.name}</span><span className="c">{c.n}</span>
+                            </button>
+                        ))}
+                    </div>
+                </div>
+            )}
+            <div className="an-side">
+                <div className="an-side-h"><span className="an-side-t">Quick searches</span></div>
+                <div className="an-chips">
+                    {SUGGESTED_SEARCHES.map(s => <button key={s} type="button" className="an-pill" onClick={() => onSearch(s)}>{s}</button>)}
+                </div>
+            </div>
+        </aside>
     );
 }
 
 export default function AnnouncementsModule({ T }) {
-    const darkMode = T?.bg === "#0f1117" || T?.bg === "#111827" || (T?.bg && parseInt(T.bg.replace("#",""), 16) < 0x888888 * 3 / 3);
-    const [isMobile, setIsMobile] = useState(() => window.innerWidth < 768);
-
+    const tk = useMemo(() => makeTokens(T), [T]);
+    const openTicker = useContext(OpenTickerContext);
+    const [isMobile, setIsMobile] = useState(() => typeof window !== "undefined" && window.innerWidth < 768);
     useEffect(() => {
         const handler = () => setIsMobile(window.innerWidth < 768);
         window.addEventListener("resize", handler);
         return () => window.removeEventListener("resize", handler);
     }, []);
+    const rootRef = useRef(null);
+    const [expanded, setExpanded] = useState(() => new Set());
+    const toggleRow = useCallback(id => setExpanded(prev => {
+        const next = new Set(prev);
+        if (next.has(id)) next.delete(id); else next.add(id);
+        return next;
+    }), []);
+    const [now, setNow] = useState(() => Date.now());
+    useEffect(() => { const t = setInterval(() => setNow(Date.now()), 60000); return () => clearInterval(t); }, []);
 
+    // ── Data / search logic (unchanged) ──────────────────────────────────
     const [activeFilter, setActiveFilter] = useState("all");
     const [customFilters, setCustomFilters] = useState(() => {
         try { return JSON.parse(localStorage.getItem("te_ann_filters") || "[]"); } catch { return []; }
@@ -1021,7 +1300,7 @@ export default function AnnouncementsModule({ T }) {
         return () => window.removeEventListener("keydown", onKey);
     }, []);
 
-    const grouped = useMemo(() => groupByDate(feed.items), [feed.items]);
+    const grouped = useMemo(() => groupByDay(feed.items), [feed.items]);
     const termRe = useMemo(() => buildHighlightRegex(feed.term), [feed.term]);
     const isFetching = feed.status === "loading" || feed.revalidating || feed.deep;
     const showSpinnerIcon = isFetching && !!searchTerm;
@@ -1062,10 +1341,6 @@ export default function AnnouncementsModule({ T }) {
     };
 
     const typedTooShort = cleanSearchTerm(searchQuery).length === 1;
-    const markStyle = {
-        background: darkMode ? "rgba(129,140,248,0.30)" : "rgba(99,102,241,0.16)",
-        color: "inherit", borderRadius: 3, padding: "0 1px",
-    };
 
     const saveFilter = (query) => {
         const next = [...customFilters];
@@ -1090,401 +1365,217 @@ export default function AnnouncementsModule({ T }) {
         if (activeFilter === idx) setActiveFilter("all");
     };
 
-    const filterBarStyle = {
-        display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap",
-        padding: "0 0 18px",
-    };
+    // New query → collapse any open rows and return to the top of the feed.
+    useEffect(() => { setExpanded(new Set()); }, [queryKey]);
 
-    const tabStyle = (active) => ({
-        padding: "8px 18px", borderRadius: 8, border: `1.5px solid ${active ? "#5b5bd6" : T.border}`,
-        background: active ? (darkMode ? "rgba(91,91,214,0.18)" : "#eef2ff") : "transparent",
-        color: active ? "#5b5bd6" : T.subtext,
-        fontSize: 14, fontWeight: active ? 600 : 400,
-        cursor: "pointer", transition: "all .15s",
-        display: "flex", alignItems: "center", gap: 6,
-    });
+    const searchFor = useCallback((text) => {
+        setSearchQuery(text);
+        commitSearchNow(text);
+        rootRef.current?.scrollTo?.({ top: 0, behavior: "smooth" });
+    }, [commitSearchNow]);
+
+    const closeModal = useCallback(() => { setShowFilterModal(false); setEditingFilter(null); }, []);
+
+    const tabs = [
+        { id: "all", label: "All" },
+        { id: "important", label: "Important", sw: tk.amber },
+        { id: "results", label: "Results", sw: hueColor(tk, 158) },
+    ];
+    const scopeText = activeFilter === "important" ? "Showing non-recurring filings flagged as important"
+        : activeFilter === "results" ? "Showing financial results"
+            : typeof activeFilter === "number" ? <>Saved filter <strong>{customFilters[activeFilter]}</strong></>
+                : "Showing every filing, newest first";
+    const loadedCount = feed.items.length;
+    const refreshing = feed.revalidating || (feed.status === "loading" && loadedCount > 0);
 
     return (
-        <div style={{
-            width: "100%", minHeight: "100%", overflowY: "auto",
-            boxSizing: "border-box", fontFamily: "inherit",
-            color: T.text, background: T.bg,
-            padding: isMobile ? "0" : "22px 28px 36px",
-        }}>
-        <div style={{
-            width: "100%", maxWidth: isMobile ? "100%" : 1400,
-            margin: "0 auto", minHeight: "100%",
-            background: T.shellBg || T.surface,
-            border: isMobile ? "none" : `1px solid ${T.border}`,
-            borderRadius: isMobile ? 0 : ((T.radiusLg || 16) + 6),
-            boxShadow: T.shadow,
-            overflow: "hidden",
-            padding: isMobile ? "16px" : "28px 32px",
-            boxSizing: "border-box",
-        }}>
-            {/* Header */}
-            <div style={{ marginBottom: 32 }}>
-                <div style={{ fontSize: 12, color: T.subtext, marginBottom: 8, display: "flex", gap: 6, letterSpacing: "0.02em" }}>
-                    <span style={{ color: "#5b5bd6", cursor: "pointer" }}>Fundamentals</span>
-                    <span>›</span>
-                    <span>Announcements</span>
-                </div>
-                <h1 style={{ margin: 0, fontSize: 32, fontWeight: 700, color: T.text, letterSpacing: "-0.03em", lineHeight: 1.15 }}>
-                    Latest Announcements
-                </h1>
-                <p style={{ margin: "8px 0 0", fontSize: 15, color: T.subtext, lineHeight: 1.6 }}>
-                    Corporate disclosures and regulatory filings from listed companies
-                </p>
-            </div>
-
-            {/* Filter bar */}
-            <div style={{ marginBottom: 16 }}>
-                <div style={{ fontSize: 11, fontWeight: 700, color: T.subtext, marginBottom: 12, textTransform: "uppercase", letterSpacing: "0.09em" }}>
-                    Filters
-                </div>
-                <div style={filterBarStyle}>
-                    <button style={tabStyle(activeFilter === "all")} onClick={() => setActiveFilter("all")}>
-                        All
-                    </button>
-                    <button style={tabStyle(activeFilter === "important")} onClick={() => setActiveFilter("important")}>
-                        Important
-                    </button>
-                    <button style={tabStyle(activeFilter === "results")} onClick={() => setActiveFilter("results")}>
-                        Results
-                    </button>
-
-                    {/* Custom filters */}
-                    {customFilters.map((f, i) => (
-                        <div key={i} style={{ position: "relative", display: "flex" }}>
-                            <button
-                                style={{ ...tabStyle(activeFilter === i), paddingRight: 8 }}
-                                onClick={() => setActiveFilter(i)}
-                            >
-                                {f.length > 20 ? f.slice(0, 20) + "…" : f}
-                            </button>
-                            <button
-                                title="Edit"
-                                onClick={(e) => { e.stopPropagation(); setEditingFilter(i); setShowFilterModal(true); }}
-                                style={{ marginLeft: -1, padding: "0 5px", borderTop: `1.5px solid ${activeFilter === i ? "#5b5bd6" : T.border}`, borderRight: `1.5px solid ${activeFilter === i ? "#5b5bd6" : T.border}`, borderBottom: `1.5px solid ${activeFilter === i ? "#5b5bd6" : T.border}`, borderLeft: "none", borderRadius: "0 7px 7px 0", background: "transparent", cursor: "pointer", color: T.subtext, fontSize: 12, transition: "background .12s" }}
-                            >✎</button>
-                            <button
-                                title="Remove"
-                                onClick={(e) => { e.stopPropagation(); removeFilter(i); }}
-                                style={{ padding: "0 5px", borderTop: `1.5px solid ${activeFilter === i ? "#5b5bd6" : T.border}`, borderRight: `1.5px solid ${activeFilter === i ? "#5b5bd6" : T.border}`, borderBottom: `1.5px solid ${activeFilter === i ? "#5b5bd6" : T.border}`, borderLeft: "none", borderRadius: "0 7px 7px 0", marginLeft: -1, background: "transparent", cursor: "pointer", color: "#ef4444", fontSize: 12, transition: "background .12s" }}
-                            >×</button>
-                        </div>
-                    ))}
-
-                    <button
-                        style={{ ...tabStyle(false), color: "#5b5bd6", borderStyle: "dashed" }}
-                        onClick={() => { setEditingFilter(null); setShowFilterModal(true); }}
-                    >
-                        + Add Filter
-                    </button>
-                </div>
-
-                {/* Context line */}
-                <div style={{ fontSize: 13.5, color: T.subtext, marginBottom: 4, lineHeight: 1.6 }}>
-                    {activeFilter === "important" && (
-                        <>Showing <strong>non-recurring announcements</strong> identified by machine.</>
-                    )}
-                    {activeFilter === "all" && <>Showing all announcements.</>}
-                    {activeFilter === "results" && <>Showing financial results announcements.</>}
-                    {typeof activeFilter === "number" && (
-                        <>Showing results for: <strong>{customFilters[activeFilter]}</strong></>
-                    )}
-                </div>
-            </div>
-
-
-            {/* Search — sticky on mobile so it stays reachable while scrolling a long list */}
-            <style>{`
-                @keyframes te-spin { to { transform: rotate(360deg); } }
-                @keyframes te-shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
-                @keyframes te-bar { 0% { transform: translateX(-100%); } 100% { transform: translateX(350%); } }
-                @keyframes te-pop { from { opacity: 0; transform: translateY(6px) scale(.985); } to { opacity: 1; transform: none; } }
-                .te-ann-input::placeholder { color: ${T.subtext}; opacity: .75; }
-                .te-ann-input::-webkit-search-cancel-button { display: none; }
-                @media (prefers-reduced-motion: reduce) {
-                    [style*="te-shimmer"], [style*="te-bar"], [style*="te-pop"] { animation: none !important; }
-                }
-            `}</style>
-            <div role="search" style={{
-                position: isMobile ? "sticky" : "relative",
-                top: isMobile ? 0 : undefined,
-                zIndex: isMobile ? 20 : 10,
-                background: isMobile ? (T.shellBg || T.surface) : undefined,
-                paddingTop: isMobile ? 6 : undefined,
-                paddingBottom: isMobile ? 10 : undefined,
-                maxWidth: isMobile ? "100%" : 580,
-                marginBottom: isMobile ? 6 : 18,
-            }}>
-                <div style={{
-                    position: "relative", display: "flex", alignItems: "center", height: 52,
-                    borderRadius: 14, overflow: "hidden", background: T.surface,
-                    border: `1.5px solid ${searchFocused ? "#6366f1" : T.border}`,
-                    boxShadow: searchFocused
-                        ? "0 0 0 4px rgba(99,102,241,0.14), 0 14px 34px -16px rgba(99,102,241,0.55)"
-                        : (darkMode ? "none" : "0 1px 2px rgba(15,23,42,0.05)"),
-                    transition: "border-color .15s, box-shadow .2s",
-                }}>
-                    <span aria-hidden="true" style={{ width: 48, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                        {showSpinnerIcon ? (
-                            <span style={{
-                                width: 16, height: 16, borderRadius: "50%",
-                                border: `2px solid ${darkMode ? "rgba(129,140,248,0.3)" : "#c7d2fe"}`,
-                                borderTopColor: "#6366f1", animation: "te-spin .7s linear infinite",
-                            }} />
-                        ) : (
-                            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke={searchFocused ? "#6366f1" : T.subtext} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" style={{ transition: "stroke .15s" }}>
-                                <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
-                            </svg>
-                        )}
-                    </span>
-                    <input
-                        ref={inputRef}
-                        className="te-ann-input"
-                        type="search"
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        onKeyDown={onSearchKeyDown}
-                        onFocus={() => setSearchFocused(true)}
-                        onBlur={() => setSearchFocused(false)}
-                        placeholder="Search by ticker, company, or keyword…"
-                        aria-label="Search announcements"
-                        autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
-                        enterKeyHint="search" maxLength={80}
-                        style={{
-                            flex: 1, minWidth: 0, height: "100%", border: "none", outline: "none",
-                            background: "transparent", color: T.text, fontSize: 15.5,
-                            fontFamily: "inherit", padding: 0,
-                        }}
-                    />
-                    {searchQuery ? (
-                        <button
-                            type="button" onClick={clearSearch} aria-label="Clear search"
-                            style={{
-                                width: 24, height: 24, borderRadius: "50%", border: "none", margin: "0 14px 0 8px",
-                                background: darkMode ? "rgba(255,255,255,0.12)" : "rgba(15,23,42,0.08)",
-                                color: T.subtext, cursor: "pointer", padding: 0, flexShrink: 0,
-                                display: "flex", alignItems: "center", justifyContent: "center",
-                            }}
-                        >
-                            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round"><line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" /></svg>
+        <div className="an" ref={rootRef}>
+            <AnnStyles tk={tk} />
+            <div className="an-wrap">
+                {/* ── Header ── */}
+                <header className="an-head">
+                    <div>
+                        <div className="an-eyebrow">FinEdge · Corporate filings</div>
+                        <h1 className="an-h1">Announcements</h1>
+                        <p className="an-lede">Results, board outcomes, orders, deals and management changes from listed companies, as they are filed.</p>
+                    </div>
+                    <div className="an-headr">
+                        <span className="an-live"><span className="an-dot" />Live feed</span>
+                        <button type="button" className="an-btn" onClick={() => load({ force: true })} disabled={feed.status === "loading" && !loadedCount} title="Refresh">
+                            <span className={refreshing ? "spin" : ""}>{IC.refresh}</span>Refresh
                         </button>
-                    ) : !isMobile && (
-                        <kbd aria-hidden="true" style={{
-                            margin: "0 14px 0 8px", padding: "2px 8px", borderRadius: 6, fontSize: 12, fontFamily: "inherit",
-                            color: T.subtext, border: `1px solid ${T.border}`, background: darkMode ? "rgba(255,255,255,0.04)" : "rgba(15,23,42,0.03)",
-                        }}>/</kbd>
-                    )}
-                    {isFetching && (
-                        <div aria-hidden="true" style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 2, overflow: "hidden" }}>
-                            <div style={{ width: "30%", height: "100%", background: "linear-gradient(90deg, transparent, #6366f1, transparent)", animation: "te-bar 1.1s ease-in-out infinite" }} />
-                        </div>
-                    )}
-                </div>
+                    </div>
+                </header>
 
-                {typedTooShort && (
-                    <div style={{ fontSize: 12.5, color: T.subtext, margin: "8px 4px 0" }}>Keep typing — at least 2 characters.</div>
-                )}
+                {/* ── Sticky toolbar ── */}
+                <div className="an-bar">
+                    <div className="an-barcard">
+                        <div className="an-search" role="search">
+                            <div className={`an-sbox${searchFocused ? " focus" : ""}`}>
+                                <span className="an-sico">{showSpinnerIcon ? <span className="an-spinner" /> : IC.search}</span>
+                                <input
+                                    ref={inputRef} className="an-input" type="search"
+                                    value={searchQuery}
+                                    onChange={(e) => setSearchQuery(e.target.value)}
+                                    onKeyDown={onSearchKeyDown}
+                                    onFocus={() => setSearchFocused(true)}
+                                    onBlur={() => setSearchFocused(false)}
+                                    placeholder={isMobile ? "Ticker, company or keyword" : "Search by ticker, company or keyword…"}
+                                    aria-label="Search announcements"
+                                    autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
+                                    enterKeyHint="search" maxLength={80}
+                                />
+                                {searchQuery ? (
+                                    <button type="button" className="an-clear" onClick={clearSearch} aria-label="Clear search">{IC.x}</button>
+                                ) : !isMobile && <kbd className="an-kbd" aria-hidden="true">/</kbd>}
+                                {isFetching && <div className="an-progress" aria-hidden="true"><i /></div>}
+                            </div>
+                            {typedTooShort && <div className="an-hint">Keep typing — at least 2 characters.</div>}
 
-                {/* Recent + suggested searches */}
-                {menuOpen && menuItems.length > 0 && (
-                    <div
-                        onMouseDown={(e) => e.preventDefault()}
-                        style={{
-                            position: "absolute", top: 60, left: 0, right: 0, zIndex: 30, padding: 10,
-                            background: T.surface, border: `1px solid ${T.border}`, borderRadius: 14,
-                            boxShadow: darkMode ? "0 20px 50px -12px rgba(0,0,0,0.65)" : "0 20px 50px -14px rgba(15,23,42,0.28)",
-                            animation: "te-pop .16s ease both",
-                        }}
-                    >
-                        {recent.length > 0 && (
-                            <>
-                                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "4px 8px 6px" }}>
-                                    <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: "0.09em", textTransform: "uppercase", color: T.subtext }}>Recent</span>
-                                    <button type="button" onClick={() => setRecent([])} style={{ background: "none", border: "none", color: "#6366f1", fontSize: 12, cursor: "pointer", padding: 0 }}>Clear</button>
+                            {menuOpen && menuItems.length > 0 && (
+                                <div className="an-menu" onMouseDown={(e) => e.preventDefault()}>
+                                    {recent.length > 0 && (
+                                        <>
+                                            <div className="an-menu-h"><span>Recent</span><button type="button" className="an-link" onClick={() => setRecent([])}>Clear</button></div>
+                                            {recent.map((text, i) => (
+                                                <div key={text} role="button" tabIndex={-1}
+                                                    className={`an-menu-row${menuIdx === i ? " on" : ""}`}
+                                                    onClick={() => pickSearch(text)} onMouseEnter={() => setMenuIdx(i)}>
+                                                    <span className="ic">{IC.clock}</span>
+                                                    <span className="t">{text}</span>
+                                                    <button type="button" className="rm" aria-label={`Remove ${text}`}
+                                                        onClick={(e) => { e.stopPropagation(); setRecent((prev) => prev.filter((r) => r !== text)); }}>{IC.x}</button>
+                                                </div>
+                                            ))}
+                                        </>
+                                    )}
+                                    {menuItems.some(it => it.kind === "suggested") && (
+                                        <>
+                                            <div className="an-menu-h" style={{ marginTop: recent.length ? 6 : 0 }}><span>Try searching</span></div>
+                                            <div className="an-chips">
+                                                {menuItems.map((it, i) => it.kind === "suggested" && (
+                                                    <button key={it.text} type="button" className={`an-pill${menuIdx === i ? " on" : ""}`}
+                                                        onClick={() => pickSearch(it.text)} onMouseEnter={() => setMenuIdx(i)}>{it.text}</button>
+                                                ))}
+                                            </div>
+                                        </>
+                                    )}
                                 </div>
-                                {recent.map((text, i) => (
-                                    <div
-                                        key={text}
-                                        role="button" tabIndex={-1}
-                                        onClick={() => pickSearch(text)}
-                                        onMouseEnter={() => setMenuIdx(i)}
-                                        style={{
-                                            display: "flex", alignItems: "center", gap: 10, padding: "9px 10px", borderRadius: 9, cursor: "pointer",
-                                            background: menuIdx === i ? (darkMode ? "rgba(99,102,241,0.16)" : "#eef2ff") : "transparent",
-                                            color: T.text, fontSize: 14,
-                                        }}
-                                    >
-                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={T.subtext} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></svg>
-                                        <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{text}</span>
-                                        <button
-                                            type="button" aria-label={`Remove ${text}`}
-                                            onClick={(e) => { e.stopPropagation(); setRecent((prev) => prev.filter((r) => r !== text)); }}
-                                            style={{ background: "none", border: "none", color: T.subtext, cursor: "pointer", fontSize: 16, lineHeight: 1, padding: "0 4px" }}
-                                        >×</button>
-                                    </div>
-                                ))}
-                            </>
-                        )}
-                        <div style={{ padding: recent.length ? "12px 8px 6px" : "4px 8px 6px", fontSize: 11, fontWeight: 700, letterSpacing: "0.09em", textTransform: "uppercase", color: T.subtext }}>Try searching</div>
-                        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, padding: "2px 8px 6px" }}>
-                            {menuItems.map((it, i) => it.kind === "suggested" && (
-                                <button
-                                    key={it.text} type="button" onClick={() => pickSearch(it.text)}
-                                    onMouseEnter={() => setMenuIdx(i)}
-                                    style={{
-                                        padding: "6px 13px", borderRadius: 99, fontSize: 13, cursor: "pointer", color: T.text,
-                                        border: `1px solid ${menuIdx === i ? "#6366f1" : T.border}`,
-                                        background: menuIdx === i ? (darkMode ? "rgba(99,102,241,0.16)" : "#eef2ff") : "transparent",
-                                        transition: "all .12s",
-                                    }}
-                                >{it.text}</button>
+                            )}
+                        </div>
+
+                        <div className="an-seg" role="tablist" aria-label="Feed">
+                            {tabs.map(t => (
+                                <button key={t.id} type="button" role="tab" aria-selected={activeFilter === t.id}
+                                    className={activeFilter === t.id ? "on" : ""} onClick={() => setActiveFilter(t.id)}>
+                                    {t.sw && <span className="sw" style={{ background: t.sw }} />}{t.label}
+                                </button>
                             ))}
                         </div>
                     </div>
+
+                    <div className="an-saved">
+                        {customFilters.length > 0 && <span className="an-saved-l">Saved</span>}
+                        {customFilters.map((f, i) => (
+                            <span key={`${i}-${f}`} className={`an-sf${activeFilter === i ? " on" : ""}`}>
+                                <button type="button" onClick={() => setActiveFilter(i)} title={f} style={{ minWidth: 0 }}><span className="lbl">{f}</span></button>
+                                <button type="button" className="mini" title="Edit filter" aria-label={`Edit ${f}`}
+                                    onClick={() => { setEditingFilter(i); setShowFilterModal(true); }}>{IC.edit}</button>
+                                <button type="button" className="mini rm" title="Remove filter" aria-label={`Remove ${f}`}
+                                    onClick={() => removeFilter(i)}>{IC.x}</button>
+                            </span>
+                        ))}
+                        <button type="button" className="an-addf" onClick={() => { setEditingFilter(null); setShowFilterModal(true); }}>
+                            {IC.plus}{customFilters.length ? "New filter" : "Track a topic"}
+                        </button>
+                    </div>
+                </div>
+
+                {/* ── Meta line ── */}
+                <div className="an-meta" aria-live="polite">
+                    {searchTerm ? (
+                        <span>
+                            Results for <strong>“{searchTerm}”</strong>
+                            {feed.status === "ready" && feed.term === searchTerm && loadedCount > 0 && (
+                                <> · <span className="an-mono">{loadedCount}{feed.hasMore ? "+" : ""}</span> filing{loadedCount === 1 && !feed.hasMore ? "" : "s"}</>
+                            )}
+                        </span>
+                    ) : <span>{scopeText}</span>}
+                    {feed.deep && <span className="an-badge"><span className="an-spinner" />Searching filing text…</span>}
+                    {!feed.deep && refreshing && <span className="an-badge"><span className="an-spinner" />Updating</span>}
+                    {searchTerm && <button type="button" className="an-link" style={{ marginLeft: "auto" }} onClick={clearSearch}>Clear search</button>}
+                </div>
+
+                {feed.notice === "deep-unavailable" && (
+                    <div className="an-notice" role="status">
+                        <span style={{ flex: 1, minWidth: 220 }}><strong>Showing ticker &amp; company matches.</strong> Searching inside filing text is busy right now.</span>
+                        <button type="button" className="an-btn" onClick={() => load({ force: true })}>Search again</button>
+                    </div>
                 )}
+
+                {/* ── Feed + aside ── */}
+                <div className="an-grid">
+                    <div style={{ minWidth: 0 }}>
+                        {feed.status === "error" ? (
+                            <ErrorState tk={tk} error={feed.error} searching={!!searchTerm} onRetry={() => load({ force: true })} onClear={clearSearch} />
+                        ) : feed.status === "loading" && loadedCount === 0 ? (
+                            <div aria-busy="true">
+                                <span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>Loading announcements…</span>
+                                <SkeletonList count={6} />
+                            </div>
+                        ) : grouped.length === 0 ? (
+                            <EmptyState tk={tk} term={searchTerm} canWiden={activeFilter !== "all"} onClear={clearSearch} onWiden={() => setActiveFilter("all")} />
+                        ) : (
+                            <div className={`an-feed${feed.status === "loading" ? " dim" : ""}`} aria-busy={feed.status === "loading"}>
+                                {grouped.map(g => (
+                                    <section key={g.key} className="an-day">
+                                        <div className="an-dayh">
+                                            <span className="l">{g.label}</span>
+                                            <span className="s">{g.sub}</span>
+                                            <span className="rule" />
+                                            <span className="n">{g.items.length} {g.items.length === 1 ? "FILING" : "FILINGS"}</span>
+                                        </div>
+                                        <div className="an-list">
+                                            {g.items.map(item => (
+                                                <AnnouncementRow
+                                                    key={item.seq_id ?? `${item.symbol}-${item.announcement_datetime}`}
+                                                    item={item} tk={tk} termRe={termRe} now={now} isToday={g.isToday}
+                                                    expanded={expanded.has(item.seq_id)} onToggle={toggleRow} openTicker={openTicker}
+                                                />
+                                            ))}
+                                        </div>
+                                    </section>
+                                ))}
+
+                                {feed.hasMore && !feed.deep && <div ref={sentinelRef} style={{ height: 1 }} />}
+                                {feed.hasMore && !feed.deep && (
+                                    feed.loadingMore ? <SkeletonList count={2} />
+                                        : feed.moreError ? (
+                                            <div className="an-more" style={{ gap: 10, alignItems: "center", fontSize: 13, color: tk.sub }}>
+                                                Couldn’t load more announcements.
+                                                <button type="button" className="an-link" onClick={loadMore}>Try again</button>
+                                            </div>
+                                        ) : (
+                                            <div className="an-more"><button type="button" className="an-btn" onClick={loadMore}>Load more {IC.chev}</button></div>
+                                        )
+                                )}
+                                {!feed.hasMore && feed.status === "ready" && (
+                                    <div className="an-end">{searchTerm ? "End of results" : "You’re all caught up"}</div>
+                                )}
+                            </div>
+                        )}
+                    </div>
+                    {feed.status !== "error" && <FeedAside tk={tk} items={feed.items} onSearch={searchFor} />}
+                </div>
             </div>
 
-            {/* Result summary */}
-            {searchTerm && (
-                <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", margin: "0 0 16px", fontSize: 13.5, color: T.subtext }}>
-                    <span aria-live="polite">
-                        Results for <strong style={{ color: T.text }}>“{searchTerm}”</strong>
-                        {feed.status === "ready" && feed.term === searchTerm && feed.items.length > 0 && (
-                            <> · {feed.items.length}{feed.hasMore ? "+" : ""} announcement{feed.items.length === 1 && !feed.hasMore ? "" : "s"}</>
-                        )}
-                    </span>
-                    {feed.deep && (
-                        <span style={{
-                            display: "inline-flex", alignItems: "center", gap: 7, padding: "3px 11px", borderRadius: 99, fontSize: 12,
-                            color: "#6366f1", background: darkMode ? "rgba(99,102,241,0.14)" : "#eef2ff",
-                            border: `1px solid ${darkMode ? "rgba(99,102,241,0.3)" : "#c7d2fe"}`,
-                        }}>
-                            <span style={{ width: 10, height: 10, borderRadius: "50%", border: "2px solid rgba(99,102,241,0.3)", borderTopColor: "#6366f1", animation: "te-spin .7s linear infinite" }} />
-                            Searching announcement text…
-                        </span>
-                    )}
-                    <button type="button" onClick={clearSearch} style={{ background: "none", border: "none", color: "#6366f1", cursor: "pointer", fontSize: 13, padding: 0, marginLeft: "auto" }}>Clear search</button>
-                </div>
-            )}
-
-            {/* Soft notice: full-text arm was unavailable, ticker/company matches are still shown */}
-            {feed.notice === "deep-unavailable" && (
-                <div role="status" style={{
-                    display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 16, padding: "12px 16px", borderRadius: 12,
-                    background: darkMode ? "rgba(245,158,11,0.10)" : "#fffbeb",
-                    border: `1px solid ${darkMode ? "rgba(245,158,11,0.28)" : "#fde68a"}`,
-                    color: darkMode ? "#fbbf24" : "#92400e", fontSize: 13.5, lineHeight: 1.5,
-                }}>
-                    <span style={{ flex: 1, minWidth: 220 }}>
-                        <strong>Showing ticker &amp; company matches.</strong> Searching inside announcement text is busy right now.
-                    </span>
-                    <button type="button" onClick={() => load({ force: true })} style={{
-                        padding: "6px 14px", borderRadius: 8, cursor: "pointer", fontSize: 13, fontWeight: 600,
-                        background: "transparent", color: "inherit", border: "1px solid currentColor",
-                    }}>Search again</button>
-                </div>
-            )}
-
-            {/* Content */}
-            {feed.status === "error" ? (
-                <ErrorState T={T} darkMode={darkMode} error={feed.error} searching={!!searchTerm}
-                    onRetry={() => load({ force: true })} onClear={clearSearch} />
-            ) : feed.status === "loading" && feed.items.length === 0 ? (
-                <div aria-busy="true" aria-live="polite">
-                    <span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>Loading announcements…</span>
-                    <SkeletonCards T={T} darkMode={darkMode} count={6} />
-                </div>
-            ) : Object.keys(grouped).length === 0 ? (
-                <EmptyState T={T} darkMode={darkMode} term={searchTerm} canWiden={activeFilter !== "all"}
-                    onClear={clearSearch} onWiden={() => setActiveFilter("all")} />
-            ) : (
-                <div
-                    aria-busy={feed.status === "loading"}
-                    style={{
-                        display: "flex", flexDirection: "column", gap: 28,
-                        opacity: feed.status === "loading" ? 0.5 : 1, transition: "opacity .2s",
-                    }}
-                >
-                    {Object.entries(grouped).map(([dateLabel, items]) => (
-                        <div key={dateLabel} style={{ contentVisibility: "auto", containIntrinsicSize: "0 400px" }}>
-                            {/* Date group header */}
-                            <div style={{
-                                fontSize: 13, fontWeight: 700, color: T.subtext,
-                                marginBottom: 14, paddingBottom: 10,
-                                borderBottom: `1px solid ${T.border}`,
-                                letterSpacing: "0.06em", textTransform: "uppercase",
-                            }}>
-                                {dateLabel}
-                            </div>
-
-                            {/* Cards */}
-                            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                                {items.map((item) => (
-                                    <AnnouncementCard
-                                        key={item.seq_id}
-                                        item={item}
-                                        T={T}
-                                        darkMode={darkMode}
-                                        termRe={termRe}
-                                        markStyle={markStyle}
-                                    />
-                                ))}
-                            </div>
-                        </div>
-                    ))}
-
-                    {/* Load more — auto-fires ~600px before this scrolls into view */}
-                    {feed.hasMore && !feed.deep && <div ref={sentinelRef} style={{ height: 1 }} />}
-                    {feed.hasMore && !feed.deep && (
-                        <div style={{ textAlign: "center", paddingTop: 4, paddingBottom: 16 }}>
-                            {feed.loadingMore ? (
-                                <SkeletonCards T={T} darkMode={darkMode} count={2} />
-                            ) : feed.moreError ? (
-                                <div style={{ fontSize: 14, color: T.subtext }}>
-                                    Couldn’t load more announcements.{" "}
-                                    <button type="button" onClick={loadMore} style={{ background: "none", border: "none", color: "#6366f1", cursor: "pointer", fontSize: 14, fontWeight: 600, padding: 0 }}>Try again</button>
-                                </div>
-                            ) : (
-                                <button
-                                    onClick={loadMore}
-                                    style={{
-                                        padding: "12px 32px", borderRadius: 10,
-                                        border: `1.5px solid ${T.border}`,
-                                        background: "transparent", color: T.text,
-                                        cursor: "pointer", fontSize: 14, fontWeight: 500,
-                                        transition: "background .15s", letterSpacing: "0.01em",
-                                    }}
-                                    onMouseEnter={(e) => (e.currentTarget.style.background = T.surface)}
-                                    onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
-                                >
-                                    Load more
-                                </button>
-                            )}
-                        </div>
-                    )}
-                    {!feed.hasMore && feed.status === "ready" && (
-                        <div style={{ textAlign: "center", fontSize: 13, color: T.subtext, paddingBottom: 12 }}>
-                            {searchTerm ? "End of results" : "You’re all caught up"}
-                        </div>
-                    )}
-                </div>
-            )}
-
-
-            {/* Filter Modal */}
             {showFilterModal && (
                 <FilterModal
                     existing={editingFilter !== null ? customFilters[editingFilter] : ""}
                     onSave={saveFilter}
-                    onClose={() => { setShowFilterModal(false); setEditingFilter(null); }}
-                    T={T}
+                    onClose={closeModal}
                 />
             )}
-        </div>
         </div>
     );
 }

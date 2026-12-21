@@ -467,7 +467,7 @@ export function prefetchFiiDiiData() {
 //    Green / red only ever mean direction (buying / selling, long / short).
 //  • Charts: memoized static layer + rAF-throttled crosshair; bars drawn as one
 //    <path> per series. Hover never re-renders the paths.
-//  • Layout: 1280px content column, 12-col rhythm, 16/20px gaps, 16px card radius.
+//  • Layout: 1440px content column, 12-col rhythm, 16/20px gaps, 16px card radius.
 // ═══════════════════════════════════════════════════════════════════════════════
 const FII_C = "#6366f1", DII_C = "#f59e0b";
 const MINUS = "\u2212";
@@ -1925,12 +1925,13 @@ const FiiDiiModuleInner = ({ T: themeProp, isVisible = true }) => {
   }, [refreshing, activeTab]);
   const retryDeriv = useCallback(() => { derivLoadedYearsRef.current = 0; setDerivStatus("loading"); setDerivNonce((x) => x + 1); }, []);
 
-  const padX = isMobile ? 14 : 32;
+  const padX = isMobile ? 12 : 28;
   const shell = {
     width: "100%", minHeight: "100%", height: "100%", overflowY: "auto", fontFamily: T.fontSans,
     color: T.text, background: T.bg, ...rootVars(T),
   };
-  const column = { maxWidth: 1280, margin: "0 auto", paddingLeft: padX, paddingRight: padX };
+  // Same content width and side padding as the other TechEdge / FinEdge pages
+  const column = { maxWidth: 1440, margin: "0 auto", paddingLeft: padX, paddingRight: padX };
 
   if (loading) return (
     <div className="fdm-root" style={shell}><FdmStyle />

@@ -1061,6 +1061,9 @@ function DashboardLensIcon({ type, size = 16 }) {
     if (type === "journal") return <svg {...common}><path d="M7 3h8l4 4v14H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" /><path d="M14 3v5h5" /><path d="M9 14h6" /></svg>;
     if (type === "screens") return <svg {...common}><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M7 9h10" /><path d="M7 14h6" /></svg>;
     if (type === "rotation") return <svg {...common}><path d="M21 12a9 9 0 1 1-3-6.7" /><path d="M21 3v6h-6" /></svg>;
+    if (type === "rrg") return <svg {...common}><path d="M12 3v18" /><path d="M3 12h18" /><circle cx="17" cy="7" r="1.8" fill="currentColor" stroke="none" /><path d="M7.5 15.5c1.5-3 4-5.5 8-7.5" /></svg>;
+    if (type === "industry") return <svg {...common}><path d="M4 20h16" /><rect x="5" y="11" width="3.5" height="9" rx="1" /><rect x="10.25" y="6" width="3.5" height="14" rx="1" /><rect x="15.5" y="13.5" width="3.5" height="6.5" rx="1" /><path d="M12 2.5l.9 1.8 2 .3-1.45 1.4.35 2-1.8-.95-1.8.95.35-2L9.1 4.6l2-.3z" fill="currentColor" stroke="none" /></svg>;
+    if (type === "finscreen") return <svg {...common}><path d="M3 4h18l-7 8.5V19l-4 2v-8.5z" /><path d="M17.5 15.5h4" /><path d="M17.5 19h4" /></svg>;
     if (type === "movers") return <svg {...common}><path d="M7 4v16" /><path d="M3 8l4-4 4 4" /><path d="M17 20V4" /><path d="M13 16l4 4 4-4" /></svg>;
     if (type === "trend") return <svg {...common}><path d="M4 20h16" /><path d="M5 16c3-1 4-6 7-7s5 1 7-4" /><path d="M16 5h3v3" /></svg>;
     if (type === "leaders") return <svg {...common}><path d="M3 17l6-6 4 4 8-8" /><path d="M14 7h7v7" /><circle cx="19" cy="5" r="1.5" fill="currentColor" stroke="none" /></svg>;
@@ -2591,10 +2594,7 @@ const HeroDesktopCarousel = React.memo(function HeroDesktopCarousel({ D, items, 
 // whose arrow fills with the tint on hover. Hover/focus live in CSS so the
 // tiles don't re-render on mouse movement.
 const LENS_CSS = `
-.sd-lens-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px}
-@media (max-width:1180px){.sd-lens-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
-.sd-lens-grid.is-compact{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.sd-lens{position:relative;overflow:hidden;min-width:0;display:flex;flex-direction:column;align-items:stretch;text-align:left;cursor:pointer;font-family:inherit;margin:0;padding:14px 14px 0;border-radius:10px;border:1px solid var(--lens-border);background:var(--lens-bg);color:var(--lens-text);box-shadow:var(--lens-shadow);transition:transform .22s cubic-bezier(.2,.8,.2,1),box-shadow .22s ease,border-color .22s ease}
+.sd-lens{position:relative;overflow:hidden;min-width:0;display:flex;flex-direction:column;align-items:stretch;text-align:left;cursor:pointer;font-family:inherit;margin:0;padding:13px 13px 0;border-radius:10px;height:100%;border:1px solid var(--lens-border);background:var(--lens-bg);color:var(--lens-text);box-shadow:var(--lens-shadow);transition:transform .22s cubic-bezier(.2,.8,.2,1),box-shadow .22s ease,border-color .22s ease}
 .sd-lens::before{content:"";position:absolute;top:0;left:14px;right:14px;height:2px;border-radius:0 0 2px 2px;background:linear-gradient(90deg,var(--lens-tint),var(--lens-tint-0));opacity:.55;transition:opacity .22s ease}
 .sd-lens::after{content:"";position:absolute;top:-70px;right:-70px;width:180px;height:180px;border-radius:50%;background:radial-gradient(circle,var(--lens-glow) 0%,var(--lens-tint-0) 70%);opacity:0;transition:opacity .3s ease;pointer-events:none}
 .sd-lens>*{position:relative;z-index:1}
@@ -2641,8 +2641,8 @@ const DashboardLensTile = React.memo(function DashboardLensTile({ D, lens, locke
     const cta = locked ? "Login to unlock" : lens.action;
     const stat = lens.stat;
     const chipBase = {
-        flexShrink: 0, display: "inline-flex", alignItems: "center", gap: 5, height: 22, padding: "0 8px", borderRadius: 999,
-        fontSize: 11, fontWeight: 600, lineHeight: 1, whiteSpace: "nowrap",
+        flexShrink: 0, display: "inline-flex", alignItems: "center", gap: isCompact ? 3 : 5, height: isCompact ? 20 : 22, padding: isCompact ? "0 6px" : "0 8px", borderRadius: 999,
+        fontSize: isCompact ? 10.5 : 11, fontWeight: 600, lineHeight: 1, whiteSpace: "nowrap",
     };
 
     return (
@@ -2651,12 +2651,12 @@ const DashboardLensTile = React.memo(function DashboardLensTile({ D, lens, locke
             className="sd-lens"
             onClick={lens.onClick}
             aria-label={`${lens.title}, ${lens.meta}. ${cta}`}
-            style={{ ...vars, minHeight: isCompact ? 138 : 150 }}
+            style={{ ...vars, minHeight: isCompact ? 124 : 136, ...(isCompact ? { padding: "11px 11px 0" } : null) }}
         >
             {/* icon tile | live stat / lock */}
             <span style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8, minWidth: 0 }}>
                 <span style={{
-                    width: 34, height: 34, minWidth: 34, borderRadius: 9, display: "inline-flex", alignItems: "center", justifyContent: "center",
+                    width: isCompact ? 30 : 32, height: isCompact ? 30 : 32, minWidth: isCompact ? 30 : 32, borderRadius: 9, display: "inline-flex", alignItems: "center", justifyContent: "center",
                     color: tint, background: withAlpha(tint, D.isDark ? 0.18 : 0.1), border: `1px solid ${withAlpha(tint, D.isDark ? 0.32 : 0.18)}`,
                 }}>
                     <DashboardLensIcon type={lens.type} size={17} />
@@ -2673,23 +2673,23 @@ const DashboardLensTile = React.memo(function DashboardLensTile({ D, lens, locke
                         border: `1px solid ${withAlpha(stat.tone, 0.2)}`,
                     }}>
                         <FlowArrow up={stat.up} />
-                        {stat.text}
+                        {isCompact && stat.short ? stat.short : stat.text}
                     </span>
                 ) : null}
             </span>
 
             {/* title + meta */}
-            <span style={{ display: "block", minWidth: 0, marginTop: 12, marginBottom: 14 }}>
-                <span style={{ display: "block", fontSize: 15, fontWeight: 600, letterSpacing: "-0.01em", color: D.text, fontFamily: HERO_SANS, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{lens.title}</span>
-                <span style={{ display: "block", marginTop: 3, fontSize: 12.5, color: D.subtext, fontFamily: HERO_SANS, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{lens.meta}</span>
+            <span style={{ display: "block", minWidth: 0, marginTop: 11, marginBottom: 12 }}>
+                <span style={{ display: "block", fontSize: isCompact ? 14 : 14.5, fontWeight: 600, letterSpacing: "-0.01em", color: D.text, fontFamily: HERO_SANS, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{lens.title}</span>
+                <span style={{ display: "block", marginTop: 3, fontSize: isCompact ? 11.5 : 12.5, color: D.subtext, fontFamily: HERO_SANS, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{lens.meta}</span>
             </span>
 
             {/* footer CTA */}
             <span style={{
                 marginTop: "auto", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8,
-                padding: "10px 0 12px", borderTop: `1px solid ${D.isDark ? "rgba(226,232,240,0.08)" : "rgba(15,23,42,0.06)"}`,
+                padding: "9px 0 11px", borderTop: `1px solid ${D.isDark ? "rgba(226,232,240,0.08)" : "rgba(15,23,42,0.06)"}`,
             }}>
-                <span style={{ minWidth: 0, fontSize: 12, fontWeight: 600, letterSpacing: "0.01em", color: locked ? D.subtext : tint, fontFamily: HERO_SANS, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{cta}</span>
+                <span style={{ minWidth: 0, fontSize: isCompact ? 11.5 : 12, fontWeight: 600, letterSpacing: "0.01em", color: locked ? D.subtext : tint, fontFamily: HERO_SANS, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{cta}</span>
                 <span className="sd-lens-go" aria-hidden="true" style={{
                     flexShrink: 0, width: 24, height: 24, borderRadius: "50%", display: "inline-flex", alignItems: "center", justifyContent: "center",
                 }}>
@@ -2709,6 +2709,9 @@ const PremiumDashboardHero = React.memo(function PremiumDashboardHero({ D, isCom
     const lensTint = {
         breadth: D.isDark ? "#22d3ee" : "#0e7490",
         techlens: D.isDark ? "#818cf8" : "#4338ca",
+        rrg: D.isDark ? "#38bdf8" : "#0369a1",
+        industry: D.isDark ? "#4ade80" : "#15803d",
+        finscreen: D.isDark ? "#e0b354" : "#96721f",
         flow: D.isDark ? "#e0b64a" : "#a8741a",
         learn: D.accent || "#1e3a5f",
         watchlist: D.isDark ? "#a78bfa" : "#6d28d9",
@@ -2717,7 +2720,7 @@ const PremiumDashboardHero = React.memo(function PremiumDashboardHero({ D, isCom
 
     // Live read-outs on the two data-backed tiles (no extra fetches: both feeds are already loaded for the hero).
     const breadthStat = Number.isFinite(sma50Pct)
-        ? { text: `${sma50Pct.toFixed(0)}% > 50D`, tone: sma50Pct >= 50 ? (D.pos || "#0e7a53") : (D.neg || "#c23b3b"), up: sma50Pct >= 50 }
+        ? { text: `${sma50Pct.toFixed(0)}% > 50D`, short: `${sma50Pct.toFixed(0)}%`, tone: sma50Pct >= 50 ? (D.pos || "#0e7a53") : (D.neg || "#c23b3b"), up: sma50Pct >= 50 }
         : null;
     const flowLatest = Array.isArray(fiiDiiData) && fiiDiiData.length ? fiiDiiData[0] : null;
     const flowNet = flowLatest ? (() => {
@@ -2726,17 +2729,26 @@ const PremiumDashboardHero = React.memo(function PremiumDashboardHero({ D, isCom
         return f == null && d == null ? null : (f || 0) + (d || 0);
     })() : null;
     const flowStat = flowNet != null
-        ? { text: `${flowFmt(flowNet)} Cr`, tone: flowNet >= 0 ? (D.pos || "#0e7a53") : (D.neg || "#c23b3b"), up: flowNet >= 0 }
+        ? { text: `${flowFmt(flowNet)} Cr`, short: flowFmt(flowNet), tone: flowNet >= 0 ? (D.pos || "#0e7a53") : (D.neg || "#c23b3b"), up: flowNet >= 0 }
         : null;
 
     const lenses = [
         { key: "breadth", type: "breadth", tint: lensTint.breadth, title: "Breadth", meta: "Market participation", action: "Market Breadth", stat: breadthStat, onClick: () => onNavigate?.("technical", "breadth") },
-        { key: "techlens", type: "leaders", tint: lensTint.techlens, title: "TechLens", meta: "Identify leaders", action: "Technical Screens", locked: true, onClick: () => (userToken ? onNavigate?.("technical", "screens") : onLogin?.()) },
+        { key: "techlens", type: "leaders", tint: lensTint.techlens, title: "TechLens", meta: "Identify leaders", action: "Tech Screens", locked: true, onClick: () => (userToken ? onNavigate?.("technical", "screens") : onLogin?.()) },
+        { key: "rrg", type: "rrg", tint: lensTint.rrg, title: "Sector RRG", meta: "Sector rotation", action: "Open RRG", onClick: () => onNavigate?.("technical", "rotation") },
+        { key: "industry", type: "industry", tint: lensTint.industry, title: "Industry Scan", meta: "Leading industries", action: "Industry ranks", onClick: () => onNavigate?.("technical", "industries") },
+        { key: "finscreen", type: "finscreen", tint: lensTint.finscreen, title: "FinScreen", meta: "Fundamental screens", action: "Open screener", onClick: () => onNavigate?.("financial", "screener") },
         { key: "flow", type: "flow", tint: lensTint.flow, title: "Institutions", meta: "FII / DII flows", action: "Flow Desk", stat: flowStat, onClick: () => onNavigate?.("financial", "fiidii") },
         { key: "learn", type: "learn", tint: lensTint.learn, title: "Learn", meta: "Guided lessons", action: "Start learning", onClick: () => onNavigate?.("learn") },
         { key: "watchlist", type: "watchlist", tint: lensTint.watchlist, title: "Watchlist", meta: "Saved setups", action: "Open lists", onClick: () => onNavigate?.("watchlist") },
         { key: "journal", type: "journal", tint: lensTint.journal, title: "Journal", meta: "P&L and execution", action: "Review trades", onClick: () => onNavigate?.("tradevault", "dashboard") },
     ];
+
+    const lensItems = lenses.map(lens => ({
+        key: lens.key,
+        label: lens.title,
+        node: <DashboardLensTile D={D} lens={lens} locked={!!lens.locked && !userToken} isCompact={isCompact} />,
+    }));
 
     const lensGrid = (
         <div style={{ marginTop: isCompact ? 0 : 28 }}>
@@ -2745,11 +2757,17 @@ const PremiumDashboardHero = React.memo(function PremiumDashboardHero({ D, isCom
                 <span style={{ fontSize: 11, fontWeight: 600, letterSpacing: "0.11em", textTransform: "uppercase", color: D.muted, fontFamily: HERO_SANS, whiteSpace: "nowrap" }}>Quick access</span>
                 <span aria-hidden="true" style={{ flex: 1, height: 1, background: D.panelBorder }} />
             </div>
-            <div className={`sd-lens-grid${isCompact ? " is-compact" : ""}`}>
-                {lenses.map(lens => (
-                    <DashboardLensTile key={lens.key} D={D} lens={lens} locked={!!lens.locked && !userToken} isCompact={isCompact} />
-                ))}
-            </div>
+            {/* Swipeable row: as many tiles as fit (up to all nine), the next one peeking in */}
+            <HeroDesktopCarousel
+                D={D}
+                items={lensItems}
+                cardMin={isCompact ? 132 : 168}
+                maxPerView={isCompact ? 3 : lenses.length}
+                gap={isCompact ? 10 : 12}
+                peek={isCompact ? 0.25 : 0.4}
+                fadeBg={isCompact ? D.panelBg : (D.isDark ? D.panelBg : "#f6f8fa")}
+                ariaLabel="Quick access"
+            />
         </div>
     );
 
@@ -5745,6 +5763,41 @@ function ScreenerPreviewVisual({ D, tint }) {
     );
 }
 
+// Industry Scan: four ranked industries with a strength bar, status dot and the top stock.
+function IndustryScanVisual({ D, tint }) {
+    const pos = D.pos || "#0e7a53";
+    const amber = "#d97706";
+    const rows = [
+        { r: 1, name: "Aerospace & Defense", s: 92, q: pos, t: "HAL", d: 7 },
+        { r: 2, name: "Capital Markets", s: 86, q: pos, t: "BSE", d: 3 },
+        { r: 3, name: "Electrical Equipment", s: 81, q: amber, t: "CGPOWER", d: -1 },
+        { r: 4, name: "Auto Components", s: 77, q: pos, t: "SONACOMS", d: 5 },
+    ];
+    return (
+        <div className="sd-xp-panel">
+            <PromoPanelHead D={D} label="Industry ranks" />
+            <div className="sd-xp-fill" style={{ justifyContent: "space-between", gap: 6 }}>
+                {rows.map(x => (
+                    <div key={x.name} style={{ flex: "1 1 0", minHeight: 32, maxHeight: 46, display: "grid", gridTemplateColumns: "14px minmax(0,1fr) 44px auto", alignItems: "center", gap: 8, padding: "0 10px", borderRadius: 9, background: D.panelBg, border: `1px solid ${D.panelBorder}`, minWidth: 0 }}>
+                        <span style={{ fontFamily: HERO_MONO, fontSize: 11.5, fontWeight: 600, color: x.r === 1 ? tint : D.muted, textAlign: "center" }}>{x.r}</span>
+                        <span style={{ minWidth: 0, display: "flex", alignItems: "center", gap: 7 }}>
+                            <span aria-hidden="true" style={{ width: 7, height: 7, minWidth: 7, borderRadius: "50%", background: x.q }} />
+                            <span style={{ fontSize: 12.5, fontWeight: 600, color: D.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{x.name}</span>
+                        </span>
+                        <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                            <span aria-hidden="true" style={{ flex: 1, height: 4, borderRadius: 2, background: withAlpha(D.muted, D.isDark ? 0.3 : 0.22), overflow: "hidden" }}>
+                                <span style={{ display: "block", width: `${x.s}%`, height: "100%", borderRadius: 2, background: tint }} />
+                            </span>
+                            <span style={{ fontFamily: HERO_MONO, fontSize: 11, fontWeight: 600, color: D.text }}>{x.s}</span>
+                        </span>
+                        <span style={{ fontFamily: HERO_MONO, fontSize: 10, fontWeight: 600, color: tint, background: withAlpha(tint, D.isDark ? 0.18 : 0.1), borderRadius: 6, padding: "2px 5px", whiteSpace: "nowrap" }}>{x.t}</span>
+                    </div>
+                ))}
+            </div>
+        </div>
+    );
+}
+
 // Learn, Stock Screener, Journal, FII / DII Flows, Watchlist, Announcements, Sector Rotation and Technical Screens
 // share one swipeable row (same carousel as the cards above): two per view on
 // desktop with the next card peeking in, one per view on compact screens.
@@ -5757,6 +5810,7 @@ const ExploreCards = React.memo(function ExploreCards({ D, isCompact, onNavigate
     const screenTint = D.isDark ? "#818cf8" : "#4338ca";
     const flowTint = D.isDark ? "#2dd4bf" : "#0f766e";
     const screenerTint = D.isDark ? "#e0b354" : "#96721f";
+    const industryTint = D.isDark ? "#4ade80" : "#15803d";
     const iconProps = { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" };
     const items = useMemo(() => [
         {
@@ -5787,7 +5841,7 @@ const ExploreCards = React.memo(function ExploreCards({ D, isCompact, onNavigate
                     D={D}
                     isCompact={isCompact}
                     tint={screenerTint}
-                    eyebrow="Stock Screener"
+                    eyebrow="FinScreen · Fundamentals"
                     icon={<svg {...iconProps}><path d="M3 3v18h18" /><rect x="7" y="12" width="3" height="5" rx="0.5" /><rect x="12" y="8" width="3" height="9" rx="0.5" /><rect x="17" y="5" width="3" height="12" rx="0.5" /></svg>}
                     title="Find the next compounder"
                     blurb="Screen every NSE company on 120+ fundamentals, or start from 20 ready-made scanners."
@@ -5796,6 +5850,46 @@ const ExploreCards = React.memo(function ExploreCards({ D, isCompact, onNavigate
                     onOpen={() => onNavigate && onNavigate("financial", "screener")}
                 >
                     <ScreenerPreviewVisual D={D} tint={screenerTint} />
+                </ExplorePromoCard>
+            ),
+        },
+        {
+            key: "industry-scan",
+            label: "Industry Scan",
+            node: (
+                <ExplorePromoCard
+                    D={D}
+                    isCompact={isCompact}
+                    tint={industryTint}
+                    eyebrow="Industry Scan"
+                    icon={<svg {...iconProps}><path d="M4 20h16" /><rect x="5" y="11" width="3.5" height="9" rx="1" /><rect x="10.25" y="6" width="3.5" height="14" rx="1" /><rect x="15.5" y="13.5" width="3.5" height="6.5" rx="1" /></svg>}
+                    title="Spot the industries leading the market"
+                    blurb="Every NSE industry ranked on relative strength, trend breadth and earnings growth, with the stocks leading each one."
+                    chips={["Industry ranks", "Stage 2 breadth", "Leaders", "Heatmap"]}
+                    cta="Open Industry Scan"
+                    onOpen={() => onNavigate && onNavigate("technical", "industries")}
+                >
+                    <IndustryScanVisual D={D} tint={industryTint} />
+                </ExplorePromoCard>
+            ),
+        },
+        {
+            key: "sector-rotation",
+            label: "Sector Rotation",
+            node: (
+                <ExplorePromoCard
+                    D={D}
+                    isCompact={isCompact}
+                    tint={rotTint}
+                    eyebrow="Sector RRG"
+                    icon={<svg {...iconProps}><path d="M21 12a9 9 0 1 1-3-6.7" /><polyline points="21 3 21 9 15 9" /></svg>}
+                    title="See where the money is moving"
+                    blurb="A relative rotation graph of which sectors are leading, improving, weakening or lagging the market."
+                    chips={["Leading", "Improving", "Weakening", "Lagging"]}
+                    cta="Open Sector RRG"
+                    onOpen={() => onNavigate && onNavigate("technical", "rotation")}
+                >
+                    <RotationPreviewVisual D={D} tint={rotTint} />
                 </ExplorePromoCard>
             ),
         },
@@ -5880,26 +5974,6 @@ const ExploreCards = React.memo(function ExploreCards({ D, isCompact, onNavigate
             ),
         },
         {
-            key: "sector-rotation",
-            label: "Sector Rotation",
-            node: (
-                <ExplorePromoCard
-                    D={D}
-                    isCompact={isCompact}
-                    tint={rotTint}
-                    eyebrow="Sector Rotation"
-                    icon={<svg {...iconProps}><path d="M21 12a9 9 0 1 1-3-6.7" /><polyline points="21 3 21 9 15 9" /></svg>}
-                    title="See where the money is moving"
-                    blurb="A relative rotation graph of which sectors are leading, improving, weakening or lagging the market."
-                    chips={["Leading", "Improving", "Weakening", "Lagging"]}
-                    cta="Open Sector Rotation"
-                    onOpen={() => onNavigate && onNavigate("technical", "rotation")}
-                >
-                    <RotationPreviewVisual D={D} tint={rotTint} />
-                </ExplorePromoCard>
-            ),
-        },
-        {
             key: "technical-screens",
             label: "Technical Screens",
             node: (
@@ -5919,7 +5993,7 @@ const ExploreCards = React.memo(function ExploreCards({ D, isCompact, onNavigate
                 </ExplorePromoCard>
             ),
         },
-    ], [D, isCompact, onNavigate, userToken, onLogin, learnTint, journalTint, flowTint, screenerTint, watchTint, annTint, rotTint, screenTint]);
+    ], [D, isCompact, onNavigate, userToken, onLogin, learnTint, journalTint, flowTint, screenerTint, industryTint, watchTint, annTint, rotTint, screenTint]);
     return (
         <div style={{ minWidth: 0, marginTop: isCompact ? 14 : 18 }}>
             <style>{EXPLORE_CSS}</style>
@@ -5931,7 +6005,7 @@ const ExploreCards = React.memo(function ExploreCards({ D, isCompact, onNavigate
                 gap={isCompact ? 12 : 16}
                 peek={isCompact ? 0.1 : 0.2}
                 fadeBg={D.shellBg}
-                ariaLabel="Learn, stock screener, journal, FII / DII flows, watchlist, announcements, sector rotation and technical screens"
+                ariaLabel="Learn, FinScreen, Industry Scan, Sector RRG, journal, FII / DII flows, watchlist, announcements and technical screens"
             />
         </div>
     );

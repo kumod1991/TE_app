@@ -3,6 +3,11 @@ import { createPortal } from "react-dom";
 import ForumModule from "./ForumModule";
 import FuturesJournal, { useFutData, FutDashboardSection, FutPortfolio, SegmentedTabs, FutTaxTable, calcFutFYRows } from "./FuturesJournal";
 const LearnModule = lazy(() => import("./LearnModule"));
+const SectorRotationModule = lazy(() => import("./SectorRotationModule"));
+// Loads the Sector Rotation code chunk and its data in the background.
+const warmSectorRotation = () => import("./SectorRotationModule").then(m => m.prefetchSectorRotation?.()).catch(() => { });
+const IndustryRotationModule = lazy(() => import("./IndustryRotationModule"));
+const warmIndustryRotation = () => import("./IndustryRotationModule").then(m => m.prefetchIndustryRotation?.()).catch(() => { });
 import WatchlistDashboard from "./WatchlistDashboard";
 import FiiDiiModule, { prefetchFiiDiiData } from "./FiiDiiModule";
 import OwnershipScansModule, { prefetchOwnershipData } from "./OwnershipScansModule";
@@ -11,6 +16,7 @@ import DeleteAccountPage from "./DeleteAccountPage";
 import StockDashboard, { warmStockDashboardCaches, buildDashboardTheme, withAlpha, OpenTickerContext, canHoverPointer, openTickerFromEvent } from "./StockDashboard";
 import PremiumTickerDashboard from "./PremiumTickerDashboard";
 import ScreenerPro, { prefetchScreenerPro } from "./ScreenerPro";
+import MarketBreadthView from "./MarketBreadthView";
 import { fetchWeeklyOHLCFromDB, MiniCandleChart, ChartPreviewPopover, prefetchWeeklyCharts } from "./ChartPreviewPopover";
 import { QuoteContext } from "./QuoteContext";
 import { Capacitor } from "@capacitor/core";
@@ -149,6 +155,7 @@ const SUB_ROUTE_SEO = {
         breadth: { title: "Market Breadth Dashboard", description: "Read participation, new highs, relative strength, trend alignment, and market internals for Indian equities." },
         screens: { title: "Technical Stock Screens", description: "Surface breakouts, pullbacks, high relative strength stocks, and volume-led moves." },
         rotation: { title: "Sector Rotation RRG", description: "Compare relative sector leadership, laggards, improving groups, and weakening pockets." },
+        industries: { title: "Industry Rotation", description: "Every industry ranked by strength, breadth, momentum and growth, with the stocks leading each one." },
     },
     tradevault: {
         dashboard: { title: "Trading Dashboard", description: "Review realized and unrealized P&L, active exposure, portfolio health, and recent trading activity." },
@@ -169,7 +176,7 @@ const SUB_ROUTE_SEO = {
     },
 };
 const FINANCIAL_ROUTE_SEGMENTS = new Set(["search", "screener", "fiidii", "ownership", "announcements"]);
-const TECHNICAL_ROUTE_SEGMENTS = new Set(["breadth", "screens", "rotation"]);
+const TECHNICAL_ROUTE_SEGMENTS = new Set(["breadth", "screens", "rotation", "industries"]);
 const JOURNAL_ROUTE_SEGMENTS = new Set(["dashboard", "trades", "fut-trades", "analytics", "capital-gains", "funds", "dividends"]);
 const LEGAL_ROUTE_SEGMENTS = new Set(["about", "disclaimer", "privacy", "terms", "contact"]);
 const BreadthDataContext = createContext({ industryMap: {}, tablesLoading: true });
@@ -2663,6 +2670,128 @@ td { padding:9px 13px; font-size:13px; white-space:nowrap; color:${T.text}; }
   font-size: 13px; color: ${T.text};
 }
 .table tr:hover td { background: ${T.hover}; }
+
+/* ═══ Journal — premium layer (applies to every Journal tab) ═══ */
+.journal-layout { width: 100%; }
+.journal-main { padding: 26px 28px 56px; -webkit-font-smoothing: antialiased; }
+.journal-main-inner { max-width: 1440px; gap: 16px; }
+.journal-main-inner > * { width: 100%; min-width: 0; }
+.journal-main-inner > div:not(.journal-layout) { display: flex; flex-direction: column; gap: 16px; }
+.journal-main-inner > div > * { margin-top: 0 !important; margin-bottom: 0 !important; }
+.journal-main .demo-banner { align-self: flex-start; margin: 0 !important; border-radius: 8px; padding: 6px 11px; }
+
+/* header */
+.jh { display: flex; flex-direction: column; gap: 16px; font-family: 'IBM Plex Sans', -apple-system, sans-serif; }
+.jh-top { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; flex-wrap: wrap; }
+.jh-copy { min-width: 0; flex: 1 1 420px; }
+.jh-eyebrow { font: 600 10.5px/1 'IBM Plex Mono', monospace; letter-spacing: .16em; text-transform: uppercase; color: ${T.accent}; }
+.jh-title { font-size: 30px; font-weight: 600; letter-spacing: -.035em; line-height: 1.1; margin: 10px 0 0; color: ${T.text}; }
+.jh-sub { font-size: 13.5px; line-height: 1.6; color: ${T.subtext}; margin: 8px 0 0; max-width: 640px; }
+.jh-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 0 !important; }
+.jh-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+.jh-kpis.jh-mob { display: none; }
+.jh-kpi { min-width: 0; display: flex; flex-direction: column; padding: 14px 16px; border-radius: 14px; border: 1px solid ${T.border}; background: ${T.card};
+  box-shadow: ${D ? "0 1px 0 rgba(255,255,255,.03), 0 14px 30px rgba(0,0,0,.24)" : "0 1px 0 rgba(18,22,31,.02), 0 12px 28px rgba(18,22,31,.05)"}; }
+.jh-kpi-l { font-size: 12px; font-weight: 600; color: ${T.subtext}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jh-kpi-v { font: 600 22px/1.1 'IBM Plex Mono', monospace; letter-spacing: -.035em; margin-top: 9px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jh-kpi-s { font-size: 12px; color: ${T.muted}; margin-top: 7px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.jh-kpi.featured { position: relative; overflow: hidden; border-color: color-mix(in srgb, var(--jh-tone) 32%, ${T.border}); background: color-mix(in srgb, var(--jh-tone) ${D ? 9 : 5}%, ${T.card}); }
+.jh-kpi.featured::before { content: ""; position: absolute; left: 0; top: 0; right: 0; height: 3px; background: var(--jh-tone); opacity: .85; }
+
+/* buttons */
+.journal-main .btn-add, .journal-main .journal-btn-ghost { height: 36px; padding: 0 14px; border-radius: 10px; font-size: 12.5px; font-weight: 600; display: inline-flex; align-items: center; gap: 7px; transform: none; }
+.journal-main .btn-add { background: ${T.accent}; color: ${D ? "#0b1120" : "#fff"}; box-shadow: 0 10px 22px -12px ${T.accent}; }
+.journal-main .btn-add:hover { opacity: .92; transform: none; }
+.journal-main .journal-btn-ghost { background: ${T.card}; color: ${T.text}; border: 1px solid ${T.border}; }
+.journal-main .journal-btn-ghost:hover { border-color: ${D ? "rgba(148,163,184,.4)" : "rgba(18,22,31,.24)"}; transform: none; }
+.journal-main .journal-pill-filter { height: 30px; padding: 0 12px; border-radius: 8px; font-size: 12px; font-weight: 600; }
+
+/* toolbar */
+.journal-main .journal-toolbar { padding: 8px; border-radius: 14px; gap: 10px; justify-content: flex-start;
+  box-shadow: ${D ? "0 1px 0 rgba(255,255,255,.03), 0 14px 30px rgba(0,0,0,.24)" : "0 1px 0 rgba(18,22,31,.02), 0 12px 28px rgba(18,22,31,.05)"}; }
+.jt-search { display: flex; align-items: center; height: 36px; flex: 0 1 280px; min-width: 0; border-radius: 10px; border: 1px solid ${T.border}; background: ${D ? "rgba(255,255,255,.035)" : "#fafaf8"}; color: ${T.muted}; padding: 0 10px; gap: 8px; }
+.jt-search:focus-within { border-color: ${T.accent}; box-shadow: 0 0 0 3px ${D ? "rgba(122,162,247,.2)" : "rgba(30,58,99,.1)"}; background: ${T.card}; }
+.jt-search input { flex: 1; min-width: 0; height: 100%; border: none; outline: none; background: transparent; color: ${T.text}; font: inherit; font-size: 13.5px; }
+.jt-search button { border: none; background: transparent; color: ${T.muted}; cursor: pointer; padding: 4px; display: flex; }
+.jt-seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 10px; border: 1px solid ${T.border}; background: ${D ? "rgba(255,255,255,.035)" : "#fafaf8"}; overflow-x: auto; max-width: 100%; }
+.jt-seg button { height: 28px; padding: 0 11px; border: none; border-radius: 7px; background: transparent; color: ${T.subtext}; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; gap: 7px; }
+.jt-seg button span { font: 600 10.5px 'IBM Plex Mono', monospace; color: ${T.muted}; }
+.jt-seg button:hover { color: ${T.text}; }
+.jt-seg button.on { background: ${T.card}; color: ${T.text}; box-shadow: 0 1px 2px rgba(0,0,0,.08), 0 0 0 1px ${T.border}; }
+.jt-count { margin-left: auto; font: 500 11.5px 'IBM Plex Mono', monospace; color: ${T.muted}; padding-right: 6px; white-space: nowrap; }
+
+/* tables (journal-wide) */
+.journal-main .table-wrap { border-radius: 14px; background: ${T.card}; border: 1px solid ${T.border};
+  box-shadow: ${D ? "0 1px 0 rgba(255,255,255,.03), 0 14px 30px rgba(0,0,0,.24)" : "0 1px 0 rgba(18,22,31,.02), 0 12px 28px rgba(18,22,31,.05)"}; }
+.journal-main .table-wrap thead th { font: 600 10.5px/1 'IBM Plex Mono', monospace; letter-spacing: .08em; padding: 11px 12px; background: ${D ? "#0d1828" : "#fafaf8"}; z-index: 1; }
+.journal-main .table-wrap td { padding: 10px 12px; font-size: 13px; border-top: 1px solid ${D ? "rgba(255,255,255,.06)" : "rgba(18,22,31,.07)"}; }
+.journal-main .table-wrap tbody tr { border-top: none; }
+.journal-main .table-wrap tbody tr:hover td { background: ${T.hover}; }
+.journal-main .badge { height: 22px; padding: 0 9px; border-radius: 999px; font-size: 11px; letter-spacing: .02em; }
+.jt-table th.r, .jt-table td.r { text-align: right; }
+.jt-table th.l { text-align: left; }
+.jt-table th { cursor: pointer; user-select: none; }
+.jt-table th.on { color: ${T.text}; }
+.jt-table td.jt-tk { font-weight: 600; letter-spacing: -.005em; }
+.jt-table .jt-muted, .jt-cards .jt-muted { color: ${T.muted}; }
+.jt-table tbody tr td:first-child { box-shadow: inset 3px 0 0 transparent; }
+.jt-table tbody tr.s-win td:first-child { box-shadow: inset 3px 0 0 ${T.pos}; }
+.jt-table tbody tr.s-loss td:first-child { box-shadow: inset 3px 0 0 ${T.neg}; }
+.jt-table tbody tr.s-open td:first-child { box-shadow: inset 3px 0 0 ${D ? "#fbbf24" : "#d97706"}; }
+.jt-table tfoot td { padding: 12px; font-size: 13px; font-weight: 600; border-top: 1px solid ${T.border}; background: ${D ? "#0d1828" : "#fafaf8"}; position: sticky; bottom: 0; }
+.jt-foot-l { font: 600 11px 'IBM Plex Mono', monospace !important; letter-spacing: .08em; text-transform: uppercase; color: ${T.subtext}; }
+.jt-acts { display: inline-flex; gap: 4px; }
+.jt-ib { width: 28px; height: 28px; border-radius: 8px; border: 1px solid transparent; background: transparent; color: ${T.muted}; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: all .12s; }
+.jt-ib:hover { border-color: ${T.border}; background: ${T.card}; color: ${T.text}; }
+.jt-ib.danger:hover { color: ${T.neg}; border-color: ${D ? "rgba(251,113,133,.35)" : "rgba(176,39,62,.3)"}; }
+.jt-table { max-height: calc(100vh - 220px); }
+
+/* trade cards (phones) */
+.jt-cards { display: flex; flex-direction: column; gap: 10px; }
+.jt-card { border-radius: 14px; border: 1px solid ${T.border}; background: ${T.card}; padding: 13px 14px 10px; border-left: 3px solid ${T.border}; }
+.jt-card.s-win { border-left-color: ${T.pos}; } .jt-card.s-loss { border-left-color: ${T.neg}; } .jt-card.s-open { border-left-color: ${D ? "#fbbf24" : "#d97706"}; }
+.jt-card-top { display: flex; justify-content: space-between; gap: 10px; }
+.jt-card-t { font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
+.jt-card-d { font: 500 11.5px 'IBM Plex Mono', monospace; color: ${T.muted}; margin-top: 3px; }
+.jt-card-pnl { font: 600 16px 'IBM Plex Mono', monospace; letter-spacing: -.02em; }
+.jt-card-r { font: 600 11.5px 'IBM Plex Mono', monospace; margin-top: 2px; }
+.jt-card-g { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 6px; margin-top: 11px; padding-top: 10px; border-top: 1px solid ${D ? "rgba(255,255,255,.06)" : "rgba(18,22,31,.07)"}; }
+.jt-card-g span { display: block; font-size: 10.5px; color: ${T.muted}; }
+.jt-card-g b { display: block; font: 600 12px 'IBM Plex Mono', monospace; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jt-card-f { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; }
+
+/* cards used across tabs */
+.journal-main .chart-grid { margin-bottom: 0; gap: 14px; }
+.journal-main .chart-card, .journal-main .stat-card, .journal-main .jd-ledger, .journal-main .an-panel { border-radius: 14px !important; }
+.journal-main .chart-card { padding: 16px 18px; }
+.journal-main .chart-title { text-transform: none; letter-spacing: -.01em; font-size: 14px; font-weight: 600; color: ${T.text}; margin-bottom: 12px; }
+.journal-main .jd-ledger { margin-bottom: 0; }
+.journal-main .empty { border-radius: 14px; padding: 56px 24px; }
+.journal-main .cg-wrap { border-radius: 14px; }
+
+@media (max-width: 1120px) {
+  .journal-main { padding: 20px 18px 40px; }
+}
+@media (max-width: 768px) {
+  .journal-main { padding: 16px 12px 36px; }
+  .journal-main-inner, .journal-main-inner > div:not(.journal-layout) { gap: 12px; }
+  .jh { gap: 12px; }
+  .jh-top { gap: 12px; }
+  .jh-title { font-size: 23px; margin-top: 8px; }
+  .jh-sub { font-size: 13px; }
+  .jh-actions { width: 100%; }
+  .jh-actions > * { flex: 1 1 0; justify-content: center; min-width: 0; padding: 0 8px !important; }
+  .jh-kpis, .jh-kpis.jh-mob { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; gap: 10px; margin: 0 -12px; padding: 2px 12px 6px; scroll-padding-inline: 12px; scrollbar-width: none; }
+  .jh-kpis::-webkit-scrollbar { display: none; }
+  .jh-kpis.jh-desk { display: none; }
+  .jh-kpi { flex: 0 0 68%; scroll-snap-align: start; padding: 12px 14px; }
+  .jh-kpi-v { font-size: 20px; }
+  .journal-main .journal-toolbar { padding: 6px; gap: 6px; }
+  .jt-search { flex: 1 1 100%; }
+  .jt-seg { width: 100%; }
+  .jt-seg button { flex: 1; justify-content: center; padding: 0 6px; }
+  .jt-count { display: none; }
+}
 `;
 }
 
@@ -4139,52 +4268,47 @@ function HeroMobileCarousel({ cards, T }) {
     );
 }
 
+// Journal page header — shared by every Journal tab (and FuturesJournal via its Hero prop).
+// Same props as before. The "aside" becomes a featured KPI tile; on phones the KPI row
+// becomes a swipeable strip (using `mobileMetrics` when a page provides it).
 function JournalHero({ T, kicker, title, subtitle, metrics = [], mobileMetrics = null, actions = null, asideTitle = "", asideValue = "", asideBody = "", asideTone = "neutral", asideFirst = false }) {
     const toneColor = (tone) => tone === "positive" ? T.pos : tone === "negative" ? T.neg : T.text;
-    const asideColor = toneColor(asideTone);
-
-    // Desktop chip row always uses `metrics`. Mobile carousel uses `mobileMetrics` when provided
-    // (lets a page show extra breakdown cards — e.g. Realized/Unrealized — only in the swipeable strip).
-    const metricCards = (mobileMetrics || metrics).map((m) => ({ label: m.label, value: m.value, sub: m.sub, tone: m.tone }));
-    const asideCards = (asideTitle || asideValue) ? [{ label: asideTitle, value: asideValue, sub: asideBody, tone: asideTone }] : [];
-    const carouselCards = asideFirst ? [...asideCards, ...metricCards] : [...metricCards, ...asideCards];
-
+    const eyebrow = (() => {
+        const k = String(kicker || "").trim();
+        if (!k) return "Journal";
+        return k.replace(/^journals?\s*\/\s*/i, "Journal · ").replace(/\s*\/\s*/g, " · ");
+    })();
     const hasAside = !!(asideTitle || asideValue);
-
+    const aside = hasAside ? { label: asideTitle, value: asideValue, sub: asideBody, tone: asideTone, featured: true } : null;
+    const withAside = (list) => (aside ? (asideFirst ? [aside, ...list] : [...list, aside]) : list);
+    const desk = withAside(metrics);
+    const mob = withAside(mobileMetrics || metrics);
+    const sameOnMobile = !mobileMetrics;
+    const tile = (m, i) => (
+        <div key={`${m.label}-${i}`} className={`jh-kpi${m.featured ? " featured" : ""}`}
+            style={m.featured ? { "--jh-tone": m.tone === "negative" ? T.neg : m.tone === "positive" ? T.pos : T.accent } : undefined}>
+            <span className="jh-kpi-l">{m.label}</span>
+            <span className="jh-kpi-v" style={{ color: toneColor(m.tone) }}>{m.value || "—"}</span>
+            {m.sub ? <span className="jh-kpi-s">{m.sub}</span> : null}
+        </div>
+    );
     return (
-        <section className={`journal-hero${hasAside ? "" : " no-aside"}`}>
-            <div className="journal-hero-copy">
-                {kicker ? <div className="journal-kicker-row">
-                    <span className="journal-kicker">{kicker}</span>
-                </div> : null}
-                <div className="journal-hero-title">{title}</div>
-                {subtitle ? <div className="journal-hero-subtitle">{subtitle}</div> : null}
-                {metrics.length > 0 && (
-                    <div className="journal-chip-row">
-                        {metrics.map((metric) => (
-                            <div key={metric.label} className="journal-chip">
-                                <span className="journal-chip-label">{metric.label}</span>
-                                <span className="journal-chip-value" style={{ color: toneColor(metric.tone) }}>{metric.value}</span>
-                                {metric.sub ? <span className="journal-chip-sub">{metric.sub}</span> : null}
-                            </div>
-                        ))}
-                    </div>
-                )}
-                <HeroMobileCarousel cards={carouselCards} T={T} />
-                {actions ? <div className="journal-action-row" style={{ marginTop: 18 }}>{actions}</div> : null}
+        <header className="jh">
+            <div className="jh-top">
+                <div className="jh-copy">
+                    <div className="jh-eyebrow">{eyebrow}</div>
+                    <h1 className="jh-title">{title}</h1>
+                    {subtitle ? <p className="jh-sub">{subtitle}</p> : null}
+                </div>
+                {actions ? <div className="jh-actions journal-action-row">{actions}</div> : null}
             </div>
-            {(asideTitle || asideValue) && (
-                <div className="journal-hero-aside">
-                    <div>
-                        <div className="journal-chip-label" style={{ marginBottom: 10 }}>{asideTitle}</div>
-                        <div style={{ fontSize: 28, fontWeight: 600, lineHeight: 1, letterSpacing: "-.05em", color: asideColor, fontFamily: "'IBM Plex Mono', monospace", marginBottom: 12 }}>
-                            {asideValue}
-                        </div>
-                        <div style={{ fontSize: 12, lineHeight: 1.7, color: T.subtext }}>{asideBody}</div>
-                    </div>
+            {desk.length > 0 && (
+                <div className={`jh-kpis${sameOnMobile ? "" : " jh-desk"}`} style={{ "--jh-n": Math.min(desk.length, 5) }}>
+                    {desk.map(tile)}
                 </div>
             )}
-        </section>
+            {!sameOnMobile && mob.length > 0 && <div className="jh-kpis jh-mob">{mob.map(tile)}</div>}
+        </header>
     );
 }
 
@@ -4872,112 +4996,242 @@ function Dashboard({ trades, tradeRows, stats: providedStats, isDemo, T, session
     );
 }
 
+const JT_MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function jtDate(s) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s || ""));
+    return m ? `${+m[3]} ${JT_MON[+m[2] - 1]} ’${m[1].slice(2)}` : (s || "—");
+}
+const jtInr = (v, d = 0) => (v == null || !isFinite(v) ? "—" : Number(v).toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d }));
+const jtSigned = (v, d = 0) => (v == null || !isFinite(v) ? "—" : `${v > 0 ? "+" : v < 0 ? "\u2212" : ""}${jtInr(Math.abs(v), d)}`);
+const JtIcon = {
+    edit: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" /></svg>,
+    del: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 6h18" /><path d="M8 6V4h8v2" /><path d="M19 6l-1 14H6L5 6" /></svg>,
+    search: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7.5" /><line x1="20.5" y1="20.5" x2="16.4" y2="16.4" /></svg>,
+    plus: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>,
+    up: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 15V3" /><path d="M7 8l5-5 5 5" /><path d="M5 21h14" /></svg>,
+    down: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3v12" /><path d="M7 10l5 5 5-5" /><path d="M5 21h14" /></svg>,
+    x: <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" aria-hidden="true"><line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" /></svg>,
+};
+const JT_COLS = [
+    { k: "idx", label: "#", l: true },
+    { k: "ticker", label: "Ticker", l: true },
+    { k: "entry_date", label: "Entry", l: true },
+    { k: "buy_qty", label: "Qty" },
+    { k: "buy_price", label: "Buy" },
+    { k: "buyAmt", label: "Invested" },
+    { k: "exit_date", label: "Exit", l: true },
+    { k: "sell_price", label: "Sell" },
+    { k: "sellAmt", label: "Proceeds" },
+    { k: "pnl", label: "P&L ₹" },
+    { k: "ret", label: "Return" },
+    { k: "days", label: "Days" },
+    { k: "status", label: "Status", l: true },
+];
+
 function Trades({ trades, tradeRows, onAdd, onEdit, onDelete, onImportCSV, T }) {
     const [search, setSearch] = useState("");
     const [filter, setFilter] = useState("all");
+    const [sort, setSort] = useState({ k: "idx", dir: 1 });
     const [showImport, setShowImport] = useState(false);
+    const isPhone = useViewportBelow(768);
     const resolvedTradeRows = tradeRows || buildTradeRows(trades);
-    const filtered = useMemo(() => resolvedTradeRows.filter(t => {
-        const ms = t.ticker.toLowerCase().includes(search.toLowerCase());
-        const mf = filter === "all" || (filter === "open" && !t.exit_date) || (filter === "closed" && t.exit_date) || (filter === "win" && t.pnl > 0) || (filter === "loss" && t.pnl < 0);
-        return ms && mf;
-    }), [resolvedTradeRows, search, filter]);
+
+    const rows = useMemo(() => resolvedTradeRows.map((t, i) => {
+        const status = !t.exit_date ? "open" : t.pnl > 0 ? "win" : t.pnl < 0 ? "loss" : "flat";
+        const cost = t.exit_date ? (Number(t.sell_qty) || Number(t.buy_qty)) * Number(t.buy_price) : null;
+        return { ...t, idx: i + 1, status, ret: t.exit_date && cost ? (t.pnl / cost) * 100 : null };
+    }), [resolvedTradeRows]);
+
+    const counts = useMemo(() => ({
+        all: rows.length,
+        open: rows.filter(t => t.status === "open").length,
+        closed: rows.filter(t => t.status !== "open").length,
+        win: rows.filter(t => t.status === "win").length,
+        loss: rows.filter(t => t.status === "loss").length,
+    }), [rows]);
+
+    const filtered = useMemo(() => {
+        const q = search.trim().toLowerCase();
+        let r = rows.filter(t => {
+            const ms = !q || String(t.ticker || "").toLowerCase().includes(q);
+            const mf = filter === "all" || (filter === "open" && t.status === "open") || (filter === "closed" && t.status !== "open") || (filter === "win" && t.status === "win") || (filter === "loss" && t.status === "loss");
+            return ms && mf;
+        });
+        if (sort.k !== "idx" || sort.dir !== 1) {
+            const k = sort.k;
+            r = [...r].sort((a, b) => {
+                const va = a[k], vb = b[k];
+                if (va == null && vb == null) return 0;
+                if (va == null) return 1;
+                if (vb == null) return -1;
+                return (typeof va === "string" ? va.localeCompare(vb) : va - vb) * sort.dir;
+            });
+        }
+        return r;
+    }, [rows, search, filter, sort]);
+
+    const totals = useMemo(() => {
+        const closed = filtered.filter(t => t.exit_date);
+        return {
+            invested: filtered.reduce((s, t) => s + (t.buyAmt || 0), 0),
+            proceeds: closed.reduce((s, t) => s + (t.sellAmt || 0), 0),
+            pnl: closed.reduce((s, t) => s + (t.pnl || 0), 0),
+        };
+    }, [filtered]);
 
     const handleExportCSV = () => {
         const headers = ["Ticker", "Entry Date", "Buy Qty", "Buy Price", "Buy Amount", "Exit Date", "Sell Qty", "Sell Price", "Sell Amount", "P&L", "Days", "Status"];
-        const rows = filtered.map(t => {
+        const out = filtered.map(t => {
             const status = !t.exit_date ? "Open" : t.pnl > 0 ? "Win" : t.pnl < 0 ? "Loss" : "Break";
-            return [
-                t.ticker,
-                t.entry_date || "",
-                t.buy_qty,
-                t.buy_price,
-                t.buyAmt.toFixed(2),
-                t.exit_date || "",
-                t.sell_qty || "",
-                t.sell_price || "",
-                t.exit_date ? t.sellAmt.toFixed(2) : "",
-                t.pnl !== null ? t.pnl.toFixed(2) : "",
-                t.days !== null ? t.days : "",
-                status,
-            ];
+            return [t.ticker, t.entry_date || "", t.buy_qty, t.buy_price, t.buyAmt.toFixed(2), t.exit_date || "", t.sell_qty || "", t.sell_price || "",
+                t.exit_date ? t.sellAmt.toFixed(2) : "", t.pnl !== null ? t.pnl.toFixed(2) : "", t.days !== null ? t.days : "", status];
         });
-        const csv = [headers, ...rows].map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
+        const csv = [headers, ...out].map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
         const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
-        const filterLabel = filter === "all" ? "all" : filter;
-        a.download = `trades_${filterLabel}_${new Date().toISOString().slice(0, 10)}.csv`;
+        a.download = `trades_${filter}_${new Date().toISOString().slice(0, 10)}.csv`;
         a.click();
         URL.revokeObjectURL(url);
     };
 
-    const closedTrades = resolvedTradeRows.filter(t => t.exit_date).length;
-    const openTrades = resolvedTradeRows.length - closedTrades;
-    const winningTrades = resolvedTradeRows.filter(t => t.exit_date && t.pnl > 0).length;
+    const closedRows = rows.filter(t => t.exit_date);
+    const netRealised = closedRows.reduce((s, t) => s + (t.pnl || 0), 0);
+    const winRate = closedRows.length ? (counts.win / closedRows.length) * 100 : 0;
+    const openInvested = rows.filter(t => !t.exit_date).reduce((s, t) => s + (t.buyAmt || 0), 0);
     const heroActions = (
         <>
-            <button className="journal-btn-ghost" onClick={() => setShowImport(true)}>Import CSV</button>
-            <button className="journal-btn-ghost" onClick={handleExportCSV}>Export CSV</button>
-            <button className="btn-add" onClick={onAdd}> Add Trade</button>
+            <button className="journal-btn-ghost" onClick={() => setShowImport(true)}>{JtIcon.up}Import CSV</button>
+            <button className="journal-btn-ghost" onClick={handleExportCSV}>{JtIcon.down}Export CSV</button>
+            <button className="btn-add" onClick={onAdd}>{JtIcon.plus}Add trade</button>
         </>
     );
+    const statusBadge = (s) => s === "open" ? <span className="badge badge-open">Open</span>
+        : s === "win" ? <span className="badge badge-win">Win</span>
+            : s === "loss" ? <span className="badge badge-loss">Loss</span>
+                : <span className="badge" style={{ background: T.pill, color: T.subtext }}>Flat</span>;
+    const pnlTone = (v) => (v == null ? T.muted : v > 0 ? T.pos : v < 0 ? T.neg : T.subtext);
+    const filters = [["all", "All"], ["open", "Open"], ["closed", "Closed"], ["win", "Wins"], ["loss", "Losses"]];
+    const clickSort = (k) => setSort(s => (s.k === k ? { k, dir: -s.dir } : { k, dir: k === "ticker" || k === "idx" ? 1 : -1 }));
 
     return (
-        <div>
+        <div className="jt-page">
             <JournalHero
                 T={T}
                 kicker="Journals / Trade Journal"
                 title="Trade Journal"
+                subtitle="Every cash-market entry and exit, with P&L, return and holding period."
                 metrics={[
-                    { label: "Total trades", value: `${trades.length}`, sub: `${filtered.length} in current view` },
-                    { label: "Open vs closed", value: `${openTrades} / ${closedTrades}`, sub: "Open positions / completed positions" },
-                    { label: "Winning trades", value: `${winningTrades}`, sub: "Closed positions with positive P&L" },
+                    { label: "Trades", value: `${rows.length}`, sub: `${counts.open} open · ${counts.closed} closed` },
+                    { label: "Net realised P&L", value: `${netRealised >= 0 ? "+" : "\u2212"}\u20B9${jtInr(Math.abs(netRealised))}`, tone: netRealised >= 0 ? "positive" : "negative", sub: `${closedRows.length} closed trades` },
+                    { label: "Win rate", value: `${winRate.toFixed(1)}%`, sub: `${counts.win} wins · ${counts.loss} losses` },
+                    { label: "Open capital", value: `\u20B9${jtInr(openInvested)}`, sub: `${counts.open} open position${counts.open === 1 ? "" : "s"} at cost` },
                 ]}
                 actions={heroActions}
-                asideTitle="Current filter"
-                asideValue={filter.toUpperCase()}
-                asideBody={search ? `Searching for "${search.toUpperCase()}" across the current trade set.` : "Use search and status chips to focus on the trades that matter right now."}
             />
             {showImport && <CSVImportModal T={T} onClose={() => setShowImport(false)} onImport={onImportCSV} />}
-            <div className="journal-toolbar" style={{ marginBottom: 16 }}>
-                <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search ticker"
-                    style={{ padding: "11px 15px", background: T.inputBg, border: `1px solid ${T.border}`, borderRadius: 999, color: T.text, fontSize: 13, fontFamily: "inherit", outline: "none", width: 220, maxWidth: "100%" }} />
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                    {["all", "open", "closed", "win", "loss"].map(f => (
-                        <button key={f} onClick={() => setFilter(f)} className={`journal-pill-filter${filter === f ? " active" : ""}`} style={{ textTransform: "capitalize" }}>{f}</button>
+
+            <div className="journal-toolbar">
+                <label className="jt-search">
+                    {JtIcon.search}
+                    <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search ticker" aria-label="Search ticker" />
+                    {search && <button type="button" onClick={() => setSearch("")} aria-label="Clear search">{JtIcon.x}</button>}
+                </label>
+                <div className="jt-seg" role="tablist" aria-label="Filter trades">
+                    {filters.map(([f, label]) => (
+                        <button key={f} type="button" role="tab" aria-selected={filter === f} className={filter === f ? "on" : ""} onClick={() => setFilter(f)}>
+                            {label}<span>{counts[f]}</span>
+                        </button>
                     ))}
                 </div>
+                <span className="jt-count">{filtered.length === rows.length ? `${rows.length} trades` : `${filtered.length} of ${rows.length}`}</span>
             </div>
-            <div className="table-wrap">
-                {filtered.length === 0
-                    ? <div className="empty"><div className="empty-icon"></div><div className="empty-text">No trades found</div></div>
-                    : <table>
-                        <thead><tr><th>#</th><th>Ticker</th><th>Entry</th><th>Buy Qty</th><th>Buy Price</th><th>Buy Amt</th><th>Exit</th><th>Sell Qty</th><th>Sell Price</th><th>Sell Amt</th><th>P&amp;L</th><th>Days</th><th>Status</th><th></th></tr></thead>
+
+            {filtered.length === 0 ? (
+                <div className="empty"><div className="empty-text">No trades found</div><div style={{ fontSize: 13, color: T.subtext }}>{rows.length ? "Try a different search or filter." : "Add your first trade or import a CSV to get started."}</div></div>
+            ) : isPhone ? (
+                <div className="jt-cards">
+                    {filtered.map(t => (
+                        <div key={t.id} className={`jt-card s-${t.status}`}>
+                            <div className="jt-card-top">
+                                <div style={{ minWidth: 0 }}>
+                                    <div className="jt-card-t">{t.ticker}</div>
+                                    <div className="jt-card-d">{jtDate(t.entry_date)} → {t.exit_date ? jtDate(t.exit_date) : "open"}{t.days != null ? ` · ${t.days}d` : ""}</div>
+                                </div>
+                                <div style={{ textAlign: "right" }}>
+                                    <div className="jt-card-pnl" style={{ color: pnlTone(t.pnl) }}>{t.exit_date ? jtSigned(t.pnl) : statusBadge("open")}</div>
+                                    {t.ret != null && <div className="jt-card-r" style={{ color: pnlTone(t.pnl) }}>{t.ret >= 0 ? "+" : "\u2212"}{Math.abs(t.ret).toFixed(2)}%</div>}
+                                </div>
+                            </div>
+                            <div className="jt-card-g">
+                                <div><span>Qty</span><b>{t.buy_qty}{t.sell_qty && Number(t.sell_qty) !== Number(t.buy_qty) ? ` / ${t.sell_qty}` : ""}</b></div>
+                                <div><span>Buy</span><b>{jtInr(t.buy_price, 2)}</b></div>
+                                <div><span>Sell</span><b>{t.sell_price ? jtInr(t.sell_price, 2) : "—"}</b></div>
+                                <div><span>Invested</span><b>{jtInr(t.buyAmt)}</b></div>
+                            </div>
+                            <div className="jt-card-f">
+                                {statusBadge(t.status)}
+                                <span style={{ display: "flex", gap: 4 }}>
+                                    <button className="jt-ib" onClick={() => onEdit(t)} aria-label={`Edit ${t.ticker}`}>{JtIcon.edit}</button>
+                                    <button className="jt-ib danger" onClick={() => onDelete(t.id)} aria-label={`Delete ${t.ticker}`}>{JtIcon.del}</button>
+                                </span>
+                            </div>
+                        </div>
+                    ))}
+                </div>
+            ) : (
+                <div className="table-wrap jt-table">
+                    <table>
+                        <thead>
+                            <tr>
+                                {JT_COLS.map(c => (
+                                    <th key={c.k} className={`${c.l ? "l" : "r"}${sort.k === c.k ? " on" : ""}`} onClick={() => c.k !== "status" && clickSort(c.k)}
+                                        aria-sort={sort.k === c.k ? (sort.dir > 0 ? "ascending" : "descending") : "none"}>
+                                        {c.label}{sort.k === c.k && c.k !== "idx" ? (sort.dir > 0 ? " ↑" : " ↓") : ""}
+                                    </th>
+                                ))}
+                                <th className="r" aria-label="Actions" />
+                            </tr>
+                        </thead>
                         <tbody>
-                            {filtered.map((t, i) => (
-                                <tr key={t.id}>
-                                    <td className="td-mono" style={{ color: T.muted }}>{i + 1}</td>
-                                    <td style={{ fontWeight: 600 }}>{t.ticker}</td>
-                                    <td className="td-mono" style={{ color: T.subtext }}>{t.entry_date}</td>
-                                    <td className="td-mono">{t.buy_qty}</td>
-                                    <td className="td-mono">{t.buy_price}</td>
-                                    <td className="td-mono">{t.buyAmt.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</td>
-                                    <td className="td-mono" style={{ color: T.subtext }}>{t.exit_date || ""}</td>
-                                    <td className="td-mono">{t.sell_qty || ""}</td>
-                                    <td className="td-mono">{t.sell_price ? `${t.sell_price}` : ""}</td>
-                                    <td className="td-mono">{t.exit_date ? `${t.sellAmt.toLocaleString("en-IN", { minimumFractionDigits: 2 })}` : ""}</td>
-                                    <td>{t.exit_date ? <span className={t.pnl > 0 ? "pnl-pos" : t.pnl < 0 ? "pnl-neg" : ""}>{t.pnl >= 0 ? "+" : ""}{t.pnl.toFixed(2)}</span> : <span style={{ color: T.muted }}></span>}</td>
-                                    <td className="td-mono" style={{ color: T.subtext }}>{t.days !== null ? t.days : ""}</td>
-                                    <td>{!t.exit_date ? <span className="badge badge-open">Open</span> : t.pnl > 0 ? <span className="badge badge-win">Win</span> : t.pnl < 0 ? <span className="badge badge-loss">Loss</span> : <span className="badge" style={{ background: T.pill, color: T.subtext }}>Break</span>}</td>
-                                    <td><span style={{ display: "flex", gap: 2 }}><button className="action-btn" onClick={() => onEdit(t)} title="Edit trade">✏️</button><button className="action-btn" onClick={() => onDelete(t.id)} title="Delete trade">🗑️</button></span></td>
+                            {filtered.map(t => (
+                                <tr key={t.id} className={`s-${t.status}`}>
+                                    <td className="td-mono jt-muted">{t.idx}</td>
+                                    <td className="jt-tk">{t.ticker}</td>
+                                    <td className="td-mono jt-muted">{jtDate(t.entry_date)}</td>
+                                    <td className="td-mono r">{t.buy_qty}{t.sell_qty && Number(t.sell_qty) !== Number(t.buy_qty) ? <span className="jt-muted"> / {t.sell_qty}</span> : null}</td>
+                                    <td className="td-mono r">{jtInr(t.buy_price, 2)}</td>
+                                    <td className="td-mono r">{jtInr(t.buyAmt)}</td>
+                                    <td className="td-mono jt-muted">{t.exit_date ? jtDate(t.exit_date) : "—"}</td>
+                                    <td className="td-mono r">{t.sell_price ? jtInr(t.sell_price, 2) : <span className="jt-muted">—</span>}</td>
+                                    <td className="td-mono r">{t.exit_date ? jtInr(t.sellAmt) : <span className="jt-muted">—</span>}</td>
+                                    <td className="td-mono r" style={{ color: pnlTone(t.pnl), fontWeight: 600 }}>{t.exit_date ? jtSigned(t.pnl) : "—"}</td>
+                                    <td className="td-mono r" style={{ color: pnlTone(t.pnl) }}>{t.ret != null ? `${t.ret >= 0 ? "+" : "\u2212"}${Math.abs(t.ret).toFixed(2)}%` : "—"}</td>
+                                    <td className="td-mono r jt-muted">{t.days != null ? t.days : "—"}</td>
+                                    <td>{statusBadge(t.status)}</td>
+                                    <td className="r">
+                                        <span className="jt-acts">
+                                            <button className="jt-ib" onClick={() => onEdit(t)} title="Edit trade" aria-label={`Edit ${t.ticker}`}>{JtIcon.edit}</button>
+                                            <button className="jt-ib danger" onClick={() => onDelete(t.id)} title="Delete trade" aria-label={`Delete ${t.ticker}`}>{JtIcon.del}</button>
+                                        </span>
+                                    </td>
                                 </tr>
                             ))}
                         </tbody>
+                        <tfoot>
+                            <tr>
+                                <td colSpan={5} className="jt-foot-l">Total · {filtered.length} trade{filtered.length === 1 ? "" : "s"}</td>
+                                <td className="td-mono r">{jtInr(totals.invested)}</td>
+                                <td colSpan={2} />
+                                <td className="td-mono r">{jtInr(totals.proceeds)}</td>
+                                <td className="td-mono r" style={{ color: pnlTone(totals.pnl), fontWeight: 600 }}>{jtSigned(totals.pnl)}</td>
+                                <td colSpan={4} />
+                            </tr>
+                        </tfoot>
                     </table>
-                }
-            </div>
+                </div>
+            )}
         </div>
     );
 }
@@ -5188,7 +5442,7 @@ function AnEquityChart({ pts, T }) {
                 <path d={area} fill="url(#anEqFill)" />
                 <path d={line} fill="none" stroke={lineC} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
 
-                <text x={padL - 10} y={y2Top - 9} textAnchor="end" fontSize="9.5" fontWeight="800" fill={T.muted} letterSpacing="1.2">DRAWDOWN</text>
+                <text x={padL} y={y2Top - 9} textAnchor="start" fontSize="9.5" fontWeight="800" fill={T.muted} letterSpacing="1.2">DRAWDOWN</text>
                 <line x1={padL} x2={padL + plotW} y1={Y2(0)} y2={Y2(0)} stroke={T.borderStrong} strokeWidth="1" />
                 {ddTicks.filter(v => v !== 0).map(v => (
                     <g key={v}>
@@ -5655,25 +5909,26 @@ function CapitalGains({ trades, tradeRows, rows: providedRows, T, session, isDem
         fontSize: cellFs, tableLayout: "fixed",
     };
     const headerGreen = {
-        background: T.green, color: "#fff", fontWeight: 600, fontSize: isMobileTable ? 11 : 13,
-        letterSpacing: ".06em", textAlign: "center", padding: isMobileTable ? "8px 0" : "11px 0"
+        background: isDark ? "rgba(52,211,153,0.10)" : "rgba(13,122,95,0.07)", color: T.text, fontWeight: 600, fontSize: 11,
+        fontFamily: "'IBM Plex Mono', monospace", letterSpacing: ".14em", textAlign: "center",
+        padding: isMobileTable ? "8px 0" : "11px 0", borderBottom: `1px solid ${T.border}`
     };
     const subHeader = {
-        background: T.surface, color: T.subtext, fontWeight: 600, fontSize: isMobileTable ? 11 : 11,
-        textTransform: "uppercase", letterSpacing: ".08em", textAlign: "right",
-        padding: cellPad, borderBottom: `2px solid ${T.border}`
+        background: isDark ? "#0d1828" : "#fafaf8", color: T.muted, fontWeight: 600, fontSize: 10.5,
+        fontFamily: "'IBM Plex Mono', monospace", textTransform: "uppercase", letterSpacing: ".08em", textAlign: "right",
+        padding: cellPad, borderBottom: `1px solid ${T.border}`
     };
     const yearCell = {
         fontWeight: 600, fontSize: isMobileTable ? 11 : 13, padding: cellPad, color: T.text,
         background: T.surface, borderRight: `1px solid ${T.border}`, whiteSpace: "nowrap"
     };
     const numCell = (v, extra = {}) => ({
-        textAlign: "right", padding: cellPad, fontSize: cellFs,
+        textAlign: "right", padding: cellPad, fontSize: cellFs, fontFamily: "'IBM Plex Mono', monospace", fontVariantNumeric: "tabular-nums",
         color: v > 0 ? T.pos : v < 0 ? T.neg : T.muted,
         ...extra
     });
-    const divider = { borderLeft: `2px solid ${T.green}` };
-    const totStyle = { background: T.greenGlow, borderTop: `2px solid ${T.green}` };
+    const divider = { borderLeft: `1px solid ${T.border}` };
+    const totStyle = { background: isDark ? "#0d1828" : "#fafaf8", borderTop: `1px solid ${T.border}` };
 
     const N = ({ v, style = {} }) => <td style={{ ...numCell(v), ...style }}>{inr(v)}</td>;
     // Plain cell for BUY/SELL  always use normal text color
@@ -7735,7 +7990,6 @@ function Dividends({ dividends, onSave, onDelete, onImportCSV, T }) {
                 metrics={[
                     { label: "Total Dividend Received", value: inr(totalDividend), tone: "positive", sub: `${sorted.length} entries \u00b7 ${uniqueFYs.length - 1} FY${uniqueFYs.length - 1 !== 1 ? "s" : ""}` },
                     { label: filterFY === "ALL" ? "This View" : `FY ${filterFY}`, value: inr(filteredTotal), sub: `${filtered.length} entries` },
-                    { label: "Best FY", value: fyBreakdown.length ? inr(fyBreakdown.reduce((a, b) => b[1] > a[1] ? b : a)[1]) : "--", tone: "positive", sub: fyBreakdown.length ? `FY ${fyBreakdown.reduce((a, b) => b[1] > a[1] ? b : a)[0]}` : "No data yet" },
                 ]}
                 actions={
                     <>
@@ -7777,7 +8031,7 @@ function Dividends({ dividends, onSave, onDelete, onImportCSV, T }) {
                                     style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 6, cursor: "pointer", opacity: filterFY !== "ALL" && !isSelected ? 0.4 : 1, transition: ".15s" }}>
                                     <div style={{ fontSize: 11, ...mono, color: T.greenText, fontWeight: 600 }}>{inr(amt)}</div>
                                     <div style={{ width: 44, height: 80, background: T.border, borderRadius: 6, overflow: "hidden", display: "flex", alignItems: "flex-end" }}>
-                                        <div style={{ width: "100%", height: `${pct}%`, background: isSelected ? T.green : T.greenDim, borderRadius: 6, transition: ".2s" }} />
+                                        <div style={{ width: "100%", height: `${pct}%`, background: T.green, opacity: isSelected || filterFY === "ALL" ? 0.9 : 0.5, borderRadius: 6, transition: ".2s" }} />
                                     </div>
                                     <div style={{ fontSize: 11, color: T.subtext, fontWeight: 600, whiteSpace: "nowrap" }}>{fy}</div>
                                 </div>
@@ -14797,1115 +15051,112 @@ function FinancialAnalyticsModule({
 
 // ─── Main TickerPage component ────────────────────────────────────────────────
 
-//  MARKET BREADTH 
+//  MARKET BREADTH — data + industry map here; the UI lives in ./MarketBreadthView
+// One 5-year history load (two parallel pages) covers every range, so switching
+// 3M/6M/1Y/2Y/3Y/5Y is instant. A quick 1Y fetch paints first on a cold start.
+const _BREADTH_COLS = [
+    "date", "above_sma20", "above_sma50", "above_sma150", "above_sma200", "near_52w_high", "near_52w_low",
+    ...["sma20", "sma50", "sma150", "sma200"].flatMap(s => ["large", "mid", "small"].map(c => `${c}_cap_above_${s}`)),
+    ...["near_52w_high", "near_52w_low"].flatMap(s => ["large", "mid", "small"].map(c => `${c}_cap_${s}`)),
+].join(",");
 
-
-
-// 
-//  BREADTH LINE CHART  institutional-grade, chart-first design
-// 
-function BreadthLineChart({ data, lines, title, T, compact = false, fullscreen = false, widthPx = null }) {
-    const [hovIdx, setHovIdx] = useState(null);
-    // Unique per-instance id prefix -- prevents SVG <linearGradient>/<clipPath> id collisions
-    // when the same metric (e.g. "above_sma20") is rendered twice at once, such as a grid
-    // card sitting behind the fullscreen modal for that same chart. Without this, url(#id)
-    // resolves to whichever element the browser finds first in the DOM, silently clipping
-    // one chart to the other's (much smaller) clip rect.
-    const uidRef = useRef(null);
-    if (uidRef.current === null) uidRef.current = Math.random().toString(36).slice(2, 9);
-    const uid = uidRef.current;
-    const isDark = T.bg !== THEMES.light.bg;
-    const sans = "'IBM Plex Sans', system-ui, sans-serif";
-    const mono = "'IBM Plex Mono', monospace";
-
-    if (!data || data.length === 0) return (
-        <div style={{
-            display: "flex", alignItems: "center", justifyContent: "center",
-            height: fullscreen ? 460 : (compact ? 140 : 180), color: T.muted, fontSize: 12, fontFamily: sans
-        }}>
-            <div style={{ textAlign: "center", opacity: .4 }}>
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"
-                    style={{ marginBottom: 6, display: "block", margin: "0 auto 6px" }}>
-                    <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
-                </svg>
-                No data
-            </div>
-        </div>
-    );
-
-    const allVals = lines.flatMap(l => data.map(d => d[l.key] ?? 0));
-    const rawMin = Math.min(...allVals);
-    const rawMax = Math.max(...allVals);
-    const min = Math.max(0, Math.floor(rawMin / 10) * 10);
-    const max = Math.min(100, Math.ceil(rawMax / 10) * 10);
-    const range = max - min || 1;
-
-    const H_chart = fullscreen ? 460 : (compact ? 140 : 180);
-    // "Dense" mode = fullscreen with an explicit widthPx (the scrollable, zoomed-in view).
-    // Plain fullscreen with no widthPx = "fit" mode: draw at a fixed intrinsic resolution
-    // (1400) and let CSS width:100% compress/expand it to the container, exactly like the
-    // compact chart does -- so switching lookback ranges visibly reshapes the chart instead
-    // of just growing an already-scrolled-away canvas that still shows the same recent slice.
-    const isDense = fullscreen && widthPx != null;
-    const W = isDense ? Math.max(1400, widthPx) : (fullscreen ? 1400 : 800);
-    const PAD_L = fullscreen ? 50 : 36, PAD_R = fullscreen ? 24 : 12, PAD_T = fullscreen ? 16 : 8, PAD_B = fullscreen ? 34 : 24;
-    const cW = W - PAD_L - PAD_R, cH = H_chart - PAD_T - PAD_B;
-
-    const xOf = i => PAD_L + (i / Math.max(data.length - 1, 1)) * cW;
-    const yOf = v => PAD_T + cH - ((v - min) / range) * cH;
-
-    const yTicks = [0, 25, 50, 75, 100].filter(v => v >= min && v <= max);
-    const xTickIdxs = [];
-    const step = isDense ? Math.max(1, Math.floor(data.length / 26)) : fullscreen ? Math.max(1, Math.floor(data.length / 10)) : Math.max(1, Math.floor(data.length / 4));
-    for (let i = 0; i < data.length; i += step) xTickIdxs.push(i);
-    if (!xTickIdxs.includes(data.length - 1)) xTickIdxs.push(data.length - 1);
-
-    const hovData = hovIdx !== null ? data[hovIdx] : null;
-    const _blcLv = data.length > 0 && lines[0] ? data[data.length - 1][lines[0].key] : null;
-    const _blcPv = data.length > 10 && lines[0] ? data[data.length - 11][lines[0].key] : null;
-    const latestVal = (_blcLv != null && !isNaN(Number(_blcLv))) ? Number(_blcLv) : null;
-    const prevVal = (_blcPv != null && !isNaN(Number(_blcPv))) ? Number(_blcPv) : null;
-    const trend = latestVal != null && prevVal != null ? latestVal - prevVal : null;
-
-    // Signal color  muted, not screaming
-    const signalColor = latestVal == null ? T.subtext
-        : latestVal >= 60 ? (isDark ? "#4ade80" : "#16a34a")
-            : latestVal <= 40 ? T.neg
-                : T.subtext;
-
-    return (
-        <div style={{ position: "relative" }}>
-            {/* Single-line chart header: value + trend + legend inline (skipped in fullscreen  the modal shows its own larger header) */}
-            {!fullscreen && (
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
-                    {lines.length === 1 && latestVal !== null ? (
-                        <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
-                            <span style={{
-                                fontFamily: mono, fontSize: 20, fontWeight: 600,
-                                color: signalColor, letterSpacing: "-.02em", lineHeight: 1
-                            }}>
-                                {Number(latestVal).toFixed(1)}%
-                            </span>
-                            {trend !== null && (
-                                <span style={{
-                                    fontFamily: mono, fontSize: 11,
-                                    color: trend > 0 ? (isDark ? "#4ade80" : "#16a34a") : trend < 0 ? T.neg : T.muted,
-                                    fontWeight: 600
-                                }}>
-                                    {trend > 0 ? "" : trend < 0 ? "" : ""}{Math.abs(trend).toFixed(1)}
-                                </span>
-                            )}
-                            <span style={{ fontSize: 11, color: T.muted, fontFamily: sans }}>
-                                {latestVal >= 60 ? "Bullish" : latestVal <= 40 ? "Bearish" : "Neutral"}
-                            </span>
-                        </div>
-                    ) : (
-                        <div /> /* spacer for multi-line */
-                    )}
-                    {/* Legend  right aligned, compact */}
-                    {lines.length > 1 && (
-                        <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
-                            {lines.map(l => (
-                                <div key={l.key} style={{ display: "flex", alignItems: "center", gap: 5 }}>
-                                    <div style={{ width: 18, height: 1.5, background: l.color, borderRadius: 2, opacity: .9 }} />
-                                    <span style={{ fontSize: 11, color: T.muted, fontFamily: sans, fontWeight: 500 }}>{l.label}</span>
-                                    {hovData && (
-                                        <span style={{ fontSize: 11, color: T.text, fontFamily: mono, fontWeight: 600 }}>
-                                            {(hovData[l.key] != null && !isNaN(Number(hovData[l.key])) ? Number(hovData[l.key]).toFixed(1) : "-")}%
-                                        </span>
-                                    )}
-                                </div>
-                            ))}
-                        </div>
-                    )}
-                </div>
-            )}
-            {/* Fullscreen legend  always shown above the chart when multiple lines are active */}
-            {fullscreen && lines.length > 1 && (
-                <div style={{ display: "flex", gap: 20, flexWrap: "wrap", marginBottom: 14 }}>
-                    {lines.map(l => (
-                        <div key={l.key} style={{ display: "flex", alignItems: "center", gap: 7 }}>
-                            <div style={{ width: 22, height: 2, background: l.color, borderRadius: 2, opacity: .9 }} />
-                            <span style={{ fontSize: 12, color: T.muted, fontFamily: sans, fontWeight: 600 }}>{l.label}</span>
-                            {hovData && (
-                                <span style={{ fontSize: 12, color: T.text, fontFamily: mono, fontWeight: 600 }}>
-                                    {(hovData[l.key] != null && !isNaN(Number(hovData[l.key])) ? Number(hovData[l.key]).toFixed(1) : "-")}%
-                                </span>
-                            )}
-                        </div>
-                    ))}
-                </div>
-            )}
-
-            {/* SVG chart */}
-            <div style={{ position: "relative", userSelect: "none" }}>
-                <svg viewBox={`0 0 ${W} ${H_chart}`}
-                    style={{ width: isDense ? W : "100%", height: H_chart, display: "block", overflow: "visible", minWidth: isDense ? W : undefined }}
-                    onMouseMove={e => {
-                        const rect = e.currentTarget.getBoundingClientRect();
-                        const px = (e.clientX - rect.left) / rect.width * W;
-                        const idx = Math.round((px - PAD_L) / cW * (data.length - 1));
-                        setHovIdx(Math.max(0, Math.min(data.length - 1, idx)));
-                    }}
-                    onMouseLeave={() => setHovIdx(null)}>
-                    <defs>
-                        {lines.map(l => (
-                            <linearGradient key={`g-${l.key}`} id={`g-${uid}-${l.key}`} x1="0" y1="0" x2="0" y2="1">
-                                <stop offset="0%" stopColor={l.color} stopOpacity={isDark ? "0.14" : "0.10"} />
-                                <stop offset="100%" stopColor={l.color} stopOpacity="0" />
-                            </linearGradient>
-                        ))}
-                        <clipPath id={`clip-${uid}-${lines.map(l => l.key).join('-')}`}>
-                            <rect x={PAD_L} y={PAD_T} width={cW} height={cH} />
-                        </clipPath>
-                    </defs>
-
-                    {/* Y grid  very subtle */}
-                    {yTicks.map(v => (
-                        <g key={v}>
-                            <line x1={PAD_L} y1={yOf(v)} x2={W - PAD_R} y2={yOf(v)}
-                                stroke={v === 50 ? T.subtext : T.border}
-                                strokeWidth={v === 50 ? (fullscreen ? "1" : "0.8") : (fullscreen ? "0.6" : "0.4")}
-                                strokeDasharray={v === 50 ? "4,4" : "2,5"}
-                                opacity={v === 50 ? "0.5" : "0.6"} />
-                            <text x={PAD_L - 8} y={yOf(v) + 4} textAnchor="end"
-                                fontSize={fullscreen ? "11" : "8.5"} fill={T.muted} fontFamily={mono}>{v}</text>
-                        </g>
-                    ))}
-
-                    {/* 50% label on right edge */}
-                    {min <= 50 && max >= 50 && (
-                        <text x={W - PAD_R + 4} y={yOf(50) + 4} textAnchor="start"
-                            fontSize={fullscreen ? "10.5" : "8"} fill={T.muted} fontFamily={mono}>50</text>
-                    )}
-
-                    {/* X labels */}
-                    {xTickIdxs.map(i => (
-                        <text key={i} x={xOf(i)} y={H_chart - (fullscreen ? 6 : 3)} textAnchor="middle"
-                            fontSize={fullscreen ? "10.5" : "8.5"} fill={T.muted} fontFamily={mono}>
-                            {data[i].date?.slice(2, 10)}
-                        </text>
-                    ))}
-
-                    {/* Lines + area fills */}
-                    {lines.map(l => {
-                        const pts = data.map((d, i) => `${xOf(i).toFixed(2)},${yOf(d[l.key] ?? 0).toFixed(2)}`).join(" ");
-                        const bot = PAD_T + cH;
-                        const areaPts = `${pts} ${xOf(data.length - 1).toFixed(2)},${bot.toFixed(2)} ${xOf(0).toFixed(2)},${bot.toFixed(2)}`;
-                        return (
-                            <g key={l.key} clipPath={`url(#clip-${uid}-${lines.map(l => l.key).join('-')})`}>
-                                {/* Subtle area fill only for single-line charts */}
-                                {lines.length === 1 && (
-                                    <polygon points={areaPts} fill={`url(#g-${uid}-${l.key})`} />
-                                )}
-                                <polyline points={pts} fill="none"
-                                    stroke={l.color} strokeWidth={fullscreen ? "2" : "1.5"}
-                                    strokeLinecap="round" strokeLinejoin="round" />
-                            </g>
-                        );
-                    })}
-
-                    {/* Hover crosshair */}
-                    {hovIdx !== null && (
-                        <>
-                            <line x1={xOf(hovIdx)} y1={PAD_T} x2={xOf(hovIdx)} y2={PAD_T + cH}
-                                stroke={T.subtext} strokeWidth="0.8" strokeDasharray="3,3" opacity="0.5" />
-                            {lines.map(l => (
-                                <circle key={l.key}
-                                    cx={xOf(hovIdx)} cy={yOf(data[hovIdx][l.key] ?? 0)}
-                                    r={fullscreen ? "4" : "3"} fill={l.color} stroke={T.surface} strokeWidth="1.5" />
-                            ))}
-                        </>
-                    )}
-                </svg>
-
-                {/* Minimal tooltip */}
-                {hovData && (() => {
-                    const pct = hovIdx / (data.length - 1);
-                    const leftAlign = pct < 0.6;
-                    return (
-                        <div style={{
-                            position: "absolute", top: 4,
-                            left: leftAlign ? `calc(${(xOf(hovIdx) / W * 100).toFixed(1)}% + 12px)` : undefined,
-                            right: !leftAlign ? `calc(${((W - xOf(hovIdx)) / W * 100).toFixed(1)}% + 12px)` : undefined,
-                            background: isDark ? "rgba(15,20,32,0.96)" : "rgba(255,255,255,0.97)",
-                            border: `1px solid ${T.border}`,
-                            borderRadius: 6, padding: "8px 12px",
-                            fontSize: 11, pointerEvents: "none", zIndex: 30,
-                            boxShadow: isDark ? "0 4px 20px rgba(0,0,0,0.5)" : "0 4px 16px rgba(0,0,0,0.1)",
-                            minWidth: 120,
-                        }}>
-                            <div style={{
-                                fontFamily: mono, fontSize: 11, color: T.muted,
-                                marginBottom: 5, letterSpacing: ".06em", textTransform: "uppercase"
-                            }}>
-                                {hovData.date}
-                            </div>
-                            {lines.map(l => (
-                                <div key={l.key} style={{
-                                    display: "flex", justifyContent: "space-between",
-                                    alignItems: "center", gap: 14, marginBottom: 2
-                                }}>
-                                    <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
-                                        <div style={{
-                                            width: 6, height: 6, borderRadius: "50%",
-                                            background: l.color, flexShrink: 0
-                                        }} />
-                                        <span style={{ color: T.subtext, fontSize: 11 }}>{l.label}</span>
-                                    </div>
-                                    <span style={{
-                                        fontFamily: mono, fontSize: 11, fontWeight: 600,
-                                        color: T.text
-                                    }}>{(hovData[l.key] != null && !isNaN(Number(hovData[l.key])) ? Number(hovData[l.key]).toFixed(1) : "-")}%</span>
-                                </div>
-                            ))}
-                        </div>
-                    );
-                })()}
-            </div>
-        </div>
-    );
+async function _fetchBreadthRows(fromDate, headers, signal, pages = 1) {
+    const base = `${SUPABASE_URL}/rest/v1/market_breadth?exchange=eq.NSE&date=gte.${fromDate}&order=date.desc`;
+    const getPage = async (offset, select) => {
+        const r = await fetch(`${base}&limit=1000&offset=${offset}${select ? `&select=${select}` : ""}`, { headers, signal });
+        if (r.status === 400 && select) return getPage(offset, null); // a cap column is missing -> take every column
+        if (!r.ok) throw new Error(`market_breadth HTTP ${r.status}`);
+        const j = await r.json();
+        if (!Array.isArray(j)) throw new Error("market_breadth: bad response");
+        return j;
+    };
+    const parts = await Promise.all(Array.from({ length: pages }, (_, i) => getPage(i * 1000, _BREADTH_COLS)));
+    const seen = new Set();
+    return parts.flat()
+        .filter(r => r && r.date && r.above_sma20 != null && r.above_sma50 != null && r.above_sma150 != null && r.above_sma200 != null)
+        .filter(r => (seen.has(r.date) ? false : (seen.add(r.date), true)))
+        .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 }
 
-// 
-//  MARKET BREADTH MODULE  institutional-grade redesign
-// 
-/* ============================================================================
- * REVISED: MarketBreadthModule
- * ----------------------------------------------------------------------------
- * What changed vs. the original:
- *   The "screens" section (Top 52W High Proximity, Top RS 3M/6M/12M,
- *   RS Rating, Trend Aligned) previously paginated through
- *   6 tables client-side (indicators x3, stock_prices_daily, stock_returns,
- *   stock_52w, company_financials  up to ~30-40 requests) and joined/sorted
- *   the full ~1,500-2,000 stock universe in JS, even though only the top 50
- *   rows of each list are ever rendered.
- *
- *   That was later replaced with a single get_breadth_screens() Postgres RPC
- *   call. Since then, the Market Leaders screens in ScreensModule moved to
- *   reading the stock_analytics materialized view directly (see
- *   _prefetchScreensStockAnalytics), which made every field that RPC
- *   returned (top52wHigh/topRS/rsRating/trendAligned/nameMap) unused —
- *   the only thing anything downstream still read was `industryMap`,
- *   assembled as a side effect from whichever ~300 tickers happened to be
- *   in those lists. So the RPC is gone too, replaced by a single lightweight
- *   direct read of company_financials(ticker, industry) for the whole
- *   universe, which also fixes the coverage gap the old top-300 cut had.
- *
- *   The chart time-series fetch (market_breadth table) is untouched  it
- *   was already a single lightweight query with no joins.
- *
- * ============================================================================ */
-// 
-//  BREADTH FULLSCREEN MODAL  a real component (not a helper fn) so it can safely
-//  own its own hooks: locking body scroll / Escape-to-close, and auto-scrolling the
-//  wide chart to the most recent date on open (matching what the compact card shows).
-// 
-function BreadthFullscreenModal({
-    cfg, data, T, isDark, lines, activeSeg, onToggleSeg, latestRow, prevRow,
-    getChartTone, range, CAP_SEGMENTS, shellBorder, onClose,
-}) {
-    const sans = "'IBM Plex Sans', system-ui, sans-serif";
-    const mono = "'IBM Plex Mono', monospace";
-    const scrollRef = useRef(null);
-    // Fullscreen is a pure enlargement of whatever the compact card is already showing --
-    // no independent range or zoom controls here, so there's nothing that can show a
-    // different chart than the small card. Always render at "fit" width.
-    const chartWidthPx = null;
-
-    const mainKey = lines[0]?.key;
-    const _lv = mainKey && latestRow ? latestRow[mainKey] : null;
-    const _pv = mainKey && prevRow ? prevRow[mainKey] : null;
-    const latestVal = (_lv != null && !isNaN(Number(_lv))) ? Number(_lv) : null;
-    const prevVal = (_pv != null && !isNaN(Number(_pv))) ? Number(_pv) : null;
-    const deltaVal = latestVal != null && prevVal != null ? +(latestVal - prevVal).toFixed(1) : null;
-    const tone = getChartTone(latestVal, cfg.id === "52low");
-
-    // Escape-to-close + lock background scroll while the modal is open
-    useEffect(() => {
-        const onKey = (e) => { if (e.key === "Escape") onClose(); };
-        window.addEventListener("keydown", onKey);
-        const prevOverflow = document.body.style.overflow;
-        document.body.style.overflow = "hidden";
-        return () => {
-            window.removeEventListener("keydown", onKey);
-            document.body.style.overflow = prevOverflow;
-        };
-    }, [onClose]);
-
-    return createPortal(
-        <div
-            onClick={onClose}
-            style={{
-                position: "fixed", inset: 0, zIndex: 4000,
-                background: isDark ? "rgba(3,6,12,0.78)" : "rgba(15,23,42,0.45)",
-                backdropFilter: "blur(6px)", WebkitBackdropFilter: "blur(6px)",
-                display: "flex", alignItems: "center", justifyContent: "center",
-                padding: 24,
-            }}
-        >
-            <div
-                onClick={(e) => e.stopPropagation()}
-                style={{
-                    position: "relative",
-                    width: "100%", maxWidth: 1240, maxHeight: "88vh",
-                    display: "flex", flexDirection: "column",
-                    borderRadius: 30, border: `1px solid ${shellBorder}`,
-                    background: isDark
-                        ? "linear-gradient(180deg, rgba(10,14,23,0.99), rgba(8,12,20,0.995))"
-                        : "linear-gradient(180deg, rgba(255,255,255,0.99), rgba(248,250,252,0.99))",
-                    boxShadow: isDark
-                        ? "0 40px 100px rgba(0,0,0,0.55)"
-                        : "0 40px 90px rgba(15,23,42,0.25)",
-                    overflow: "hidden",
-                }}
-            >
-                <div style={{
-                    position: "absolute", inset: 0, pointerEvents: "none",
-                    background: isDark
-                        ? `radial-gradient(circle at top right, ${tone.color}16, transparent 30%)`
-                        : `radial-gradient(circle at top right, ${tone.color}10, transparent 32%)`
-                }} />
-
-                {/* Header */}
-                <div style={{
-                    position: "relative", padding: "24px 28px 18px", borderBottom: `1px solid ${shellBorder}`,
-                    display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 16, flexWrap: "wrap"
-                }}>
-                    <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: 11, fontWeight: 600, color: T.muted, textTransform: "uppercase", letterSpacing: ".16em", marginBottom: 10 }}>
-                            {cfg.title}
-                        </div>
-                        <div style={{ display: "flex", alignItems: "baseline", gap: 12, flexWrap: "wrap", marginBottom: 10 }}>
-                            <span style={{
-                                fontFamily: mono, fontSize: 28, fontWeight: 600,
-                                color: tone.color, letterSpacing: "-.03em", lineHeight: 1
-                            }}>
-                                {latestVal == null ? "-" : `${Number(latestVal).toFixed(1)}%`}
-                            </span>
-                            {deltaVal != null && (
-                                <span style={{
-                                    fontFamily: mono, fontSize: 13, fontWeight: 600,
-                                    color: deltaVal >= 0 ? T.green : T.neg
-                                }}>
-                                    {deltaVal >= 0 ? "+" : ""}{deltaVal} (1D)
-                                </span>
-                            )}
-                            <span style={{
-                                display: "inline-flex", alignItems: "center", padding: "5px 12px", borderRadius: 999,
-                                border: `1px solid ${tone.color}2a`, background: `${tone.color}12`,
-                                color: tone.color, fontSize: 11, fontWeight: 600, letterSpacing: ".05em", textTransform: "uppercase"
-                            }}>
-                                {tone.label}
-                            </span>
-                        </div>
-                        <div style={{ fontSize: 11, color: T.subtext }}>
-                            Breadth panel &middot; {range} lookback
-                        </div>
-                    </div>
-                    <button
-                        onClick={onClose}
-                        aria-label="Close fullscreen chart"
-                        style={{
-                            width: 36, height: 36, borderRadius: 999, border: `1px solid ${shellBorder}`,
-                            background: isDark ? "rgba(255,255,255,0.05)" : "rgba(255,255,255,0.85)",
-                            color: T.subtext, cursor: "pointer", display: "flex", alignItems: "center",
-                            justifyContent: "center", flexShrink: 0, padding: 0
-                        }}
-                    >
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                            <line x1="18" y1="6" x2="6" y2="18" />
-                            <line x1="6" y1="6" x2="18" y2="18" />
-                        </svg>
-                    </button>
-                </div>
-
-                {/* Controls: cap-size segments only -- same control the compact card exposes.
-                    No range or zoom toggle here: fullscreen is a straight enlargement of
-                    whatever the compact card is already showing, nothing else to pick. */}
-                <div style={{
-                    position: "relative", padding: "16px 28px", display: "flex", alignItems: "center",
-                    justifyContent: "flex-start", gap: 16, flexWrap: "wrap", borderBottom: `1px solid ${shellBorder}`
-                }}>
-                    <div style={{
-                        display: "flex", background: isDark ? "rgba(255,255,255,0.03)" : "rgba(255,255,255,0.72)",
-                        borderRadius: 999, padding: 4, gap: 4, border: `1px solid ${shellBorder}`
-                    }}>
-                        {CAP_SEGMENTS.map(seg => {
-                            const active = activeSeg.has(seg.id);
-                            return (
-                                <button
-                                    key={seg.id}
-                                    onClick={() => onToggleSeg(seg.id)}
-                                    style={{
-                                        height: 30, padding: "0 14px", border: "none", borderRadius: 999,
-                                        background: active ? (isDark ? "rgba(255,255,255,0.12)" : "#ffffff") : "transparent",
-                                        color: active ? T.text : T.muted, fontWeight: active ? 600 : 500,
-                                        fontSize: 11, fontFamily: sans, cursor: "pointer", transition: ".15s"
-                                    }}
-                                >
-                                    {seg.label}
-                                </button>
-                            );
-                        })}
-                    </div>
-                </div>
-
-                {/* Chart -- fills the container width, mirroring the compact card exactly */}
-                <div ref={scrollRef} className="breadth-fullscreen-scroll" style={{ position: "relative", flex: 1, overflow: "hidden", padding: "24px 28px 28px" }}>
-                    <div style={{ width: "100%" }}>
-                        <BreadthLineChart data={data} lines={lines} title="" T={T} compact={false} fullscreen widthPx={chartWidthPx} />
-                    </div>
-                </div>
-                <style>{`
-                    .breadth-fullscreen-scroll::-webkit-scrollbar { height: 8px; width: 8px; }
-                    .breadth-fullscreen-scroll::-webkit-scrollbar-track { background: transparent; }
-                    .breadth-fullscreen-scroll::-webkit-scrollbar-thumb { background: ${shellBorder}; border-radius: 10px; }
-                    .breadth-fullscreen-scroll::-webkit-scrollbar-thumb:hover { background: ${T.subtext}; }
-                `}</style>
-            </div>
-        </div>,
-        document.body
-    );
+async function _fetchIndustryMap(headers, signal) {
+    const PAGE = 1000;
+    const pages = await Promise.all([0, 1, 2, 3, 4, 5].map(i =>
+        fetch(`${SUPABASE_URL}/rest/v1/company_financials?select=ticker,industry&industry=not.is.null&order=ticker.asc&limit=${PAGE}&offset=${i * PAGE}`, { headers, signal })
+            .then(r => (r.ok ? r.json() : []))
+            .catch(e => { if (e?.name === "AbortError") throw e; return []; })));
+    const map = {};
+    pages.forEach(p => Array.isArray(p) && p.forEach(r => { if (r?.ticker && r.industry) map[r.ticker] = r.industry; }));
+    return map;
 }
 
 function MarketBreadthModule({ T, onDataReady }) {
-    const exchange = "NSE";
     const [range, setRange] = useState("1Y");
-    // If the module-level cache was already seeded from localStorage, start non-loading
-    // and pre-populate all state so the header renders on the very first paint.
-    const _hasSeededCache = !!(
-        _breadthCache.data && _breadthCache.data.length > 0 &&
-        _breadthCache.range && _breadthCache.industryMap
-    );
-    const [data, setData] = useState(() => _hasSeededCache ? _breadthCache.data : []);
-    // industryMap is only ever written (fed into _breadthCache / onDataReady) and never
-    // read for this component's own render, so it's a ref instead of state -- avoids
-    // triggering a re-render of MarketBreadthModule on every background data update.
-    const industryMapRef = useRef(_hasSeededCache ? (_breadthCache.industryMap || {}) : {});
-    const [loading, setLoading] = useState(!_hasSeededCache);
-    const [refreshing, setRefreshing] = useState(false); // SWR: background refresh indicator
-    const tablesLoadingRef = useRef(!_hasSeededCache);
-    const [refreshTick, setRefreshTick] = useState(0); // bump to force useEffect re-run
-    const H = { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}`, "Cache-Control": "max-age=300" };
-
-    const isDark = T.bg !== THEMES.light.bg;
-    const sans = "'IBM Plex Sans', system-ui, sans-serif";
-    const mono = "'IBM Plex Mono', monospace";
-
-    const rangeDate = () => {
-        const d = new Date();
-        if (range === "3M") d.setMonth(d.getMonth() - 3);
-        else if (range === "6M") d.setMonth(d.getMonth() - 6);
-        else if (range === "1Y") d.setFullYear(d.getFullYear() - 1);
-        else if (range === "2Y") d.setFullYear(d.getFullYear() - 2);
-        else if (range === "3Y") d.setFullYear(d.getFullYear() - 3);
-        else if (range === "5Y") d.setFullYear(d.getFullYear() - 5);
-        return d.toISOString().split("T")[0];
-    };
-
-    // ------------------------------------------------------------------
-    // Industry lookup (ticker -> industry, for the ChartPreviewPopover
-    // hover card) now comes from a lightweight direct read of
-    // company_financials instead of the old get_breadth_screens RPC.
-    // That RPC did joins/ranking/sorting across 5 screen lists (top52w
-    // high, topRS x3, rsRating, trendAligned) solely to harvest a
-    // name/industry field as a side effect -- and only for whichever
-    // ~300 tickers happened to land in those lists that day. None of
-    // top52wHigh/topRS/rsRating/trendAligned/nameMap were actually read
-    // anywhere downstream anymore (Market Leaders now reads stock_analytics
-    // directly, and name already falls back to row.name in
-    // ChartPreviewPopover), so this replaces a 5-list RPC with a single
-    // ticker->industry read that also fixes the coverage gap, since
-    // company_financials is keyed by the whole universe, not a top-300 cut.
-    // ------------------------------------------------------------------
+    const seeded = !!(_breadthCache.data && _breadthCache.data.length > 0 && _breadthCache.industryMap);
+    const [data, setData] = useState(() => (seeded ? _breadthCache.data : []));
+    const [coverage, setCoverage] = useState(() => (seeded ? _breadthCache.range : null));
+    const [loading, setLoading] = useState(!seeded);
+    const [refreshing, setRefreshing] = useState(false);
+    const [tick, setTick] = useState(0);
+    const forceRef = useRef(false);
 
     useEffect(() => {
-        const abortCtrl = new AbortController();
-        const sig = abortCtrl.signal;
-        const load = async () => {
-            const _cacheAge = _breadthCache.loadedAt ? Date.now() - _breadthCache.loadedAt : Infinity;
-            const hasStale = !!(
-                _breadthCache.data && _breadthCache.data.length > 0 &&
-                _breadthCache.range === range &&
-                _breadthCache.industryMap
-            );
-
-            //  STEP 1: serve stale instantly  no loading spinner 
-            if (hasStale) {
-                setData(_breadthCache.data);
-                if (_breadthCache.industryMap) industryMapRef.current = _breadthCache.industryMap;
-                setLoading(false); tablesLoadingRef.current = false;
-                if (onDataReady) onDataReady({
-                    industryMap: _breadthCache.industryMap || {},
-                    tablesLoading: false,
-                });
-
-                // Fresh enough  skip network entirely
-                if (_cacheAge < _BREADTH_CACHE_TTL_MS) return;
-
-                // Stale  revalidate silently
+        const ctl = new AbortController();
+        const sig = ctl.signal;
+        const H = { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}` };
+        const force = forceRef.current;
+        forceRef.current = false;
+        (async () => {
+            const has = !!(_breadthCache.data && _breadthCache.data.length);
+            const fresh = has && _breadthCache.range === "5Y" && _breadthCache.industryMap
+                && Date.now() - (_breadthCache.loadedAt || 0) < _BREADTH_CACHE_TTL_MS;
+            if (has) {
+                setData(_breadthCache.data); setCoverage(_breadthCache.range); setLoading(false);
+                if (_breadthCache.industryMap && onDataReady) onDataReady({ industryMap: _breadthCache.industryMap, tablesLoading: false });
+                if (fresh && !force) return;
                 setRefreshing(true);
             } else {
-                // No cache for this range at all
-                tablesLoadingRef.current = true;
-                if (data.length > 0) {
-                    // We already have a previous range's chart on screen -- keep it
-                    // visible while the new range loads instead of swapping to a
-                    // blank spinner (which flashes visibly through the fullscreen
-                    // modal's blurred backdrop when switching 6M/1Y/2Y/3Y).
-                    setRefreshing(true);
-                } else {
-                    // True first load, nothing to show yet -- the spinner is appropriate.
-                    setLoading(true);
-                }
+                setLoading(true);
             }
+            const fromDate = days => { const d = new Date(); d.setDate(d.getDate() - days); return d.toISOString().slice(0, 10); };
             try {
-                const from = rangeDate();
-
-                //  1) Chart time series  single table, already lightweight, unchanged 
-                const breadthRows = await fetch(
-                    `${SUPABASE_URL}/rest/v1/market_breadth?exchange=eq.${exchange}&date=gte.${from}&order=date.asc&limit=2000`,
-                    { headers: H, signal: sig }
-                ).then(r => r.json()).catch(() => []);
-
-                // Detect Supabase error response (returns {message, code, hint, details} instead of array)
-                const isBreadthError = !Array.isArray(breadthRows) || breadthRows?.code || breadthRows?.message;
-                const cleanData = (!isBreadthError && Array.isArray(breadthRows)) ? breadthRows.filter(r =>
-                    r != null &&
-                    r.above_sma20 != null && r.above_sma50 != null &&
-                    r.above_sma150 != null && r.above_sma200 != null
-                ) : null; // null = fetch failed/error, don't overwrite stale
-
-                if (cleanData !== null) {
-                    // Valid response  update cache and state
-                    _breadthCache.data = cleanData;
-                    _breadthCache.range = range;
-                    setData(cleanData);
-                } else if (!hasStale) {
-                    // Failed fetch AND no stale data to fall back on  show empty state
-                    console.warn("[Breadth] Fetch returned error or non-array:", breadthRows);
-                    setData([]);
-                } else {
-                    // Failed fetch but stale data is showing  keep it, log the error
-                    console.warn("[Breadth] Background refresh failed, keeping stale data:", breadthRows);
+                // 1) cold start: a quick 1Y paint first
+                if (!has) {
+                    const quick = await _fetchBreadthRows(fromDate(370), H, sig, 1).catch(e => { if (e?.name === "AbortError") throw e; return []; });
+                    if (quick.length) { setData(quick); setCoverage("1Y"); _breadthCache.data = quick; _breadthCache.range = "1Y"; }
+                    setLoading(false);
                 }
-                setLoading(false);
-
-                //  2) Industry map  a single lightweight direct read of
-                //     company_financials (ticker, industry only, whole
-                //     universe), replacing the get_breadth_screens RPC.
-                const cfRes = await fetch(
-                    `${SUPABASE_URL}/rest/v1/company_financials?select=ticker,industry&limit=3000`,
-                    { headers: H, signal: sig }
-                ).then(r => r.json()).catch(e => ({ __error: e.message }));
-
-                const cfFailed = !Array.isArray(cfRes) || cfRes?.__error || cfRes?.code || cfRes?.message;
-                if (cfFailed) {
-                    if (!hasStale) console.warn("[Breadth] company_financials industry fetch failed:", cfRes);
-                    else console.warn("[Breadth] Background industry refresh failed, keeping stale data:", cfRes);
-                    tablesLoadingRef.current = false;
-                    setRefreshing(false);
-                    return;
+                // 2) full 5Y history (two pages in parallel) + the shared industry map
+                const [rows, industryMap] = await Promise.all([
+                    _fetchBreadthRows(fromDate(1835), H, sig, 2).catch(e => { if (e?.name === "AbortError") throw e; console.warn("[Breadth] history fetch failed:", e?.message); return null; }),
+                    _fetchIndustryMap(H, sig).catch(e => { if (e?.name === "AbortError") throw e; return null; }),
+                ]);
+                if (rows && rows.length) {
+                    _breadthCache.data = rows; _breadthCache.range = "5Y";
+                    setData(rows); setCoverage("5Y");
                 }
-
-                const industryMap = {};
-                cfRes.forEach(r => {
-                    if (r?.ticker && r.industry) industryMap[r.ticker] = r.industry;
-                });
-
-                industryMapRef.current = industryMap;
-
-                _breadthCache.industryMap = industryMap;
-                _breadthCache.loadedAt = Date.now();
-
-                // Only persist to localStorage when we actually have data  never write empty cache
-                if (_breadthCache.data && _breadthCache.data.length > 0) {
+                if (industryMap && Object.keys(industryMap).length) _breadthCache.industryMap = industryMap;
+                if (rows && rows.length) _breadthCache.loadedAt = Date.now();
+                if (_breadthCache.data && _breadthCache.data.length) {
                     _lsWrite(_LS_BREADTH_KEY, {
-                        data: _breadthCache.data,
-                        range: _breadthCache.range,
-                        industryMap: industryMap,
-                        loadedAt: _breadthCache.loadedAt,
+                        data: _breadthCache.data, range: _breadthCache.range,
+                        industryMap: _breadthCache.industryMap || {}, loadedAt: _breadthCache.loadedAt || Date.now(),
                     });
                 }
-
-                if (onDataReady) onDataReady({
-                    industryMap: industryMap,
-                    tablesLoading: false,
-                });
+                if (onDataReady) onDataReady({ industryMap: _breadthCache.industryMap || {}, tablesLoading: false });
             } catch (e) {
-                if (e.name !== "AbortError") {
-                    if (!hasStale) console.error(e); // full error only if nothing shown
-                    else console.warn("[Breadth] Background refresh failed:", e.message);
-                }
+                if (e?.name !== "AbortError") console.warn("[Breadth] load failed:", e?.message);
+            } finally {
+                if (!sig.aborted) { setLoading(false); setRefreshing(false); }
             }
-            setLoading(false);
-            tablesLoadingRef.current = false;
-            setRefreshing(false);
-        };
-        load();
-        return () => abortCtrl.abort();
-    }, [exchange, range, refreshTick]);
+        })();
+        return () => ctl.abort();
+    }, [tick]); // eslint-disable-line react-hooks/exhaustive-deps
 
-
-    //  Chart configs 
-    // Single consistent color per indicator  no rainbow
-    const CHART_CONFIGS = [
-        { id: "sma20", title: "% Above SMA-20", allKey: "above_sma20", allColor: isDark ? "#6366f1" : "#4f46e5", capPrefix: "sma20" },
-        { id: "sma50", title: "% Above SMA-50", allKey: "above_sma50", allColor: isDark ? "#6366f1" : "#4f46e5", capPrefix: "sma50" },
-        { id: "sma150", title: "% Above SMA-150", allKey: "above_sma150", allColor: isDark ? "#6366f1" : "#4f46e5", capPrefix: "sma150" },
-        { id: "sma200", title: "% Above SMA-200", allKey: "above_sma200", allColor: isDark ? "#6366f1" : "#4f46e5", capPrefix: "sma200" },
-        { id: "52high", title: "% Near 52W High", allKey: "near_52w_high", allColor: isDark ? "#4ade80" : "#16a34a", capPrefix: "52high" },
-        { id: "52low", title: "% Near 52W Low", allKey: "near_52w_low", allColor: isDark ? "#f87171" : "#dc2626", capPrefix: "52low" },
-    ];
-
-    const CAP_COL_MAP = {
-        sma20: { large: "large_cap_above_sma20", mid: "mid_cap_above_sma20", small: "small_cap_above_sma20" },
-        sma50: { large: "large_cap_above_sma50", mid: "mid_cap_above_sma50", small: "small_cap_above_sma50" },
-        sma150: { large: "large_cap_above_sma150", mid: "mid_cap_above_sma150", small: "small_cap_above_sma150" },
-        sma200: { large: "large_cap_above_sma200", mid: "mid_cap_above_sma200", small: "small_cap_above_sma200" },
-        "52high": { large: "large_cap_near_52w_high", mid: "mid_cap_near_52w_high", small: "small_cap_near_52w_high" },
-        "52low": { large: "large_cap_near_52w_low", mid: "mid_cap_near_52w_low", small: "small_cap_near_52w_low" },
-    };
-
-    const CAP_SEGMENTS = [
-        { id: "all", label: "All" },
-        { id: "large", label: "Large" },
-        { id: "mid", label: "Mid" },
-        { id: "small", label: "Small" },
-    ];
-
-    const [chartSegs, setChartSegs] = useState(() =>
-        Object.fromEntries(CHART_CONFIGS.map(c => [c.id, new Set(["all"])]))
-    );
-
-    // ---- Fullscreen chart modal state ----
-    const [fullscreenId, setFullscreenId] = useState(null);
-    const toggleSeg = (chartId, segId) => {
-        setChartSegs(prev => {
-            const cur = new Set(prev[chartId]);
-            if (segId === "all") {
-                if (cur.size === 1 && cur.has("all")) return prev;
-                return { ...prev, [chartId]: new Set(["all"]) };
-            }
-            cur.delete("all");
-            if (cur.has(segId)) {
-                cur.delete(segId);
-                if (cur.size === 0) return { ...prev, [chartId]: new Set(["all"]) };
-            } else {
-                cur.add(segId);
-            }
-            return { ...prev, [chartId]: cur };
-        });
-    };
-
-    const buildLines = cfg => {
-        const segs = chartSegs[cfg.id];
-        const lines = [];
-        if (segs.has("all")) lines.push({ key: cfg.allKey, label: "All", color: cfg.allColor });
-        const cols = CAP_COL_MAP[cfg.capPrefix] || {};
-        // Cap breakdowns use slightly dimmer versions of the main color
-        const capColor = isDark ? "#94a3b8" : "#64748b";
-        if (segs.has("large") && cols.large) lines.push({ key: cols.large, label: "Large", color: isDark ? "#818cf8" : "#6366f1" });
-        if (segs.has("mid") && cols.mid) lines.push({ key: cols.mid, label: "Mid", color: isDark ? "#fb923c" : "#ea580c" });
-        if (segs.has("small") && cols.small) lines.push({ key: cols.small, label: "Small", color: isDark ? "#4ade80" : "#16a34a" });
-        return lines;
-    };
-
-    // Latest snapshot
-    const latestRow = data.length > 0 ? data[data.length - 1] : null;
-    const prevRow = data.length > 1 ? data[data.length - 2] : null;
-    const fiveDayRows = data.slice(-5);
-
-    const RANGE_OPTS = ["6M", "1Y", "2Y", "3Y"];
-    const shellBorder = isDark ? "rgba(120,140,170,0.16)" : "rgba(15,23,42,0.08)";
-    const chartCardBg = isDark
-        ? "linear-gradient(180deg, rgba(17,24,39,0.92), rgba(9,14,25,0.96))"
-        : "linear-gradient(180deg, rgba(255,255,255,0.98), rgba(248,250,252,0.98))";
-    const getChartTone = (value, inverse = false) => {
-        if (value == null) return { label: "Neutral", color: T.subtext };
-        if (inverse) {
-            if (value >= 25) return { label: "Stress Elevated", color: T.neg };
-            if (value >= 15) return { label: "Pressure Building", color: isDark ? "#f59e0b" : "#d97706" };
-            return { label: "Stress Contained", color: T.green };
-        }
-        if (value >= 60) return { label: "Participation Strong", color: T.green };
-        if (value >= 40) return { label: "Mixed Breadth", color: isDark ? "#f59e0b" : "#d97706" };
-        return { label: "Participation Weak", color: T.neg };
-    };
-    const renderBreadthChartCard = (cfg, compact = false) => {
-        const lines = buildLines(cfg);
-        const activeSeg = chartSegs[cfg.id];
-        const mainKey = lines[0]?.key;
-        const _lv = mainKey && latestRow ? latestRow[mainKey] : null;
-        const _pv = mainKey && prevRow ? prevRow[mainKey] : null;
-        const latestVal = (_lv != null && !isNaN(Number(_lv))) ? Number(_lv) : null;
-        const prevVal = (_pv != null && !isNaN(Number(_pv))) ? Number(_pv) : null;
-        const deltaVal = latestVal != null && prevVal != null ? +(latestVal - prevVal).toFixed(1) : null;
-        const tone = getChartTone(latestVal, cfg.id === "52low");
-        const cardRadius = compact ? 22 : 26;
-        const cardPadding = compact ? 16 : 18;
-        const valueSize = compact ? 17 : 18;
-        const pillFont = compact ? 8.5 : 9;
-        const chartNote = compact ? "Mobile breadth view" : "Breadth panel";
-
-        return (
-            <div key={cfg.id} style={{
-                position: "relative",
-                overflow: "hidden",
-                borderRadius: cardRadius,
-                padding: cardPadding,
-                border: `1px solid ${shellBorder}`,
-                background: chartCardBg,
-                boxShadow: isDark
-                    ? "0 24px 56px rgba(2,6,23,0.28), inset 0 1px 0 rgba(255,255,255,0.04)"
-                    : "0 20px 42px rgba(15,23,42,0.08), inset 0 1px 0 rgba(255,255,255,0.85)",
-            }}>
-                <div style={{
-                    position: "absolute", inset: 0, pointerEvents: "none",
-                    background: isDark
-                        ? `radial-gradient(circle at top right, ${tone.color}18, transparent 28%)`
-                        : `radial-gradient(circle at top right, ${tone.color}12, transparent 30%)`
-                }} />
-                {/* Fullscreen expand button */}
-                <button
-                    onClick={(e) => { e.stopPropagation(); setFullscreenId(cfg.id); }}
-                    title="View fullscreen"
-                    aria-label={`View ${cfg.title} fullscreen`}
-                    style={{
-                        position: "absolute", top: compact ? 14 : 16, right: compact ? 14 : 16, zIndex: 3,
-                        width: compact ? 26 : 28, height: compact ? 26 : 28, borderRadius: 999,
-                        border: `1px solid ${shellBorder}`,
-                        background: isDark ? "rgba(255,255,255,0.05)" : "rgba(255,255,255,0.85)",
-                        display: "flex", alignItems: "center", justifyContent: "center",
-                        cursor: "pointer", color: T.subtext, padding: 0,
-                        boxShadow: isDark ? "0 6px 16px rgba(2,6,23,0.3)" : "0 6px 14px rgba(15,23,42,0.08)"
-                    }}
-                >
-                    <svg width={compact ? 12 : 13} height={compact ? 12 : 13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
-                    </svg>
-                </button>
-                <div style={{ position: "relative" }}>
-                    <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, marginBottom: compact ? 12 : 14, flexWrap: compact ? "wrap" : "nowrap", paddingRight: 34 }}>
-                        <div style={{ minWidth: 0, flex: 1 }}>
-                            <div style={{
-                                fontSize: 11, fontWeight: 600, color: T.muted,
-                                textTransform: "uppercase", letterSpacing: ".14em", marginBottom: 8
-                            }}>
-                                {cfg.title}
-                            </div>
-                            <div style={{ fontSize: compact ? 11 : 11, color: T.subtext, marginBottom: 8 }}>
-                                {chartNote}
-                            </div>
-                            <div style={{ display: "flex", alignItems: "baseline", gap: 10, marginBottom: 6, flexWrap: "wrap" }}>
-                                <span style={{
-                                    fontFamily: mono, fontSize: valueSize, fontWeight: 600,
-                                    color: tone.color, letterSpacing: "-.03em", lineHeight: 1
-                                }}>
-                                    {latestVal == null ? "-" : `${Number(latestVal).toFixed(1)}%`}
-                                </span>
-                                {deltaVal != null && (
-                                    <span style={{
-                                        fontFamily: mono, fontSize: 11, fontWeight: 600,
-                                        color: deltaVal >= 0 ? T.green : T.neg
-                                    }}>
-                                        {deltaVal >= 0 ? "+" : ""}{deltaVal} (1D)
-                                    </span>
-                                )}
-                            </div>
-                            <span style={{
-                                display: "inline-flex", alignItems: "center",
-                                padding: "4px 10px", borderRadius: 999,
-                                border: `1px solid ${tone.color}2a`,
-                                background: `${tone.color}12`,
-                                color: tone.color, fontSize: pillFont, fontWeight: 600,
-                                letterSpacing: ".05em", textTransform: "uppercase"
-                            }}>
-                                {tone.label}
-                            </span>
-                        </div>
-                        <div style={{
-                            display: "flex", background: isDark ? "rgba(255,255,255,0.03)" : "rgba(255,255,255,0.72)",
-                            borderRadius: 999, padding: 3, gap: 4, border: `1px solid ${shellBorder}`,
-                            boxShadow: isDark ? "inset 0 1px 0 rgba(255,255,255,0.03)" : "inset 0 1px 0 rgba(255,255,255,0.9)",
-                            width: compact ? "100%" : "auto",
-                            justifyContent: compact ? "space-between" : "flex-start"
-                        }}>
-                            {CAP_SEGMENTS.map(seg => {
-                                const active = activeSeg.has(seg.id);
-                                return (
-                                    <button
-                                        key={seg.id}
-                                        onClick={() => toggleSeg(cfg.id, seg.id)}
-                                        style={{
-                                            height: compact ? 26 : 24,
-                                            padding: compact ? "0 11px" : "0 10px",
-                                            border: "none",
-                                            borderRadius: 999,
-                                            background: active ? (isDark ? "rgba(255,255,255,0.12)" : "#ffffff") : "transparent",
-                                            color: active ? T.text : T.muted,
-                                            fontWeight: active ? 600 : 500,
-                                            fontSize: compact ? 11 : 11,
-                                            fontFamily: sans,
-                                            cursor: "pointer",
-                                            transition: ".15s",
-                                            boxShadow: active ? `0 8px 18px ${isDark ? "rgba(2,6,23,0.22)" : "rgba(15,23,42,0.08)"}` : "none",
-                                            flex: compact ? 1 : "0 0 auto"
-                                        }}
-                                    >
-                                        {seg.label}
-                                    </button>
-                                );
-                            })}
-                        </div>
-                    </div>
-                    <BreadthLineChart data={data} lines={lines} title="" T={T} compact={true} />
-                </div>
-            </div>
-        );
-    };
-
-    // ---- Fullscreen chart modal ----
-    const fullscreenCfg = CHART_CONFIGS.find(c => c.id === fullscreenId) || null;
-
+    const onRefresh = useCallback(() => { forceRef.current = true; setTick(t => t + 1); }, []);
     return (
-        <div style={{ flex: 1, overflowY: "auto", background: T.bg, fontFamily: sans }}>
-            <div style={{ width: "100%", maxWidth: 1400, margin: "0 auto" }}>
-                {/* Fixed-height slot (always mounted) so this indicator toggling on/off never
-                    shifts the dashboard below it -- previously this was conditionally rendered,
-                    which inserted/removed 20px of height on every range switch and made the
-                    whole card grid visibly jump. */}
-                <div style={{
-                    display: "flex", alignItems: "center", gap: 6, padding: "4px 24px",
-                    height: 20, boxSizing: "content-box",
-                    fontSize: 11, color: T.subtext, opacity: refreshing ? 0.55 : 0,
-                    visibility: refreshing ? "visible" : "hidden",
-                    transition: "opacity .15s ease"
-                }}>
-                    <span style={{
-                        width: 6, height: 6, borderRadius: "50%", background: T.green,
-                        display: "inline-block", animation: "pulse 1.2s ease-in-out infinite"
-                    }} />
-                    Refreshing data...
-                </div>
-
-                {loading ? (
-                    <div style={{
-                        display: "flex", alignItems: "center", justifyContent: "center",
-                        height: 400, color: T.subtext
-                    }}>
-                        <div style={{ textAlign: "center" }}>
-                            <div style={{
-                                width: 28, height: 28, border: `1.5px solid ${T.border}`,
-                                borderTopColor: isDark ? "#6366f1" : "#4f46e5",
-                                borderRadius: "50%", margin: "0 auto 12px",
-                                animation: "finspin .8s linear infinite"
-                            }} />
-                            <div style={{ fontSize: 12, color: T.subtext }}>Loading...</div>
-                        </div>
-                    </div>
-                ) : (
-                    <>
-                        <div className="breadth-desktop-charts" style={{ padding: "24px 24px 56px" }}>
-                            <div style={{
-                                position: "relative",
-                                overflow: "hidden",
-                                borderRadius: 30,
-                                padding: 24,
-                                marginBottom: 22,
-                                border: `1px solid ${shellBorder}`,
-                                background: isDark
-                                    ? "linear-gradient(180deg, rgba(8,12,20,0.96), rgba(11,18,32,0.98))"
-                                    : "linear-gradient(180deg, rgba(255,255,255,0.98), rgba(241,245,249,0.98))",
-                                boxShadow: isDark
-                                    ? "0 28px 70px rgba(2,6,23,0.30), inset 0 1px 0 rgba(255,255,255,0.04)"
-                                    : "0 24px 60px rgba(15,23,42,0.08), inset 0 1px 0 rgba(255,255,255,0.85)"
-                            }}>
-                                <div style={{
-                                    position: "absolute", inset: 0, pointerEvents: "none",
-                                    background: isDark
-                                        ? "radial-gradient(circle at top right, rgba(16,185,129,0.10), transparent 24%), radial-gradient(circle at bottom left, rgba(59,130,246,0.08), transparent 24%)"
-                                        : "radial-gradient(circle at top right, rgba(16,185,129,0.09), transparent 24%), radial-gradient(circle at bottom left, rgba(59,130,246,0.07), transparent 24%)"
-                                }} />
-
-                                <div style={{ position: "relative" }}>
-                                    <div style={{ display: "flex", justifyContent: "space-between", gap: 20, alignItems: "flex-end", marginBottom: 24, flexWrap: "wrap" }}>
-                                        <div>
-                                            <div style={{ fontSize: 11, fontWeight: 600, color: T.muted, textTransform: "uppercase", letterSpacing: ".16em", marginBottom: 10 }}>
-                                                Breadth Dashboard
-                                            </div>
-                                            <div style={{ fontSize: 20, fontWeight: 600, color: T.text, letterSpacing: "-.03em", marginBottom: 8 }}>
-                                                Market Breadth
-                                            </div>
-
-                                        </div>
-                                        <div style={{ display: "flex", flexDirection: "column", gap: 12, alignItems: "flex-end" }}>
-                                            <div style={{
-                                                display: "flex", alignItems: "center", gap: 10, padding: "10px 14px",
-                                                borderRadius: 18, border: `1px solid ${shellBorder}`,
-                                                background: isDark ? "rgba(255,255,255,0.03)" : "rgba(255,255,255,0.72)"
-                                            }}>
-                                                <span style={{ width: 10, height: 10, borderRadius: 999, background: T.green, boxShadow: `0 0 0 6px ${T.green}18` }} />
-                                                <div>
-                                                    <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: ".12em", textTransform: "uppercase", color: T.muted }}>
-                                                        Coverage
-                                                    </div>
-                                                    <div style={{ fontSize: 12, fontWeight: 600, color: T.text }}>
-                                                        6 internal breadth panels
-                                                    </div>
-                                                </div>
-                                            </div>
-                                            <div style={{
-                                                display: "flex",
-                                                background: isDark ? "rgba(255,255,255,0.03)" : "rgba(255,255,255,0.72)",
-                                                borderRadius: 999,
-                                                padding: 3,
-                                                gap: 4,
-                                                border: `1px solid ${shellBorder}`,
-                                                boxShadow: isDark ? "inset 0 1px 0 rgba(255,255,255,0.03)" : "inset 0 1px 0 rgba(255,255,255,0.9)"
-                                            }}>
-                                                {RANGE_OPTS.map(r => (
-                                                    <button
-                                                        key={r}
-                                                        onClick={() => setRange(r)}
-                                                        style={{
-                                                            height: 28,
-                                                            padding: "0 14px",
-                                                            border: "none",
-                                                            borderRadius: 999,
-                                                            background: range === r ? (isDark ? "rgba(255,255,255,0.12)" : "#ffffff") : "transparent",
-                                                            color: range === r ? T.text : T.muted,
-                                                            fontWeight: range === r ? 600 : 500,
-                                                            fontSize: 11,
-                                                            fontFamily: sans,
-                                                            cursor: "pointer",
-                                                            transition: ".15s",
-                                                            boxShadow: range === r ? `0 8px 18px ${isDark ? "rgba(2,6,23,0.22)" : "rgba(15,23,42,0.08)"}` : "none"
-                                                        }}
-                                                    >
-                                                        {r}
-                                                    </button>
-                                                ))}
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20, marginBottom: 20 }}>
-                                        {CHART_CONFIGS.slice(0, 4).map(cfg => renderBreadthChartCard(cfg))}
-                                    </div>
-
-                                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20 }}>
-                                        {CHART_CONFIGS.slice(4, 6).map(cfg => renderBreadthChartCard(cfg))}
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div className="breadth-mobile-charts" style={{ padding: "14px 12px 32px" }}>
-                            <div style={{
-                                position: "relative",
-                                overflow: "hidden",
-                                borderRadius: 24,
-                                padding: 16,
-                                marginBottom: 14,
-                                border: `1px solid ${shellBorder}`,
-                                background: isDark
-                                    ? "linear-gradient(180deg, rgba(8,12,20,0.96), rgba(11,18,32,0.98))"
-                                    : "linear-gradient(180deg, rgba(255,255,255,0.98), rgba(241,245,249,0.98))",
-                                boxShadow: isDark
-                                    ? "0 18px 44px rgba(2,6,23,0.26), inset 0 1px 0 rgba(255,255,255,0.04)"
-                                    : "0 16px 36px rgba(15,23,42,0.08), inset 0 1px 0 rgba(255,255,255,0.85)"
-                            }}>
-                                <div style={{
-                                    position: "absolute", inset: 0, pointerEvents: "none",
-                                    background: isDark
-                                        ? "radial-gradient(circle at top right, rgba(16,185,129,0.10), transparent 28%), radial-gradient(circle at bottom left, rgba(59,130,246,0.08), transparent 28%)"
-                                        : "radial-gradient(circle at top right, rgba(16,185,129,0.09), transparent 30%), radial-gradient(circle at bottom left, rgba(59,130,246,0.07), transparent 30%)"
-                                }} />
-                                <div style={{ position: "relative" }}>
-                                    <div style={{ fontSize: 11, fontWeight: 600, color: T.muted, textTransform: "uppercase", letterSpacing: ".16em", marginBottom: 8 }}>
-                                        Breadth Dashboard
-                                    </div>
-                                    <div style={{ fontSize: 20, fontWeight: 600, color: T.text, letterSpacing: "-.03em", marginBottom: 8, lineHeight: 1.1 }}>
-                                        Market participation across trend horizons
-                                    </div>
-                                    <div style={{ fontSize: 12, lineHeight: 1.65, color: T.subtext, marginBottom: 12 }}>
-                                    </div>
-                                    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                                        <div style={{
-                                            display: "inline-flex", alignItems: "center", gap: 8, padding: "8px 12px",
-                                            borderRadius: 999, border: `1px solid ${shellBorder}`,
-                                            background: isDark ? "rgba(255,255,255,0.03)" : "rgba(255,255,255,0.72)"
-                                        }}>
-                                            <span style={{ width: 8, height: 8, borderRadius: 999, background: T.green, boxShadow: `0 0 0 5px ${T.green}18` }} />
-                                            <span style={{ fontSize: 11, fontWeight: 600, color: T.text }}>6 internal breadth panels</span>
-                                        </div>
-                                        <div style={{
-                                            display: "flex",
-                                            background: isDark ? "rgba(255,255,255,0.03)" : "rgba(255,255,255,0.72)",
-                                            borderRadius: 999,
-                                            padding: 3,
-                                            gap: 4,
-                                            border: `1px solid ${shellBorder}`,
-                                            boxShadow: isDark ? "inset 0 1px 0 rgba(255,255,255,0.03)" : "inset 0 1px 0 rgba(255,255,255,0.9)"
-                                        }}>
-                                            {RANGE_OPTS.map(r => (
-                                                <button
-                                                    key={r}
-                                                    onClick={() => setRange(r)}
-                                                    style={{
-                                                        height: 32,
-                                                        flex: 1,
-                                                        padding: "0 12px",
-                                                        border: "none",
-                                                        borderRadius: 999,
-                                                        background: range === r ? (isDark ? "rgba(255,255,255,0.12)" : "#ffffff") : "transparent",
-                                                        color: range === r ? T.text : T.muted,
-                                                        fontWeight: range === r ? 600 : 500,
-                                                        fontSize: 11,
-                                                        fontFamily: sans,
-                                                        cursor: "pointer",
-                                                        transition: ".15s",
-                                                        boxShadow: range === r ? `0 8px 18px ${isDark ? "rgba(2,6,23,0.22)" : "rgba(15,23,42,0.08)"}` : "none"
-                                                    }}
-                                                >
-                                                    {r}
-                                                </button>
-                                            ))}
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-                                {CHART_CONFIGS.map(cfg => renderBreadthChartCard(cfg, true))}
-                            </div>
-                        </div>
-                    </>
-                )}
-            </div>
-            {fullscreenCfg && (
-                <BreadthFullscreenModal
-                    cfg={fullscreenCfg}
-                    data={data}
-                    T={T}
-                    isDark={isDark}
-                    lines={buildLines(fullscreenCfg)}
-                    activeSeg={chartSegs[fullscreenCfg.id]}
-                    onToggleSeg={(segId) => toggleSeg(fullscreenCfg.id, segId)}
-                    latestRow={latestRow}
-                    prevRow={prevRow}
-                    getChartTone={getChartTone}
-                    range={range}
-                    CAP_SEGMENTS={CAP_SEGMENTS}
-                    shellBorder={shellBorder}
-                    onClose={() => setFullscreenId(null)}
-                />
-            )}
-        </div>
+        <MarketBreadthView T={T} rows={data} range={range} onRange={setRange}
+            loading={loading} refreshing={refreshing} onRefresh={onRefresh} coverage={coverage} />
     );
-
 }
 /*  Design tokens (dark & light)  Premium Redesign  */
 const DT = {
@@ -20700,1281 +19951,14 @@ class ModuleErrorBoundary extends Component {
     }
 }
 
-//  SECTOR ROTATION MODULE 
-// Module-level cache  survives tab switches, cleared after 5 min or on new trading day
-let _sectorRotCache = { snapshot: null, rawHist: null, loadedAt: null };
-const _SECTOR_ROT_TTL_MS = 5 * 60 * 1000; // 5 min in-memory TTL
-// Seed in-memory sector cache from localStorage  bust if data is from a previous calendar day
-(function _seedSectorCache() {
-    const saved = _lsRead(_LS_SECTOR_KEY);
-    if (!saved || !saved.loadedAt) return;
-    const savedDate = new Date(saved.loadedAt).toDateString();
-    const todayDate = new Date().toDateString();
-    const ageMs = Date.now() - saved.loadedAt;
-    // Bust if: from a previous day OR older than 24h
-    if (savedDate !== todayDate || ageMs > 24 * 60 * 60 * 1000) return;
-    _sectorRotCache = { ..._sectorRotCache, ...saved };
-})();
-const SECTOR_LABELS = {
-    // nifty_ prefixed
-    nifty_bank: "Bank", nifty_it: "IT", nifty_auto: "Auto",
-    nifty_fmcg: "FMCG", nifty_pharma: "Pharma", nifty_metal: "Metal",
-    nifty_energy: "Energy", nifty_realty: "Realty", nifty_infra: "Infra",
-    nifty_psu_bank: "PSU Bank", nifty_pvt_bank: "Pvt Bank", nifty_fin_services: "Fin Services",
-    nifty_media: "Media", nifty_consumer_durable: "Cons Dur",
-    nifty_defence: "Defence", nifty_chemicals: "Chemicals", nifty_capital_markets: "Cap Markets",
-    nifty_transport: "Transport", nifty_tourism: "Tourism", nifty_housing: "Housing",
-    nifty_railway_psu: "Railway PSU", nifty_cpse: "CPSE", nifty_cement: "Cement",
-    nifty_healthcare: "Healthcare",
-    // short keys  as stored in DB views
-    bank: "Bank", pvt_bank: "Pvt Bank", fin_services: "Fin Services",
-    it: "IT", fmcg: "FMCG", pharma: "Pharma",
-    healthcare: "Healthcare", cons_dur: "Cons Dur",
-    auto: "Auto", metal: "Metal", energy: "Energy",
-    realty: "Realty", infra: "Infra", psu_bank: "PSU Bank",
-    media: "Media", cement: "Cement", housing: "Housing",
-    defence: "Defence", chemicals: "Chemicals", cap_markets: "Cap Markets",
-    transport: "Transport", tourism: "Tourism", railway_psu: "Railway PSU",
-    cpse: "CPSE",
-};
-const SECTOR_GROUPS = {
-    // nifty_ prefixed keys (legacy / chart labels)
-    nifty_bank: "core", nifty_it: "core", nifty_auto: "cyclical",
-    nifty_fmcg: "core", nifty_pharma: "core", nifty_metal: "cyclical",
-    nifty_energy: "cyclical", nifty_realty: "cyclical", nifty_infra: "cyclical",
-    nifty_psu_bank: "cyclical", nifty_pvt_bank: "core", nifty_fin_services: "cyclical",
-    nifty_media: "cyclical", nifty_consumer_durable: "cyclical",
-    nifty_defence: "thematic", nifty_chemicals: "thematic", nifty_capital_markets: "thematic",
-    nifty_transport: "thematic", nifty_tourism: "thematic", nifty_housing: "thematic",
-    nifty_railway_psu: "thematic", nifty_cpse: "thematic", nifty_cement: "cyclical",
-    nifty_healthcare: "core",
-    // short keys  as stored in DB views (index_prices_long / sector_rotation_*)
-    bank: "core", pvt_bank: "core", fin_services: "cyclical",
-    it: "core", fmcg: "core", pharma: "core",
-    healthcare: "core", cons_dur: "core",
-    auto: "cyclical", metal: "cyclical", energy: "cyclical",
-    realty: "cyclical", infra: "cyclical", psu_bank: "cyclical",
-    media: "cyclical", cement: "cyclical", housing: "cyclical",
-    defence: "thematic", chemicals: "thematic", cap_markets: "thematic",
-    transport: "thematic", tourism: "thematic", railway_psu: "thematic",
-    cpse: "thematic",
-};
-//  STATUS META (plain-English, replaces quadrant/RS/opportunity jargon) 
-const STATUS_META = {
-    LEADING: { label: "Leading", desc: "Strong, and still rising", color: "#22c55e", short: "Leading" },
-    IMPROVING: { label: "Improving", desc: "Was weak, now gaining strength", color: "#eab308", short: "Improving" },
-    WEAKENING: { label: "Weakening", desc: "Was strong, now losing steam", color: "#f97316", short: "Weakening" },
-    LAGGING: { label: "Lagging", desc: "Weak, and still falling behind", color: "#ef4444", short: "Lagging" },
-};
-const STATUS_ORDER = { LEADING: 0, IMPROVING: 1, WEAKENING: 2, LAGGING: 3 };
-
-// ============================================================================
-//  RRG PREMIUM RENDERER  pure helpers (no React). Used by SectorRotationModule.
-// ============================================================================
-const _RRG_PAD = { top: 20, right: 28, bottom: 44, left: 54 };
-
-function _rrgPalette(isDark) {
-    return isDark ? {
-        surface0: "#0a1020", surface1: "#0e1628",
-        grid: "rgba(148,163,184,0.07)", gridMajor: "rgba(148,163,184,0.12)",
-        axis: "rgba(203,213,225,0.55)",
-        tick: "rgba(148,163,184,0.85)", caption: "rgba(203,213,225,0.78)",
-        ring: "#0a1020", labelBg: "rgba(10,16,32,0.82)", labelText: "rgba(241,245,249,0.96)",
-        labelTextDim: "rgba(203,213,225,0.70)",
-        quad: {
-            LEADING: { fill: [34, 197, 94], text: "#4ade80", sub: "rgba(134,239,172,0.7)" },
-            IMPROVING: { fill: [234, 179, 8], text: "#facc15", sub: "rgba(253,224,71,0.7)" },
-            WEAKENING: { fill: [249, 115, 22], text: "#fb923c", sub: "rgba(253,186,116,0.7)" },
-            LAGGING: { fill: [239, 68, 68], text: "#f87171", sub: "rgba(252,165,165,0.7)" },
-        },
-        quadAlphaIn: 0.015, quadAlphaOut: 0.17,
-        dot: { LEADING: "#22c55e", IMPROVING: "#eab308", WEAKENING: "#f97316", LAGGING: "#ef4444" },
-        shadow: "rgba(0,0,0,0.55)",
-    } : {
-        surface0: "#ffffff", surface1: "#f8fafc",
-        grid: "rgba(15,23,42,0.055)", gridMajor: "rgba(15,23,42,0.10)",
-        axis: "rgba(15,23,42,0.50)",
-        tick: "rgba(51,65,85,0.85)", caption: "rgba(30,41,59,0.78)",
-        ring: "#ffffff", labelBg: "rgba(255,255,255,0.92)", labelText: "rgba(15,23,42,0.96)",
-        labelTextDim: "rgba(51,65,85,0.78)",
-        quad: {
-            LEADING: { fill: [22, 163, 74], text: "#15803d", sub: "rgba(21,128,61,0.72)" },
-            IMPROVING: { fill: [202, 138, 4], text: "#a16207", sub: "rgba(161,98,7,0.72)" },
-            WEAKENING: { fill: [234, 88, 12], text: "#c2410c", sub: "rgba(194,65,12,0.72)" },
-            LAGGING: { fill: [220, 38, 38], text: "#b91c1c", sub: "rgba(185,28,28,0.72)" },
-        },
-        quadAlphaIn: 0.012, quadAlphaOut: 0.13,
-        dot: { LEADING: "#16a34a", IMPROVING: "#d97706", WEAKENING: "#ea580c", LAGGING: "#dc2626" },
-        shadow: "rgba(15,23,42,0.28)",
-    };
-}
-
-// "Nice" ticks (1 / 2 / 2.5 / 5 x 10^n) covering [lo, hi]
-function _rrgNiceTicks(lo, hi, target) {
-    const span = hi - lo;
-    if (!(span > 0) || !isFinite(span)) return [];
-    const raw = span / Math.max(2, target);
-    const mag = Math.pow(10, Math.floor(Math.log10(raw)));
-    const norm = raw / mag;
-    const step = (norm < 1.5 ? 1 : norm < 3.2 ? 2 : norm < 7 ? 5 : 10) * mag;
-    const out = [];
-    for (let v = Math.ceil(lo / step) * step; v <= hi + step * 1e-6; v += step) {
-        out.push(Math.abs(v) < step * 1e-6 ? 0 : +v.toFixed(10));
-    }
-    return out;
-}
-
-// Spread scale: asinh keeps 0 fixed + monotonic, but un-squashes the crowded core when one
-// outlier (eg. Media +14%) would otherwise flatten every other sector into a corner.
-function _rrgTf(mode, k) {
-    return mode === "spread"
-        ? { f: v => Math.asinh(v / k), inv: u => k * Math.sinh(u) }
-        : { f: v => v, inv: u => u };
-}
-
-function _rrgMedianAbs(arr, floor) {
-    if (!arr.length) return floor;
-    const s = arr.map(Math.abs).sort((a, b) => a - b);
-    return Math.max(floor, s[Math.floor(s.length / 2)] || floor);
-}
-
-/**
- * Build projection for the current data + view.
- * view = { z: zoom (>=1), cx, cy: centre in TRANSFORMED space (0 = origin) }
- */
-function _rrgBuildProjection({ items, trails, W, H, scaleMode, view }) {
-    const PAD = _RRG_PAD;
-    const pw = Math.max(10, W - PAD.left - PAD.right);
-    const ph = Math.max(10, H - PAD.top - PAD.bottom);
-    const xs = [], ys = [];
-    items.forEach(d => {
-        if (isFinite(d.rs_spread)) xs.push(d.rs_spread);
-        if (isFinite(d.momentum)) ys.push(d.momentum);
-    });
-    const kx = _rrgMedianAbs(xs, 0.004), ky = _rrgMedianAbs(ys, 0.6);
-    const tx = _rrgTf(scaleMode, kx), ty = _rrgTf(scaleMode, ky);
-    // Fit on current dots (+ trail heads), not on every trail vertex  so tails never shrink the view
-    let hx = 0, hy = 0;
-    items.forEach(d => {
-        if (isFinite(d.rs_spread)) hx = Math.max(hx, Math.abs(tx.f(d.rs_spread)));
-        if (isFinite(d.momentum)) hy = Math.max(hy, Math.abs(ty.f(d.momentum)));
-        (trails[d.sector] || []).slice(-8).forEach(p => {
-            if (isFinite(p.x)) hx = Math.max(hx, Math.abs(tx.f(p.x)) * 0.92);
-            if (isFinite(p.y)) hy = Math.max(hy, Math.abs(ty.f(p.y)) * 0.92);
-        });
-    });
-    hx = Math.max(hx * 1.18, tx.f(0.02)); hy = Math.max(hy * 1.18, ty.f(2));
-    const z = Math.max(1, view.z || 1);
-    const cxT = view.cx || 0, cyT = view.cy || 0;
-    const uxMin = cxT - hx / z, uxMax = cxT + hx / z;
-    const uyMin = cyT - hy / z, uyMax = cyT + hy / z;
-    const toX = v => PAD.left + ((tx.f(v) - uxMin) / (uxMax - uxMin)) * pw;
-    const toY = v => PAD.top + ((uyMax - ty.f(v)) / (uyMax - uyMin)) * ph;
-    const dataXMin = tx.inv(uxMin), dataXMax = tx.inv(uxMax);
-    const dataYMin = ty.inv(uyMin), dataYMax = ty.inv(uyMax);
-    const xTicks = _rrgNiceTicks(dataXMin, dataXMax, Math.max(4, Math.round(pw / 110)));
-    const yTicks = _rrgNiceTicks(dataYMin, dataYMax, Math.max(4, Math.round(ph / 80)));
-    return {
-        PAD, pw, ph, W, H, toX, toY, tx, ty, hx, hy, z, uxMin, uxMax, uyMin, uyMax,
-        cx: toX(0), cy: toY(0), xTicks, yTicks, scaleMode,
-        // px  transformed units (for pan)
-        pxToUx: (uxMax - uxMin) / pw, pxToUy: (uyMax - uyMin) / ph,
-    };
-}
-
-// decimals chosen once per axis so every tick reads the same (no "-5.0%" beside "-10%")
-function _rrgDecimals(ticks, scale) {
-    for (let d = 0; d <= 3; d++) {
-        if (ticks.every(t => Math.abs(t * scale - Number((t * scale).toFixed(d))) < 1e-9)) return d;
-    }
-    return 3;
-}
-function _rrgFmtX(v, dec) { // strength vs market, fraction -> %
-    const p = v * 100;
-    return (p > 0 ? "+" : p < 0 ? "\u2212" : "") + Math.abs(p).toFixed(dec == null ? 1 : dec) + "%";
-}
-function _rrgFmtY(v, dec) {
-    return (v > 0 ? "+" : v < 0 ? "\u2212" : "") + Math.abs(v).toFixed(dec == null ? 1 : dec) + "%";
-}
-
-function _rrgRoundRect(ctx, x, y, w, h, r) {
-    const rr = Math.min(r, w / 2, h / 2);
-    ctx.beginPath();
-    ctx.moveTo(x + rr, y);
-    ctx.arcTo(x + w, y, x + w, y + h, rr);
-    ctx.arcTo(x + w, y + h, x, y + h, rr);
-    ctx.arcTo(x, y + h, x, y, rr);
-    ctx.arcTo(x, y, x + w, y, rr);
-    ctx.closePath();
-}
-
-function _rrgBubbleRadius(d, st) {
-    if (st.focus === d.sector || st.hover === d.sector) return 11;
-    return st.top3.includes(d.sector) ? 9 : 7;
-}
-
-/** Draws the whole chart. Returns hit targets for label-collision / picking. */
-function _rrgDraw(ctx, p, st) {
-    const { items, trails, isDark, hover, focus, top3, insufficient, showTrails } = st;
-    const C = _rrgPalette(isDark);
-    const { PAD, pw, ph, W, H, toX, toY } = p;
-    const sans = "'IBM Plex Sans', -apple-system, 'Segoe UI', sans-serif";
-    const mono = "'IBM Plex Mono', ui-monospace, Menlo, monospace";
-    const plot = { x: PAD.left, y: PAD.top, w: pw, h: ph };
-    const cxp = Math.min(plot.x + plot.w, Math.max(plot.x, p.cx));
-    const cyp = Math.min(plot.y + plot.h, Math.max(plot.y, p.cy));
-
-    ctx.clearRect(0, 0, W, H);
-
-    //  surface 
-    const bg = ctx.createLinearGradient(0, plot.y, 0, plot.y + plot.h);
-    bg.addColorStop(0, C.surface0); bg.addColorStop(1, C.surface1);
-    ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
-
-    //  quadrant washes (strongest at the outer corner, fade toward the origin) 
-    ctx.save();
-    ctx.beginPath(); ctx.rect(plot.x, plot.y, plot.w, plot.h); ctx.clip();
-    const quads = [
-        { k: "LEADING", x0: cxp, y0: plot.y, x1: plot.x + plot.w, y1: cyp, from: [cxp, cyp], to: [plot.x + plot.w, plot.y] },
-        { k: "WEAKENING", x0: cxp, y0: cyp, x1: plot.x + plot.w, y1: plot.y + plot.h, from: [cxp, cyp], to: [plot.x + plot.w, plot.y + plot.h] },
-        { k: "LAGGING", x0: plot.x, y0: cyp, x1: cxp, y1: plot.y + plot.h, from: [cxp, cyp], to: [plot.x, plot.y + plot.h] },
-        { k: "IMPROVING", x0: plot.x, y0: plot.y, x1: cxp, y1: cyp, from: [cxp, cyp], to: [plot.x, plot.y] },
-    ];
-    quads.forEach(q => {
-        const w = q.x1 - q.x0, h = q.y1 - q.y0;
-        if (w <= 0 || h <= 0) return;
-        const [r, g, b] = C.quad[q.k].fill;
-        const gr = ctx.createLinearGradient(q.from[0], q.from[1], q.to[0], q.to[1]);
-        gr.addColorStop(0, `rgba(${r},${g},${b},${C.quadAlphaIn})`);
-        gr.addColorStop(1, `rgba(${r},${g},${b},${C.quadAlphaOut})`);
-        ctx.fillStyle = gr; ctx.fillRect(q.x0, q.y0, w, h);
-    });
-
-    //  grid 
-    ctx.lineWidth = 1;
-    p.xTicks.forEach(v => {
-        const x = Math.round(toX(v)) + 0.5;
-        if (x < plot.x || x > plot.x + plot.w) return;
-        ctx.strokeStyle = v === 0 ? "transparent" : C.grid;
-        ctx.beginPath(); ctx.moveTo(x, plot.y); ctx.lineTo(x, plot.y + plot.h); ctx.stroke();
-    });
-    p.yTicks.forEach(v => {
-        const y = Math.round(toY(v)) + 0.5;
-        if (y < plot.y || y > plot.y + plot.h) return;
-        ctx.strokeStyle = v === 0 ? "transparent" : C.grid;
-        ctx.beginPath(); ctx.moveTo(plot.x, y); ctx.lineTo(plot.x + plot.w, y); ctx.stroke();
-    });
-    ctx.restore();
-
-    //  quadrant titles (big, high-contrast, with a one-line plain meaning) 
-    const qTitle = (txt, sub, key, x, y, align) => {
-        ctx.save();
-        ctx.textAlign = align;
-        ctx.textBaseline = "alphabetic";
-        ctx.font = `800 13px ${sans}`;
-        ctx.fillStyle = C.quad[key].text; ctx.globalAlpha = 0.95;
-        ctx.fillText(txt, x, y);
-        ctx.font = `500 11px ${sans}`;
-        ctx.fillStyle = C.quad[key].sub; ctx.globalAlpha = 1;
-        ctx.fillText(sub, x, y + 15);
-        ctx.restore();
-    };
-    // only title a quadrant while enough of it is on screen (zoomed views may show just one)
-    const tp = plot.y + 20, bp = plot.y + plot.h - 24;
-    const rightW = plot.x + plot.w - cxp, leftW = cxp - plot.x, topH = cyp - plot.y, botH = plot.y + plot.h - cyp;
-    const vis = (w, h) => w > 120 && h > 60;
-    if (vis(rightW, topH)) qTitle("LEADING", "Strong & rising", "LEADING", plot.x + plot.w - 14, tp, "right");
-    if (vis(leftW, topH)) qTitle("IMPROVING", "Weak but gaining", "IMPROVING", plot.x + 14, tp, "left");
-    if (vis(rightW, botH)) qTitle("WEAKENING", "Strong but fading", "WEAKENING", plot.x + plot.w - 14, bp, "right");
-    if (vis(leftW, botH)) qTitle("LAGGING", "Weak & falling", "LAGGING", plot.x + 14, bp, "left");
-
-    //  centre axes (solid, clearly visible) 
-    ctx.save();
-    ctx.beginPath(); ctx.rect(plot.x, plot.y, plot.w, plot.h); ctx.clip();
-    ctx.strokeStyle = C.axis; ctx.lineWidth = 1.4;
-    ctx.beginPath(); ctx.moveTo(Math.round(p.cx) + 0.5, plot.y); ctx.lineTo(Math.round(p.cx) + 0.5, plot.y + plot.h); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(plot.x, Math.round(p.cy) + 0.5); ctx.lineTo(plot.x + plot.w, Math.round(p.cy) + 0.5); ctx.stroke();
-    ctx.restore();
-
-    //  plot frame 
-    ctx.strokeStyle = C.gridMajor; ctx.lineWidth = 1;
-    ctx.strokeRect(plot.x + 0.5, plot.y + 0.5, plot.w - 1, plot.h - 1);
-
-    //  tick labels 
-    const decX = _rrgDecimals(p.xTicks, 100), decY = _rrgDecimals(p.yTicks, 1);
-    ctx.font = `500 10.5px ${mono}`; ctx.fillStyle = C.tick;
-    ctx.textAlign = "center"; ctx.textBaseline = "top";
-    p.xTicks.forEach(v => {
-        const x = toX(v);
-        if (x < plot.x + 14 || x > plot.x + plot.w - 14) return;
-        ctx.fillText(v === 0 ? "0" : _rrgFmtX(v, decX), x, plot.y + plot.h + 7);
-    });
-    ctx.textAlign = "right"; ctx.textBaseline = "middle";
-    p.yTicks.forEach(v => {
-        const y = toY(v);
-        if (y < plot.y + 8 || y > plot.y + plot.h - 8) return;
-        ctx.fillText(v === 0 ? "0" : _rrgFmtY(v, decY), plot.x - 8, y);
-    });
-
-    //  axis captions 
-    ctx.font = `600 11px ${sans}`; ctx.fillStyle = C.caption;
-    ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
-    ctx.fillText("\u2190 Weaker      Strength vs market      Stronger \u2192", plot.x + plot.w / 2, H - 8);
-    ctx.save(); ctx.translate(13, plot.y + plot.h / 2); ctx.rotate(-Math.PI / 2);
-    ctx.fillText("\u2190 Slowing      Speed of move      Speeding up \u2192", 0, 0); ctx.restore();
-
-    //  data layer, clipped to the plot 
-    ctx.save();
-    ctx.beginPath(); ctx.rect(plot.x, plot.y, plot.w, plot.h); ctx.clip();
-
-    const spot = focus || hover;
-    const dotCol = d => C.dot[d.quadrant] || C.dot.LAGGING;
-    const order = [...items].sort((a, b) => {
-        const pa = (a.sector === focus ? 3 : a.sector === hover ? 2 : top3.includes(a.sector) ? 1 : 0);
-        const pb = (b.sector === focus ? 3 : b.sector === hover ? 2 : top3.includes(b.sector) ? 1 : 0);
-        return pa - pb;
-    });
-
-    //  trails 
-    if (showTrails) order.forEach(d => {
-        const isSpot = d.sector === spot;
-        const all = (trails[d.sector] || []).filter(q => isFinite(q.x) && isFinite(q.y));
-        const pts = isSpot ? all : all.slice(-10);
-        if (pts.length < 2) return;
-        const col = dotCol(d);
-        const dim = spot && !isSpot;
-        const none = !!insufficient[d.sector];
-        const base = none ? 0.12 : dim ? 0.16 : isSpot ? 1 : 0.62;
-        ctx.save();
-        ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.strokeStyle = col;
-        for (let i = 1; i < pts.length; i++) {
-            const t = i / (pts.length - 1);
-            ctx.globalAlpha = base * (0.18 + 0.82 * t);
-            ctx.lineWidth = (isSpot ? 1.4 : 1.1) + t * (isSpot ? 2.2 : 1.6);
-            ctx.beginPath();
-            ctx.moveTo(toX(pts[i - 1].x), toY(pts[i - 1].y));
-            ctx.lineTo(toX(pts[i].x), toY(pts[i].y));
-            ctx.stroke();
-        }
-        if (isSpot) { // breadcrumb dots + start date
-            ctx.globalAlpha = 0.95; ctx.fillStyle = C.ring;
-            pts.forEach((q, i) => {
-                if (i === pts.length - 1) return;
-                ctx.beginPath(); ctx.arc(toX(q.x), toY(q.y), 2.6, 0, Math.PI * 2);
-                ctx.fill(); ctx.lineWidth = 1.4; ctx.strokeStyle = col; ctx.stroke();
-            });
-            const s = pts[0];
-            if (s.date) {
-                ctx.globalAlpha = 0.9; ctx.fillStyle = C.labelTextDim;
-                ctx.font = `500 10px ${mono}`; ctx.textAlign = "center"; ctx.textBaseline = "bottom";
-                ctx.fillText(String(s.date).slice(5), toX(s.x), toY(s.y) - 7);
-            }
-        }
-        ctx.restore();
-    });
-
-    //  bubbles + direction arrowheads 
-    const placed = [ // label collision boxes  seeded with the four quadrant titles
-        { x: plot.x + plot.w - 130, y: plot.y + 4, w: 126, h: 40 }, { x: plot.x + 4, y: plot.y + 4, w: 126, h: 40 },
-        { x: plot.x + plot.w - 130, y: plot.y + plot.h - 44, w: 126, h: 40 }, { x: plot.x + 4, y: plot.y + plot.h - 44, w: 126, h: 40 },
-    ];
-    const dots = order.map(d => {
-        const r = _rrgBubbleRadius(d, st);
-        return { d, r, x: toX(d.rs_spread), y: toY(d.momentum) };
-    }).filter(o => isFinite(o.x) && isFinite(o.y));
-
-    dots.forEach(o => {
-        const { d, r, x, y } = o;
-        const col = dotCol(d);
-        const isSpot = d.sector === spot;
-        const dim = spot && !isSpot;
-        const none = !!insufficient[d.sector];
-        const alpha = none ? 0.28 : dim ? 0.38 : 1;
-
-        // direction arrowhead, just outside the bubble, pointing the way it is travelling
-        const tr = (trails[d.sector] || []).filter(q => isFinite(q.x) && isFinite(q.y));
-        if (showTrails && tr.length >= 2) {
-            const a = tr[tr.length - 2], b = tr[tr.length - 1];
-            const ang = Math.atan2(toY(b.y) - toY(a.y), toX(b.x) - toX(a.x));
-            if (isFinite(ang) && Math.hypot(toX(b.x) - toX(a.x), toY(b.y) - toY(a.y)) > 1.5) {
-                const ax = x + Math.cos(ang) * (r + 7), ay = y + Math.sin(ang) * (r + 7);
-                ctx.save(); ctx.globalAlpha = alpha * 0.95; ctx.fillStyle = col;
-                ctx.translate(ax, ay); ctx.rotate(ang);
-                ctx.beginPath(); ctx.moveTo(5, 0); ctx.lineTo(-4, -4.2); ctx.lineTo(-1.5, 0); ctx.lineTo(-4, 4.2); ctx.closePath();
-                ctx.fill(); ctx.restore();
-            }
-        }
-
-        ctx.save();
-        ctx.globalAlpha = alpha;
-        if (isSpot) { // halo
-            ctx.beginPath(); ctx.arc(x, y, r + 8, 0, Math.PI * 2);
-            ctx.fillStyle = col; ctx.globalAlpha = 0.16; ctx.fill();
-            ctx.beginPath(); ctx.arc(x, y, r + 4.5, 0, Math.PI * 2);
-            ctx.globalAlpha = 0.22; ctx.fill();
-            ctx.globalAlpha = alpha;
-        }
-        ctx.shadowColor = C.shadow; ctx.shadowBlur = isSpot ? 14 : 7; ctx.shadowOffsetY = 2;
-        ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
-        const g = ctx.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.1, x, y, r);
-        g.addColorStop(0, "rgba(255,255,255,0.55)"); g.addColorStop(0.35, col); g.addColorStop(1, col);
-        ctx.fillStyle = col; ctx.fill();
-        ctx.shadowColor = "transparent"; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
-        ctx.fillStyle = g; ctx.fill();
-        ctx.lineWidth = isSpot ? 3 : 2.2; ctx.strokeStyle = C.ring; ctx.stroke();
-        ctx.restore();
-        placed.push({ x: x - r - 2, y: y - r - 2, w: (r + 2) * 2, h: (r + 2) * 2 }); // dots block labels
-    });
-
-    //  labels: every sector, greedy collision avoidance, priority = spotlight  top3  distance from origin 
-    ctx.font = `600 11.5px ${sans}`;
-    const prio = o => (o.d.sector === focus ? 1e9 : o.d.sector === hover ? 9e8 : top3.includes(o.d.sector) ? 5e8 : 0)
-        + Math.hypot(o.x - p.cx, o.y - p.cy);
-    const overlaps = (a, b) => !(a.x + a.w < b.x || b.x + b.w < a.x || a.y + a.h < b.y || b.y + b.h < a.y);
-    [...dots].sort((a, b) => prio(b) - prio(a)).forEach(o => {
-        const { d, r, x, y } = o;
-        const isSpot = d.sector === spot;
-        const forced = d.sector === focus || d.sector === hover;
-        ctx.font = `${isSpot ? 700 : 600} ${isSpot ? 12.5 : 11.5}px ${sans}`;
-        const tw = ctx.measureText(d.label).width;
-        const bw = tw + 12, bh = 19, gap = r + 5;
-        const cands = [
-            [x - bw / 2, y - gap - bh], [x + gap, y - bh / 2], [x - gap - bw, y - bh / 2], [x - bw / 2, y + gap],
-            [x + gap * 0.75, y - gap * 0.75 - bh], [x - gap * 0.75 - bw, y - gap * 0.75 - bh],
-            [x + gap * 0.75, y + gap * 0.75], [x - gap * 0.75 - bw, y + gap * 0.75],
-        ];
-        let pick = null;
-        for (const [bx, by] of cands) {
-            const box = { x: bx, y: by, w: bw, h: bh };
-            if (bx < plot.x + 2 || by < plot.y + 2 || bx + bw > plot.x + plot.w - 2 || by + bh > plot.y + plot.h - 2) continue;
-            if (placed.some(pb => overlaps(box, pb))) continue;
-            pick = box; break;
-        }
-        if (!pick && forced) pick = { x: Math.min(Math.max(plot.x + 2, cands[0][0]), plot.x + plot.w - bw - 2), y: Math.max(plot.y + 2, cands[0][1]), w: bw, h: bh };
-        if (!pick) return;
-        placed.push({ x: pick.x - 1, y: pick.y - 1, w: pick.w + 2, h: pick.h + 2 });
-        const dim = spot && !isSpot;
-        ctx.save();
-        ctx.globalAlpha = dim ? 0.5 : 1;
-        _rrgRoundRect(ctx, pick.x, pick.y, pick.w, pick.h, 9);
-        ctx.fillStyle = C.labelBg; ctx.fill();
-        ctx.lineWidth = 1; ctx.strokeStyle = isSpot ? dotCol(d) : (isDark ? "rgba(148,163,184,0.22)" : "rgba(15,23,42,0.12)"); ctx.stroke();
-        ctx.fillStyle = C.labelText; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-        ctx.fillText(d.label, pick.x + pick.w / 2, pick.y + pick.h / 2 + 0.5);
-        ctx.restore();
-    });
-    ctx.restore();
-    return { dots };
-}
-
-function _rrgHit(p, items, st, mx, my) {
-    let best = null, bd = 1e9;
-    items.forEach(d => {
-        if (!isFinite(d.rs_spread) || !isFinite(d.momentum)) return;
-        const r = _rrgBubbleRadius(d, st) + 6;
-        const dist = Math.hypot(mx - p.toX(d.rs_spread), my - p.toY(d.momentum));
-        if (dist <= r && dist < bd) { best = d.sector; bd = dist; }
-    });
-    return best;
-}
-
-/* ============================================================================
- * SectorRotationModule  simplified
- * ----------------------------------------------------------------------------
- * Redesigned to show only two things: the RRG chart and a plain table, both
- * readable at a glance without knowing what "RS score", "opportunity score"
- * or "quadrant" mean. All the underlying math (SMA / momentum / RS spread)
- * is unchanged  it just drives colors and a plain-English status word
- * instead of being surfaced as raw numbers.
- * ============================================================================ */
-
-function SectorRotationModule({ T }) {
-    const sans = "'IBM Plex Sans', -apple-system, sans-serif";
-    const mono = "'IBM Plex Mono', monospace";
-    const D = useMemo(() => buildDashboardTheme(T), [T]);
-    const isDark = D.isDark;
-    const { subtext, text } = T;
-
-    const [snapshot, setSnapshot] = useState([]);
-    const [trails, setTrails] = useState({});
-    const [loading, setLoading] = useState(true);
-    const [refreshing, setRefreshing] = useState(false);
-    const [error, setError] = useState(null);
-    const [statusFilter, setStatusFilter] = useState("all"); // all | LEADING | IMPROVING | WEAKENING | LAGGING
-    const [hoveredSector, setHoveredSector] = useState(null);
-    const [focusSector, setFocusSector] = useState(null);
-    const [lastDate, setLastDate] = useState(null);
-    const [timeframe, setTimeframe] = useState("3M");
-    const canvasRef = useRef(null);
-    const [scaleMode, setScaleMode] = useState("spread"); // "spread" (asinh, un-squashes outliers) | "linear"
-    const [showTrails, setShowTrails] = useState(true);
-    const [view, setView] = useState({ z: 1, cx: 0, cy: 0 }); // zoom + pan (centre in transformed space)
-    const [size, setSize] = useState({ w: 0, h: 0 });
-    const wrapRef = useRef(null);
-    const roRef = useRef(null);
-    const wheelCleanupRef = useRef(null);
-    const dragRef = useRef(null);
-    const stateRef = useRef({});
-    // Callback ref: the chart wrapper only exists after loading finishes, so observe it when it mounts.
-    const setWrapNode = useCallback((node) => {
-        if (roRef.current) { roRef.current.disconnect(); roRef.current = null; }
-        if (wheelCleanupRef.current) { wheelCleanupRef.current(); wheelCleanupRef.current = null; }
-        wrapRef.current = node;
-        if (!node) return;
-        const measure = () => setSize(s => {
-            const w = Math.round(node.clientWidth), h = Math.round(node.clientHeight);
-            return s.w === w && s.h === h ? s : { w, h };
-        });
-        measure();
-        if (typeof ResizeObserver !== "undefined") { roRef.current = new ResizeObserver(measure); roRef.current.observe(node); }
-        else window.addEventListener("resize", measure);
-        // non-passive wheel listener so the page doesn't scroll while zooming the chart
-        const onWheel = (e) => {
-            const s = stateRef.current;
-            if (!s.proj || !s.zoomAt) return;
-            e.preventDefault();
-            const r = node.getBoundingClientRect();
-            s.zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * 0.0018));
-        };
-        node.addEventListener("wheel", onWheel, { passive: false });
-        wheelCleanupRef.current = () => { node.removeEventListener("wheel", onWheel); if (!roRef.current) window.removeEventListener("resize", measure); };
-    }, []);
-    const rawHistRef = useRef(null); // { sector: [{date, rs}] }  raw RS ratios, full history
-    const [insufficientSectors, setInsufficientSectors] = useState({}); // { sector: true } for sectors excluded from current tf
-
-    //  Mobile detection  MUST be here with all other hooks, never after an early return 
-    const [isMobile, setIsMobile] = useState(() => typeof window !== "undefined" && window.innerWidth < 768);
-    const [mobileTab, setMobileTab] = useState("chart"); // "chart" | "table"
-    useEffect(() => {
-        const onResize = () => setIsMobile(window.innerWidth < 768);
-        window.addEventListener("resize", onResize);
-        return () => window.removeEventListener("resize", onResize);
-    }, []);
-
-    // Trading-day lookback for each timeframe (approx trading days)
-    const TIMEFRAME_MAP = { "10D": 10, "1M": 21, "3M": 63, "6M": 126 };
-
-    const H = { "Content-Type": "application/json", apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}` };
-
-    //  Core computation: recompute everything from raw RS for the given lookback 
-    function computeForLookback(rawHist, lookback) {
-        const result = {};
-        Object.entries(rawHist).forEach(([sector, pts]) => {
-            const n = pts.length;
-            //  STRICT DATA SUFFICIENCY GUARD 
-            if (n < lookback + 1) return; // excluded  kept at snapshot defaults, shown faded
-
-            const last = pts[n - 1];
-            const rsNow = last.rs;
-
-            const smaWindow = pts.slice(n - lookback);
-            const sma = smaWindow.reduce((s, p) => s + p.rs, 0) / lookback;
-            const rs_spread = (rsNow - sma) / (sma || 1);
-
-            const prevIdx = n - 1 - lookback;
-            const rsPrev = pts[prevIdx].rs;
-            const momentum = rsPrev ? ((rsNow / rsPrev) - 1) * 100 : 0;
-
-            const vel5Idx = Math.max(0, n - 6);
-            const rs_velocity = rsNow - pts[vel5Idx].rs;
-
-            const quadrant =
-                rs_spread > 0 && momentum > 0 ? "LEADING" :
-                    rs_spread > 0 && momentum <= 0 ? "WEAKENING" :
-                        rs_spread <= 0 && momentum > 0 ? "IMPROVING" :
-                            "LAGGING";
-
-            // Internal ranking score (never shown to the user  drives default sort only)
-            const _rank = (
-                0.35 * rs_spread +
-                0.25 * (momentum / 10) +
-                0.15 * rs_velocity +
-                0.15 * (quadrant === "LEADING" || quadrant === "IMPROVING" ? 1 : 0) +
-                0.10 * (rs_spread > 0 ? 1 : 0)
-            );
-
-            result[sector] = {
-                rs_spread: +rs_spread.toFixed(4),
-                momentum: +momentum.toFixed(2),
-                rs_velocity: +rs_velocity.toFixed(5),
-                quadrant,
-                _rank: +_rank.toFixed(4),
-                lastDate: last.date,
-            };
-        });
-        return result;
-    }
-
-    //  Build trail points  only for sectors with sufficient data 
-    function buildTrails(rawHist, lookback) {
-        const trails = {};
-        Object.entries(rawHist).forEach(([sector, pts]) => {
-            const n = pts.length;
-            if (n < lookback + 1) { trails[sector] = []; return; }
-            const computed = [];
-            const firstValid = lookback;
-            const trailStart = Math.max(firstValid, n - 20);
-            for (let i = trailStart; i < n; i++) {
-                const rsNow = pts[i].rs;
-                const smaWin = pts.slice(i - lookback, i);
-                const sma = smaWin.reduce((s, p) => s + p.rs, 0) / lookback;
-                const x = (rsNow - sma) / (sma || 1);
-                const prevRs = pts[i - lookback].rs;
-                const y = prevRs ? ((rsNow / prevRs) - 1) * 100 : 0;
-                if (isFinite(x) && isFinite(y))
-                    computed.push({ x: +x.toFixed(4), y: +y.toFixed(2), date: pts[i].date });
-            }
-            trails[sector] = computed;
-        });
-        return trails;
-    }
-
-    //  Apply timeframe: recompute everything from raw RS history 
-    const applyTimeframe = useCallback((tf) => {
-        if (!rawHistRef.current) return;
-        const lookback = TIMEFRAME_MAP[tf] || 63;
-
-        const computed = computeForLookback(rawHistRef.current, lookback);
-        const newTrails = buildTrails(rawHistRef.current, lookback);
-
-        const insuf = {};
-        Object.keys(rawHistRef.current).forEach(sector => {
-            if (!computed[sector]) insuf[sector] = true;
-        });
-        setInsufficientSectors(insuf);
-
-        setSnapshot(prev => prev.map(d => {
-            const c = computed[d.sector];
-            if (!c) return d; // keep snapshot default  shown faded in UI
-            return {
-                ...d,
-                rs_spread: c.rs_spread,
-                momentum: c.momentum,
-                rs_velocity: c.rs_velocity,
-                quadrant: c.quadrant,
-                _rank: c._rank,
-            };
-        }));
-        setTrails(newTrails);
-    }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-    //  Initial fetch: SWR  serve stale instantly, revalidate in background 
-    useEffect(() => {
-        let cancelled = false;
-        async function load() {
-            const cacheAge = _sectorRotCache.loadedAt ? Date.now() - _sectorRotCache.loadedAt : Infinity;
-            const hasStale = !!(_sectorRotCache.snapshot && _sectorRotCache.rawHist);
-
-            if (hasStale) {
-                setSnapshot(_sectorRotCache.snapshot);
-                setLastDate(_sectorRotCache.snapshot[0]?.date || null);
-                rawHistRef.current = _sectorRotCache.rawHist;
-                applyTimeframe("3M");
-                setLoading(false);
-                if (cacheAge < _SECTOR_ROT_TTL_MS) return;
-                setRefreshing(true);
-            } else {
-                setLoading(true);
-            }
-            setError(null);
-
-            try {
-                const since = new Date();
-                since.setDate(since.getDate() - 280);
-                const sinceStr = since.toISOString().split("T")[0];
-                const RH = { ...H, "Cache-Control": "max-age=300" };
-                const knownSectors = Object.keys(SECTOR_GROUPS).filter(k => !k.startsWith("nifty_"));
-
-                const sectorInFilter = `sector=in.(${knownSectors.map(encodeURIComponent).join(",")})`;
-                // Single request, no count=exact (avoids a blocking COUNT(*) on the server)
-                // and no offset pagination (avoids a serial round-trip before the real fetch
-                // can start). ~22 sectors * ~190 trading days is a few thousand rows, so one
-                // generous limit comfortably covers it in a single call that runs fully in
-                // parallel with the snapshot fetch below.
-                const fetchAllSectorRS = async () => {
-                    const url = `${SUPABASE_URL}/rest/v1/sector_rs?select=date,sector,rs&${sectorInFilter}&date=gte.${sinceStr}&order=date.asc&limit=10000`;
-                    const res = await fetch(url, { headers: RH });
-                    if (!res.ok) return [];
-                    const rows = await res.json();
-                    return Array.isArray(rows) ? rows : [];
-                };
-
-                const [snapRes, sectorRows] = await Promise.all([
-                    fetch(`${SUPABASE_URL}/rest/v1/sector_rotation_snapshot?select=*&order=sector.asc`, { headers: RH }),
-                    fetchAllSectorRS(),
-                ]);
-
-                if (!snapRes.ok) throw new Error(`HTTP ${snapRes.status}`);
-                const snapRows = await snapRes.json();
-                if (!Array.isArray(snapRows) || snapRows.length === 0)
-                    throw new Error("No data in sector_rotation_snapshot");
-                if (cancelled) return;
-
-                const mapped = snapRows.map(d => {
-                    const grp = SECTOR_GROUPS[d.sector] || SECTOR_GROUPS["nifty_" + d.sector] || "core";
-                    return {
-                        ...d,
-                        label: SECTOR_LABELS[d.sector] || SECTOR_LABELS["nifty_" + d.sector] || d.sector,
-                        group: grp,
-                        rs: +parseFloat(d.rs || 0).toFixed(4),
-                        rs_60: +parseFloat(d.rs_60 || 0).toFixed(4),
-                        rs_spread: +parseFloat(d.rs_spread ?? d.rs_ratio ?? 0).toFixed(4),
-                        momentum: +parseFloat(d.momentum || 0).toFixed(2),
-                        rs_velocity: +parseFloat(d.rs_velocity || 0).toFixed(5),
-                        _rank: +parseFloat(d.opportunity_score ?? 0).toFixed(4),
-                    };
-                });
-
-                const rawHist = {};
-                (Array.isArray(sectorRows) ? sectorRows : []).forEach(row => {
-                    const rs = parseFloat(row.rs);
-                    if (!isFinite(rs) || rs <= 0) return;
-                    if (!rawHist[row.sector]) rawHist[row.sector] = [];
-                    rawHist[row.sector].push({ date: row.date, rs });
-                });
-
-                const newDate = snapRows[0]?.date || null;
-                const cachedDate = _sectorRotCache.snapshot?.[0]?.date || null;
-                if (newDate && cachedDate && newDate !== cachedDate) {
-                    try { localStorage.removeItem(_LS_SECTOR_KEY); } catch { }
-                }
-
-                _sectorRotCache = { snapshot: mapped, rawHist, loadedAt: Date.now() };
-                _lsWrite(_LS_SECTOR_KEY, { snapshot: mapped, rawHist, loadedAt: Date.now() });
-
-                if (!cancelled) {
-                    setSnapshot(mapped);
-                    setLastDate(snapRows[0]?.date || null);
-                    rawHistRef.current = rawHist;
-                    applyTimeframe(timeframe);
-                }
-            } catch (e) {
-                if (!cancelled && !hasStale) setError(e.message);
-                else if (!cancelled) console.warn("[RRG] Background refresh failed:", e.message);
-            } finally {
-                if (!cancelled) { setLoading(false); setRefreshing(false); }
-            }
-        }
-        load();
-        const interval = setInterval(load, 5 * 60 * 1000);
-        return () => { cancelled = true; clearInterval(interval); };
-    }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-    //  Recompute on timeframe change 
-    useEffect(() => {
-        if (rawHistRef.current && snapshot.length > 0) {
-            applyTimeframe(timeframe);
-        }
-    }, [timeframe]); // eslint-disable-line react-hooks/exhaustive-deps
-
-    const isInsufficient = (d) => !!insufficientSectors[d.sector];
-
-    //  Filtered + grouped-by-status list drives BOTH the chart and the table 
-    const filtered = useMemo(() => {
-        let d = snapshot;
-        if (statusFilter !== "all") d = d.filter(r => r.quadrant === statusFilter);
-        return [...d].sort((a, b) => {
-            const sa = STATUS_ORDER[a.quadrant] ?? 9, sb = STATUS_ORDER[b.quadrant] ?? 9;
-            if (sa !== sb) return sa - sb;
-            return (b._rank ?? 0) - (a._rank ?? 0);
-        });
-    }, [snapshot, statusFilter]);
-
-    const counts = useMemo(() => {
-        const c = { LEADING: 0, IMPROVING: 0, WEAKENING: 0, LAGGING: 0 };
-        snapshot.forEach(d => { if (c[d.quadrant] !== undefined) c[d.quadrant]++; });
-        return c;
-    }, [snapshot]);
-
-    const top3Sectors = useMemo(() =>
-        [...snapshot].sort((a, b) => (b._rank ?? 0) - (a._rank ?? 0)).slice(0, 3).map(d => d.sector),
-        [snapshot]);
-
-    //  Premium RRG renderer: projection (scale + zoom/pan) is memoised and shared by draw, hit-test and tooltip 
-    const proj = useMemo(() => {
-        if (size.w < 60 || size.h < 60) return null;
-        return _rrgBuildProjection({ items: filtered, trails, W: size.w, H: size.h, scaleMode, view });
-    }, [filtered, trails, size, scaleMode, view]);
-
-    // Zoom / pan reset whenever the data set or the scale changes
-    useEffect(() => { setView({ z: 1, cx: 0, cy: 0 }); }, [timeframe, statusFilter, scaleMode]);
-
-    useEffect(() => {
-        const canvas = canvasRef.current;
-        if (!canvas || !proj) return;
-        const dpr = window.devicePixelRatio || 1;
-        canvas.width = Math.round(size.w * dpr);
-        canvas.height = Math.round(size.h * dpr);
-        const ctx = canvas.getContext("2d");
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        _rrgDraw(ctx, proj, {
-            items: filtered, trails, isDark, hover: hoveredSector, focus: focusSector,
-            top3: top3Sectors, insufficient: insufficientSectors, showTrails,
-        });
-    }, [proj, filtered, trails, isDark, hoveredSector, focusSector, top3Sectors, insufficientSectors, showTrails, size]);
-
-    //  Zoom (wheel / buttons), pan (drag), hover + click-to-lock 
-    function zoomAt(mx, my, factor) {
-        if (!proj) return;
-        const nz = Math.min(12, Math.max(1, view.z * factor));
-        if (nz === view.z) return;
-        if (nz <= 1.001) { setView({ z: 1, cx: 0, cy: 0 }); return; }
-        const fx = (mx - proj.PAD.left) / proj.pw, fy = (my - proj.PAD.top) / proj.ph;
-        const ux = proj.uxMin + (mx - proj.PAD.left) * proj.pxToUx;
-        const uy = proj.uyMax - (my - proj.PAD.top) * proj.pxToUy;
-        const ncx = ux - (fx * 2 - 1) * (proj.hx / nz);
-        const ncy = uy + (fy * 2 - 1) * (proj.hy / nz);
-        setView({ z: nz, cx: Math.max(-proj.hx, Math.min(proj.hx, ncx)), cy: Math.max(-proj.hy, Math.min(proj.hy, ncy)) });
-    }
-    stateRef.current = { proj, zoomAt };
-    const resetView = () => setView({ z: 1, cx: 0, cy: 0 });
-    const zoomCentre = (factor) => proj && zoomAt(proj.PAD.left + proj.pw / 2, proj.PAD.top + proj.ph / 2, factor);
-
-    const _hitState = { focus: focusSector, hover: hoveredSector, top3: top3Sectors };
-    const _pt = (e) => { const r = canvasRef.current.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
-    function handlePointerDown(e) {
-        if (!proj || (e.pointerType === "mouse" && e.button !== 0)) return;
-        const q = _pt(e);
-        dragRef.current = { sx: q.x, sy: q.y, cx: view.cx, cy: view.cy, moved: false, type: e.pointerType };
-        try { e.currentTarget.setPointerCapture(e.pointerId); } catch { }
-    }
-    function handlePointerMove(e) {
-        if (!proj) return;
-        const q = _pt(e);
-        const dr = dragRef.current;
-        if (dr && dr.type === "mouse") {
-            const dx = q.x - dr.sx, dy = q.y - dr.sy;
-            if (!dr.moved && Math.hypot(dx, dy) > 4) dr.moved = true;
-            if (dr.moved && view.z > 1) {
-                setHoveredSector(null);
-                setView(v => ({
-                    ...v,
-                    cx: Math.max(-proj.hx, Math.min(proj.hx, dr.cx - dx * proj.pxToUx)),
-                    cy: Math.max(-proj.hy, Math.min(proj.hy, dr.cy + dy * proj.pxToUy)),
-                }));
-                return;
-            }
-        }
-        if (e.pointerType === "mouse") setHoveredSector(_rrgHit(proj, filtered, _hitState, q.x, q.y));
-    }
-    function handlePointerUp(e) {
-        const dr = dragRef.current;
-        dragRef.current = null;
-        if (!proj || !dr || dr.moved) return;
-        const q = _pt(e);
-        const hit = _rrgHit(proj, filtered, _hitState, q.x, q.y);
-        setFocusSector(f => (f === hit ? null : hit));
-        if (e.pointerType !== "mouse") setHoveredSector(null);
-    }
-    function handlePointerLeave() { dragRef.current = null; setHoveredSector(null); }
-
-    // Flat surfaces only  no layered gradients or blur, matching StockDashboard's
-    // design system: a card is just its background color, depth comes from a
-    // single soft shadow (D.shadowLg / D.shadowMd).
-    const border = D.border;
-    const shellBg = D.bg;
-    const heroBg = D.panelBg;
-    const heroBorder = D.panelBorder;
-    const heroShadow = D.shadowLg;
-    const panelBg = D.softFill;
-    const panelBorder = D.panelBorder;
-    const panelShadow = "none";
-    const insetLine = D.border;
-    const segmentedBg = D.pillBg;
-    const focusSoft = withAlpha(D.accent, isDark ? 0.16 : 0.10);
-    const premiumRadius = 16;
-    const statusBadgeStyles = {
-        LEADING: { bg: isDark ? "rgba(34,197,94,0.16)" : "rgba(34,197,94,0.12)", border: "rgba(34,197,94,0.30)" },
-        IMPROVING: { bg: isDark ? "rgba(234,179,8,0.16)" : "rgba(234,179,8,0.12)", border: "rgba(234,179,8,0.28)" },
-        WEAKENING: { bg: isDark ? "rgba(249,115,22,0.16)" : "rgba(249,115,22,0.12)", border: "rgba(249,115,22,0.28)" },
-        LAGGING: { bg: isDark ? "rgba(239,68,68,0.16)" : "rgba(239,68,68,0.12)", border: "rgba(239,68,68,0.28)" },
-    };
-    const desktopBodyHeight = 840;
-    const mobileChartMinHeight = 400;
-    const mobileTableMinHeight = 420;
-
-    const statusChips = [
-        { key: "all", label: "All sectors" },
-        { key: "LEADING", label: STATUS_META.LEADING.label },
-        { key: "IMPROVING", label: STATUS_META.IMPROVING.label },
-        { key: "WEAKENING", label: STATUS_META.WEAKENING.label },
-        { key: "LAGGING", label: STATUS_META.LAGGING.label },
-    ];
-
-    if (loading) return (
-        <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", background: T.bg }}>
-            <div style={{ textAlign: "center", opacity: 0.5 }}>
-                <div style={{ width: 28, height: 28, border: `3px solid ${border}`, borderTopColor: T.green, borderRadius: "50%", animation: "spin 0.8s linear infinite", margin: "0 auto 12px" }} />
-                <div style={{ fontSize: 12, color: subtext }}>Loading sector rotation...</div>
-            </div>
-            <style>{`@keyframes spin{to{transform:rotate(360deg)}}`}</style>
-        </div>
-    );
-
-    if (error) return (
-        <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", background: T.bg }}>
-            <div style={{ textAlign: "center", maxWidth: 400, padding: 28 }}>
-                <div style={{ fontSize: 28, marginBottom: 12 }}>{"\u26A0"}</div>
-                <div style={{ fontSize: 13, fontWeight: 600, color: text, marginBottom: 8 }}>Sector Rotation Unavailable</div>
-                <div style={{ fontSize: 12, color: subtext, marginBottom: 16, lineHeight: 1.7 }}>
-                    Sector data isn't ready yet. Please try again shortly.
-                </div>
-                <div style={{ fontSize: 11, color: subtext, opacity: 0.55, fontFamily: "monospace", background: isDark ? "#ffffff08" : "#0000000a", padding: "8px 12px", borderRadius: 6 }}>{error}</div>
-            </div>
-        </div>
-    );
-
-    return (
-        <div style={{ flex: 1, display: "flex", flexDirection: "column", overflowX: "hidden", overflowY: "auto", WebkitOverflowScrolling: "touch", minHeight: 0, background: shellBg }}>
-            <style>{`
-                @keyframes spin { to { transform: rotate(360deg) } }
-                @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
-                .rrg-scroll-x {
-                    overflow-x: auto;
-                    overflow-y: hidden;
-                    -webkit-overflow-scrolling: touch;
-                    scrollbar-width: none;
-                    touch-action: pan-x;
-                    overscroll-behavior-x: contain;
-                }
-                .rrg-scroll-x::-webkit-scrollbar { display: none; }
-                .rrg-scroll-inner {
-                    display: inline-flex;
-                    min-width: max-content;
-                    align-items: center;
-                    max-width: none;
-                }
-                .rrg-btn-pill {
-                    font-size: 12px;
-                    border-radius: 999px;
-                    cursor: pointer;
-                    white-space: nowrap;
-                    flex-shrink: 0;
-                    font-family: inherit;
-                    transition: all 160ms ease;
-                }
-            `}</style>
-
-            <div style={{ width: "100%", maxWidth: 1400, margin: "0 auto" }}>
-                {/*  Header  simple, no jargon  */}
-                <div style={{ flexShrink: 0, padding: isMobile ? "12px 10px 0" : "20px 20px 0" }}>
-                    <div style={{ borderRadius: premiumRadius, border: `1px solid ${heroBorder}`, background: heroBg, boxShadow: heroShadow, overflow: "hidden" }}>
-                        <div style={{ padding: isMobile ? 14 : 20 }}>
-                            <div style={{ display: "flex", flexDirection: isMobile ? "column" : "row", gap: isMobile ? 12 : 20, justifyContent: "space-between", alignItems: isMobile ? "flex-start" : "center" }}>
-                                <div style={{ flex: 1, minWidth: 0 }}>
-                                    <div style={{ fontSize: isMobile ? 28 : 28, fontWeight: 600, color: text, letterSpacing: "-0.03em", lineHeight: 1.1, fontFamily: sans }}>Sector Rotation</div>
-                                    <div style={{ fontSize: 13, color: subtext, marginTop: 6, lineHeight: 1.5 }}>
-                                        Which sectors are leading the market  and which are falling behind.
-                                        {refreshing && <span style={{ marginLeft: 8, color: T.green }}>Updating</span>}
-                                    </div>
-                                </div>
-                                <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
-                                    <div style={{ display: "inline-flex", alignItems: "center", gap: 8, padding: "9px 12px", borderRadius: 10, background: panelBg, border: `1px solid ${panelBorder}`, color: text }}>
-                                        <span style={{ fontSize: 12, color: subtext }}>As of</span>
-                                        <span style={{ fontSize: 13, fontWeight: 600 }}>{lastDate || "Latest session"}</span>
-                                    </div>
-                                </div>
-                            </div>
-
-                            {/* Timeframe pills */}
-                            <div style={{ marginTop: 16 }}>
-                                <div className="rrg-scroll-x" style={{ width: "100%" }}>
-                                    <div className="rrg-scroll-inner" style={{ gap: 8 }}>
-                                        {[["10D", "10 Days"], ["1M", "1 Month"], ["3M", "3 Months"], ["6M", "6 Months"]].map(([tf, lbl]) => {
-                                            const active = timeframe === tf;
-                                            return (
-                                                <button key={tf} onClick={() => setTimeframe(tf)} className="rrg-btn-pill"
-                                                    style={{ padding: isMobile ? "8px 12px" : "9px 14px", border: `1px solid ${active ? "#60a5fa" : panelBorder}`, background: active ? focusSoft : segmentedBg, color: active ? "#60a5fa" : text, fontWeight: active ? 600 : 500 }}>
-                                                    {lbl}
-                                                </button>
-                                            );
-                                        })}
-                                    </div>
-                                </div>
-                            </div>
-
-                            {/* Status legend / filter  the only "key" a new user needs */}
-                            <div style={{ marginTop: 14 }}>
-                                <div className="rrg-scroll-x" style={{ width: "100%" }}>
-                                    <div className="rrg-scroll-inner" style={{ gap: 8 }}>
-                                        {statusChips.map(c => {
-                                            const active = statusFilter === c.key;
-                                            const meta = STATUS_META[c.key];
-                                            return (
-                                                <button key={c.key} onClick={() => setStatusFilter(c.key)} className="rrg-btn-pill"
-                                                    style={{
-                                                        display: "inline-flex", alignItems: "center", gap: 7,
-                                                        padding: isMobile ? "8px 12px" : "9px 14px",
-                                                        border: `1px solid ${active ? (meta?.color || "#60a5fa") : panelBorder}`,
-                                                        background: active ? (meta ? withAlpha(meta.color, isDark ? 0.18 : 0.10) : focusSoft) : segmentedBg,
-                                                        color: active ? (meta?.color || "#60a5fa") : text,
-                                                        fontWeight: active ? 600 : 500,
-                                                    }}>
-                                                    {meta && <span style={{ width: 7, height: 7, borderRadius: "50%", background: meta.color, display: "inline-block", flexShrink: 0 }} />}
-                                                    {c.label}
-                                                    {c.key !== "all" && <span style={{ opacity: 0.6 }}>({counts[c.key] || 0})</span>}
-                                                </button>
-                                            );
-                                        })}
-                                    </div>
-                                </div>
-                            </div>
-
-                            {isMobile && (
-                                <div style={{ marginTop: 14, display: "flex", padding: 4, borderRadius: 10, background: segmentedBg, border: `1px solid ${panelBorder}` }}>
-                                    {[["chart", "Chart"], ["table", "Table"]].map(([tab, label]) => (
-                                        <button key={tab} onClick={() => setMobileTab(tab)}
-                                            style={{ flex: 1, padding: "10px 0", fontSize: 13, fontWeight: mobileTab === tab ? 600 : 600, borderRadius: 10, background: mobileTab === tab ? panelBg : "transparent", border: "none", color: mobileTab === tab ? text : subtext, boxShadow: mobileTab === tab ? `inset 0 0 0 1px ${panelBorder}` : "none", cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s" }}>
-                                            {label}
-                                        </button>
-                                    ))}
-                                </div>
-                            )}
-                        </div>
-                    </div>
-                </div>
-
-                <div style={{ flex: "0 0 auto", display: "flex", overflow: "visible", padding: isMobile ? "12px 10px 24px" : "16px 20px 32px", gap: 14, minHeight: isMobile ? 0 : desktopBodyHeight, flexDirection: isMobile ? "column" : "row" }}>
-
-                    {/*  Table  Sector | Status | Momentum, nothing else  compact sidebar like Strike's symbol list  */}
-                    <div style={{
-                        ...(isMobile
-                            ? { display: mobileTab === "table" ? "flex" : "none", flex: "0 0 auto", flexDirection: "column", minHeight: mobileTableMinHeight, order: 2 }
-                            : { flex: "0 0 292px", maxWidth: 300, display: "flex", flexDirection: "column", minHeight: desktopBodyHeight, height: desktopBodyHeight }),
-                        border: `1px solid ${panelBorder}`, borderRadius: premiumRadius, overflow: "hidden", minWidth: 0, background: panelBg, boxShadow: panelShadow
-                    }}>
-                        <div style={{ padding: isMobile ? "12px 12px 10px" : "14px 16px 10px", borderBottom: `1px solid ${insetLine}`, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, background: isDark ? "rgba(255,255,255,0.02)" : "rgba(255,255,255,0.46)" }}>
-                            <div>
-                                <div style={{ fontSize: isMobile ? 13 : 15, fontWeight: 600, color: text }}>All Sectors</div>
-                                <div style={{ fontSize: 12, color: subtext, marginTop: 3 }}>Grouped by status, strongest first</div>
-                            </div>
-                            <span style={{ fontSize: 11, color: subtext, opacity: 0.78, fontVariantNumeric: "tabular-nums" }}>{filtered.length} sector{filtered.length !== 1 ? "s" : ""}</span>
-                        </div>
-
-                        <div style={{ flex: 1, overflow: "auto", WebkitOverflowScrolling: "touch", background: isDark ? "rgba(2,6,23,0.12)" : "rgba(255,255,255,0.22)" }}>
-                            {filtered.length === 0 ? (
-                                <div style={{ padding: "40px 16px", textAlign: "center", color: subtext, fontSize: 13, opacity: 0.45 }}>
-                                    No sectors in this category
-                                </div>
-                            ) : isMobile ? (
-                                /*  Mobile: simple card list  */
-                                filtered.map((d) => {
-                                    const isFocus = focusSector === d.sector;
-                                    const meta = STATUS_META[d.quadrant] || STATUS_META.LAGGING;
-                                    const momVal = d.momentum ?? 0;
-                                    const insuf = isInsufficient(d);
-                                    return (
-                                        <div key={d.sector}
-                                            onClick={() => setFocusSector(f => f === d.sector ? null : d.sector)}
-                                            style={{
-                                                margin: "10px 10px 0",
-                                                padding: "13px 14px",
-                                                borderRadius: 10,
-                                                border: `1px solid ${isFocus ? "rgba(96,165,250,0.28)" : panelBorder}`,
-                                                background: isFocus
-                                                    ? (isDark ? "rgba(30,41,59,0.9)" : "rgba(239,246,255,0.92)")
-                                                    : (isDark ? "rgba(15,23,42,0.72)" : "rgba(255,255,255,0.84)"),
-                                                opacity: insuf ? 0.4 : 1,
-                                                cursor: "pointer",
-                                                display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10,
-                                            }}>
-                                            <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-                                                <span style={{ width: 8, height: 8, borderRadius: "50%", background: meta.color, flexShrink: 0 }} />
-                                                <div style={{ minWidth: 0 }}>
-                                                    <div style={{ fontSize: 15, fontWeight: 600, color: text, fontFamily: sans }}>{d.label}</div>
-                                                    <div style={{ fontSize: 12, color: subtext, marginTop: 1 }}>{meta.label}</div>
-                                                </div>
-                                            </div>
-                                            <div style={{ fontFamily: mono, fontSize: 15, fontWeight: 600, color: momVal >= 0 ? (isDark ? "#4ade80" : "#15803d") : (isDark ? "#f87171" : "#b91c1c"), flexShrink: 0 }}>
-                                                {momVal >= 0 ? "\u2191" : "\u2193"} {Math.abs(momVal).toFixed(1)}%
-                                            </div>
-                                        </div>
-                                    );
-                                })
-                            ) : (
-                                /*  Desktop: compact 2-column sidebar list  dot conveys status, matches the reference symbol-list density  */
-                                <table style={{ width: "100%", borderCollapse: "separate", borderSpacing: 0, fontFamily: sans, fontSize: 13 }}>
-                                    <thead>
-                                        <tr>
-                                            <th style={{ padding: "10px 14px", textAlign: "left", fontWeight: 600, fontSize: 12, color: subtext, textTransform: "uppercase", letterSpacing: "0.12em", fontFamily: sans, background: D.tableHeadBg || segmentedBg, borderBottom: `1px solid ${panelBorder}`, position: "sticky", top: 0, zIndex: 1 }}>Sector</th>
-                                            <th style={{ padding: "10px 14px", textAlign: "right", fontWeight: 600, fontSize: 12, color: subtext, textTransform: "uppercase", letterSpacing: "0.12em", fontFamily: sans, background: D.tableHeadBg || segmentedBg, borderBottom: `1px solid ${panelBorder}`, position: "sticky", top: 0, zIndex: 1 }}>Mom.</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {filtered.map((d) => {
-                                            const isHov = hoveredSector === d.sector;
-                                            const isFocus = focusSector === d.sector;
-                                            const meta = STATUS_META[d.quadrant] || STATUS_META.LAGGING;
-                                            const momVal = d.momentum ?? 0;
-                                            const insuf = isInsufficient(d);
-                                            return (
-                                                <tr key={d.sector}
-                                                    onMouseEnter={() => setHoveredSector(d.sector)}
-                                                    onMouseLeave={() => setHoveredSector(null)}
-                                                    onClick={() => setFocusSector(f => f === d.sector ? null : d.sector)}
-                                                    title={meta.label}
-                                                    style={{
-                                                        borderBottom: `1px solid ${isDark ? "rgba(51,65,85,0.5)" : "rgba(226,232,240,0.7)"}`,
-                                                        background: isFocus ? focusSoft : isHov ? (isDark ? "rgba(255,255,255,0.04)" : "rgba(248,250,252,0.9)") : "transparent",
-                                                        opacity: insuf ? 0.4 : 1,
-                                                        cursor: "pointer",
-                                                        transition: "background 0.12s ease",
-                                                    }}>
-                                                    <td style={{ padding: "12px 16px", fontSize: 15, fontWeight: 600, color: text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: 0, fontFamily: sans }}>
-                                                        <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
-                                                            <span style={{ width: 7, height: 7, borderRadius: "50%", background: meta.color, flexShrink: 0 }} />
-                                                            <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{d.label}</span>
-                                                        </span>
-                                                    </td>
-                                                    <td style={{ padding: "12px 16px", textAlign: "right", whiteSpace: "nowrap" }}>
-                                                        <span style={{
-                                                            display: "inline-block",
-                                                            padding: "3px 8px",
-                                                            borderRadius: 6,
-                                                            background: momVal >= 0
-                                                                ? withAlpha(isDark ? "#4ade80" : "#15803d", isDark ? 0.18 : 0.10)
-                                                                : withAlpha(isDark ? "#f87171" : "#b91c1c", isDark ? 0.18 : 0.10),
-                                                            color: momVal >= 0 ? (isDark ? "#4ade80" : "#15803d") : (isDark ? "#f87171" : "#b91c1c"),
-                                                            fontFamily: mono, fontWeight: 600, fontSize: 15,
-                                                            fontVariantNumeric: "tabular-nums",
-                                                        }}>
-                                                            {momVal >= 0 ? "\u2191" : "\u2193"} {Math.abs(momVal).toFixed(1)}%
-                                                        </span>
-                                                    </td>
-                                                </tr>
-                                            );
-                                        })}
-                                    </tbody>
-                                </table>
-                            )}
-                        </div>
-
-                        {/* Footer  a one-line, plain key. No formulas, no scores. */}
-                        <div style={{ padding: "8px 16px", borderTop: `1px solid ${border}`, flexShrink: 0, display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
-                            {Object.entries(STATUS_META).map(([key, m]) => (
-                                <span key={key} style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, color: subtext }}>
-                                    <span style={{ width: 6, height: 6, borderRadius: "50%", background: m.color, display: "inline-block" }} />
-                                    {m.label} = {m.desc}
-                                </span>
-                            ))}
-                        </div>
-                    </div>
-
-                    {/*  RRG Chart  the dominant panel, matching the reference RRG layout  */}
-                    <div style={{
-                        ...(isMobile
-                            ? { display: mobileTab === "chart" ? "flex" : "none", flex: "0 0 auto", flexDirection: "column", minHeight: mobileChartMinHeight, order: 1 }
-                            : { flex: 1, display: "flex", flexDirection: "column", minHeight: desktopBodyHeight, height: desktopBodyHeight }),
-                        border: `1px solid ${panelBorder}`, borderRadius: premiumRadius, overflow: "hidden",
-                        background: panelBg, boxShadow: panelShadow, minWidth: 0
-                    }}>
-                        <div style={{ padding: isMobile ? "12px 12px 10px" : "14px 16px 12px", borderBottom: `1px solid ${insetLine}`, flexShrink: 0, display: "flex", alignItems: isMobile ? "flex-start" : "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-                            <div style={{ minWidth: 0 }}>
-                                <div style={{ fontSize: isMobile ? 13 : 15, fontWeight: 600, color: text }}>Rotation Chart</div>
-                                <div style={{ fontSize: 12, color: subtext, marginTop: 3 }}>{isMobile ? "Tap a dot to inspect" : "Hover a dot to inspect, click to lock it. Scroll to zoom, drag to pan."}</div>
-                            </div>
-                            <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
-                                {(() => {
-                                    const seg = (active) => ({ padding: "6px 11px", fontSize: 12, fontWeight: active ? 600 : 500, border: "none", cursor: "pointer", fontFamily: "inherit", background: active ? focusSoft : "transparent", color: active ? "#60a5fa" : text, transition: "background 140ms ease" });
-                                    const ico = { width: 30, height: 30, display: "inline-flex", alignItems: "center", justifyContent: "center", borderRadius: 6, border: `1px solid ${panelBorder}`, background: segmentedBg, color: text, cursor: "pointer", fontSize: 15, fontWeight: 600, fontFamily: "inherit", padding: 0 };
-                                    return (
-                                        <>
-                                            <div role="group" aria-label="Chart scale" style={{ display: "inline-flex", borderRadius: 10, overflow: "hidden", border: `1px solid ${panelBorder}`, background: segmentedBg }}>
-                                                <button type="button" aria-pressed={scaleMode === "spread"} title="Stretches the crowded centre so sectors stay apart. Axis values stay true." onClick={() => setScaleMode("spread")} style={seg(scaleMode === "spread")}>Spread</button>
-                                                <button type="button" aria-pressed={scaleMode === "linear"} title="True linear scale" onClick={() => setScaleMode("linear")} style={seg(scaleMode === "linear")}>Linear</button>
-                                            </div>
-                                            <button type="button" aria-pressed={showTrails} title="Show the path each sector took" onClick={() => setShowTrails(t => !t)}
-                                                style={{ ...ico, width: "auto", padding: "0 11px", fontSize: 12, fontWeight: showTrails ? 600 : 500, color: showTrails ? "#60a5fa" : text, borderColor: showTrails ? "#60a5fa" : panelBorder, background: showTrails ? focusSoft : segmentedBg }}>Trails</button>
-                                            {!isMobile && (
-                                                <div style={{ display: "inline-flex", gap: 4 }}>
-                                                    <button type="button" aria-label="Zoom out" title="Zoom out" onClick={() => zoomCentre(1 / 1.5)} style={ico}>{"\u2212"}</button>
-                                                    <button type="button" aria-label="Zoom in" title="Zoom in" onClick={() => zoomCentre(1.5)} style={ico}>+</button>
-                                                    <button type="button" aria-label="Fit all sectors" title="Fit all sectors (or double-click the chart)" onClick={resetView} disabled={view.z === 1} style={{ ...ico, width: "auto", padding: "0 11px", fontSize: 12, opacity: view.z === 1 ? 0.45 : 1, cursor: view.z === 1 ? "default" : "pointer" }}>Fit</button>
-                                                </div>
-                                            )}
-                                        </>
-                                    );
-                                })()}
-                            </div>
-                        </div>
-
-                        <div ref={setWrapNode} style={{ flex: 1, position: "relative", minHeight: isMobile ? 360 : 680, overflow: "hidden" }}>
-                            <canvas ref={canvasRef}
-                                role="img"
-                                aria-label="Relative rotation graph of sectors by strength versus market and speed of move"
-                                style={{ position: "absolute", inset: 0, width: "100%", height: "100%", display: "block", cursor: hoveredSector ? "pointer" : view.z > 1 ? "grab" : "default", touchAction: isMobile ? "pan-y" : "none" }}
-                                onPointerDown={handlePointerDown}
-                                onPointerMove={handlePointerMove}
-                                onPointerUp={handlePointerUp}
-                                onPointerCancel={() => { dragRef.current = null; }}
-                                onPointerLeave={handlePointerLeave}
-                                onDoubleClick={resetView}
-                            />
-
-                            {/* Hover / locked-sector card, anchored to the dot */}
-                            {(() => {
-                                const active = focusSector || hoveredSector;
-                                const d = active && proj ? filtered.find(x => x.sector === active) : null;
-                                if (!d) return null;
-                                const bx = proj.toX(d.rs_spread), by = proj.toY(d.momentum);
-                                if (!isFinite(bx) || !isFinite(by)) return null;
-                                if (bx < proj.PAD.left || bx > size.w - proj.PAD.right || by < proj.PAD.top || by > size.h - proj.PAD.bottom) return null;
-                                const meta = STATUS_META[d.quadrant] || STATUS_META.LAGGING;
-                                const tr = (trails[d.sector] || []).filter(q => isFinite(q.x) && isFinite(q.y));
-                                let heading = null;
-                                if (tr.length >= 2) {
-                                    const a = tr[Math.max(0, tr.length - 6)], b = tr[tr.length - 1];
-                                    heading = `${b.x >= a.x ? "Gaining strength" : "Losing strength"}, ${b.y >= a.y ? "speeding up" : "slowing"}`;
-                                }
-                                const CW = isMobile ? 196 : 224, CH = 150;
-                                const left = bx + 26 + CW > size.w - 6 ? Math.max(6, bx - 26 - CW) : bx + 26;
-                                const top = Math.max(6, Math.min(size.h - CH - 6, by - 52));
-                                const good = isDark ? "#4ade80" : "#15803d", bad = isDark ? "#f87171" : "#b91c1c";
-                                const row = (k, v, col) => (
-                                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10, fontSize: 12 }}>
-                                        <span style={{ color: subtext }}>{k}</span>
-                                        <span style={{ fontFamily: mono, fontWeight: 600, fontVariantNumeric: "tabular-nums", color: col }}>{v}</span>
-                                    </div>
-                                );
-                                return (
-                                    <div style={{ position: "absolute", left, top, width: CW, pointerEvents: "none", padding: "12px 14px", borderRadius: 10, background: isDark ? "rgba(10,16,32,0.96)" : "rgba(255,255,255,0.98)", border: `1px solid ${withAlpha(meta.color, 0.45)}`, boxShadow: isDark ? "0 12px 32px rgba(0,0,0,0.55)" : "0 12px 32px rgba(15,23,42,0.16)", display: "flex", flexDirection: "column", gap: 7, zIndex: 3 }}>
-                                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                                            <span style={{ fontSize: 13, fontWeight: 600, color: text }}>{d.label}</span>
-                                            <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, fontWeight: 600, color: meta.color, padding: "3px 8px", borderRadius: 999, background: statusBadgeStyles[d.quadrant]?.bg, border: `1px solid ${statusBadgeStyles[d.quadrant]?.border}` }}>
-                                                <span style={{ width: 6, height: 6, borderRadius: "50%", background: meta.color }} />{meta.label}
-                                            </span>
-                                        </div>
-                                        <div style={{ fontSize: 11, color: subtext, lineHeight: 1.4 }}>{meta.desc}</div>
-                                        <div style={{ height: 1, background: insetLine }} />
-                                        {row("Strength vs market", _rrgFmtX(d.rs_spread, 2), d.rs_spread >= 0 ? good : bad)}
-                                        {row("Momentum", _rrgFmtY(d.momentum, 1), d.momentum >= 0 ? good : bad)}
-                                        {heading && <div style={{ fontSize: 11, color: text, opacity: 0.85 }}>{"\u2192"} {heading}</div>}
-                                        {focusSector === d.sector && <div style={{ fontSize: 11, color: subtext, opacity: 0.8 }}>Locked. Click again to release.</div>}
-                                    </div>
-                                );
-                            })()}
-                        </div>
-
-                        {/* Legend / reading guide */}
-                        <div style={{ padding: isMobile ? "9px 12px 11px" : "10px 16px 12px", borderTop: `1px solid ${insetLine}`, display: "flex", alignItems: "center", gap: isMobile ? 12 : 18, flexWrap: "wrap", fontSize: 12, color: subtext, background: isDark ? "rgba(255,255,255,0.02)" : "rgba(255,255,255,0.46)" }}>
-                            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><span style={{ width: 10, height: 10, borderRadius: "50%", background: STATUS_META.LEADING.color, boxShadow: `0 0 0 2px ${isDark ? "#0a1020" : "#fff"}, 0 0 0 3px ${withAlpha(STATUS_META.LEADING.color, 0.4)}` }} />Dot: where it is today</span>
-                            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><span style={{ width: 22, height: 3, borderRadius: 2, background: `linear-gradient(90deg, ${withAlpha(STATUS_META.LEADING.color, 0.15)}, ${STATUS_META.LEADING.color})` }} />Tail: last 20 sessions</span>
-                            <span>{"\u27A4"} Arrow: where it is heading</span>
-                            {scaleMode === "spread" && <span style={{ marginLeft: "auto", opacity: 0.8 }}>Spread scale: axis values are true, spacing is stretched</span>}
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    );
-}
+// Sector Rotation lives in ./SectorRotationModule (lazy-loaded).
 
 
 
 
 function TechnicalAnalyticsModule({ T, subPage = "breadth", onTechnoFundaScan }) {
     const [breadthShared, setBreadthShared] = useState({ industryMap: {}, tablesLoading: true });
-    const isRotation = subPage === "rotation";
+    const isRotation = subPage === "rotation" || subPage === "industries";
     return (
         <BreadthDataContext.Provider value={breadthShared}>
             <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, overflow: isRotation ? "auto" : "hidden", background: T.bg }}>
@@ -21982,7 +19966,8 @@ function TechnicalAnalyticsModule({ T, subPage = "breadth", onTechnoFundaScan })
                     <MarketBreadthModule T={T} onDataReady={setBreadthShared} />
                 </div>
                 {subPage === "screens" && <ScreensModule T={T} onTechnoFundaScan={onTechnoFundaScan} />}
-                {subPage === "rotation" && <SectorRotationErrorBoundary T={T}><SectorRotationModule T={T} /></SectorRotationErrorBoundary>}
+                {subPage === "rotation" && <SectorRotationErrorBoundary T={T}><Suspense fallback={<div style={{ flex: 1, background: T.bg }} />}><SectorRotationModule T={T} /></Suspense></SectorRotationErrorBoundary>}
+                {subPage === "industries" && <SectorRotationErrorBoundary T={T}><Suspense fallback={<div style={{ flex: 1, background: T.bg }} />}><IndustryRotationModule T={T} /></Suspense></SectorRotationErrorBoundary>}
             </div>
         </BreadthDataContext.Provider>
     );
@@ -22224,6 +20209,7 @@ function TopNavItem({
                                         }
                                     } else if (item.id === "technical") {
                                         setTechnicalSubPage(sub.id);
+                                        if (sub.id === "rotation") warmSectorRotation(); if (sub.id === "industries") warmIndustryRotation();
                                     } else {
                                         setPage(sub.id);
                                     }
@@ -22383,6 +20369,7 @@ function TopNavMore({ items, active, shared }) {
             if (sub.id !== "screener") { setTechnoFundaFilter(null); setTechnoFundaSource(null); }
         } else if (item.id === "technical") {
             setTechnicalSubPage(sub.id);
+            if (sub.id === "rotation") warmSectorRotation(); if (sub.id === "industries") warmIndustryRotation();
         } else {
             setPage(sub.id);
         }
@@ -23568,6 +21555,9 @@ export default function App() {
         } catch (e) { console.error(e); }
         // Preload screener data in background so it's instant when user navigates there
         prefetchScreenerPro();
+        // Warm Sector Rotation (code + data) a few seconds after start-up
+        setTimeout(warmSectorRotation, 4000);
+        setTimeout(warmIndustryRotation, 6000);
         // Preload breadth data (company_financials) in background  most expensive part
         if (!_breadthCache.cfRows) {
             const H = { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}` };
@@ -24160,6 +22150,7 @@ export default function App() {
                 { id: "breadth", label: "Market Breadth", description: "Read trend participation and internal market strength." },
                 { id: "screens", label: "Screens", description: "Surface technical setups, breakouts, and pullbacks." },
                 { id: "rotation", label: "Sector Rotation (RRG)", description: "Compare leadership rotation across sector groups." },
+                { id: "industries", label: "Industry Rotation", description: "Rank every industry and find the stocks leading each one." },
             ],
         },
         {
@@ -24619,7 +22610,7 @@ export default function App() {
                                                     if (sub.id === "ownership") prefetchOwnershipData();
                                                     if (sub.id !== "screener") { setTechnoFundaFilter(null); setTechnoFundaSource(null); }
                                                 }
-                                                else if (item.id === "technical") setTechnicalSubPage(sub.id);
+                                                else if (item.id === "technical") { setTechnicalSubPage(sub.id); if (sub.id === "rotation") warmSectorRotation(); if (sub.id === "industries") warmIndustryRotation(); }
                                                 else setPage(sub.id);
                                                 setRailCollapsed(true);
                                             }}
