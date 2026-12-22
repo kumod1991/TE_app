@@ -9,6 +9,7 @@ const warmSectorRotation = () => import("./SectorRotationModule").then(m => m.pr
 const IndustryRotationModule = lazy(() => import("./IndustryRotationModule"));
 const warmIndustryRotation = () => import("./IndustryRotationModule").then(m => m.prefetchIndustryRotation?.()).catch(() => { });
 import WatchlistDashboard from "./WatchlistDashboard";
+import AlertsPage, { AlertsBell, AlertDialogHost, openAlertDialog } from "./AlertsModule";
 import FiiDiiModule, { prefetchFiiDiiData } from "./FiiDiiModule";
 import OwnershipScansModule, { prefetchOwnershipData } from "./OwnershipScansModule";
 import AnnouncementsModule from "./AnnouncementsModule";
@@ -99,6 +100,7 @@ const APP_ROUTE_MAP = {
     tradevault: "/journal",
     forum: "/forum",
     learn: "/learn",
+    alerts: "/alerts",
     disclaimer: "/legal",
     "delete-account": "/delete-account",
 };
@@ -132,6 +134,11 @@ const ROUTE_SEO = {
     learn: {
         title: "Learn Fundamental Analysis",
         description: "Learn fundamental analysis step by step: P&L, balance sheet, cash flow statement and key financial ratios, with Indian market examples.",
+    },
+    alerts: {
+        title: "Price & Signal Alerts",
+        description: "Get alerted when a stock hits your price, enters Stage 2, crosses its 200-day average, nears a 52-week high or its RS rating jumps.",
+        noindex: true,
     },
     "delete-account": {
         title: "Delete Account",
@@ -2792,6 +2799,136 @@ td { padding:9px 13px; font-size:13px; white-space:nowrap; color:${T.text}; }
   .jt-seg button { flex: 1; justify-content: center; padding: 0 6px; }
   .jt-count { display: none; }
 }
+
+/* ══ Premium top header (v2) — overrides the earlier nav rules ══ */
+.top-nav {
+  background:
+    radial-gradient(1200px 120px at 12% -60px, rgba(56,211,159,0.10), transparent 60%),
+    radial-gradient(900px 140px at 88% -80px, rgba(99,160,255,0.10), transparent 60%),
+    linear-gradient(180deg, #051833 0%, #020f24 100%);
+  border-bottom: 1px solid rgba(130,170,240,0.10);
+  box-shadow: 0 1px 0 rgba(255,255,255,0.03) inset, 0 8px 24px rgba(2,8,23,0.22);
+}
+.top-nav::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; pointer-events: none;
+  background: linear-gradient(90deg, transparent 0%, rgba(56,211,159,0.38) 22%, rgba(99,160,255,0.30) 62%, transparent 100%);
+}
+.top-nav-logo { gap: 11px; }
+.top-nav-logo-mark { width: 30px; height: 30px; border-radius: 8px; overflow: hidden; box-shadow: 0 0 0 1px rgba(255,255,255,0.08), 0 4px 14px rgba(56,211,159,0.18); }
+.top-nav-logo-text { font-size: 14px; letter-spacing: .2em; }
+.top-nav-logo-text .logo-trade { font-weight: 500; color: #dbe6f7; }
+.top-nav-logo-text .logo-edge { font-weight: 700; color: #34d399; text-shadow: 0 0 18px rgba(52,211,153,0.35); }
+
+/* Search: flat glass field, "/" hint when empty, Go only once you type */
+.top-nav-panel {
+  height: 38px; max-width: 440px; padding: 0 5px 0 13px; gap: 9px;
+  border-radius: 10px;
+  background: rgba(255,255,255,0.045);
+  border: 1px solid rgba(150,180,240,0.16);
+  box-shadow: 0 1px 0 rgba(255,255,255,0.04) inset;
+}
+.top-nav-panel:hover { border-color: rgba(150,180,240,0.26); background: rgba(255,255,255,0.06); }
+.top-nav-panel:focus-within {
+  background: rgba(255,255,255,0.07);
+  border-color: rgba(56,211,159,0.55);
+  box-shadow: 0 0 0 3px rgba(56,211,159,0.14);
+}
+.top-nav-search-icon { width: 15px; height: 15px; color: rgba(180,200,235,0.55); }
+.top-nav-search-input { font-size: 13px; letter-spacing: .01em; color: #f1f6ff; }
+.top-nav-search-input::placeholder { color: rgba(180,200,235,0.48); }
+.top-nav-search-action {
+  height: 28px; padding: 0 10px; border-radius: 7px; gap: 4px;
+  border: 0; background: #22c55e; color: #03170d;
+  font-size: 12px; font-weight: 700; letter-spacing: .02em; text-transform: none;
+  box-shadow: 0 4px 12px rgba(34,197,94,0.25);
+}
+.top-nav-search-action:hover { background: #34d399; color: #03170d; border: 0; box-shadow: 0 4px 14px rgba(52,211,153,0.35); }
+.top-nav-search-input:placeholder-shown ~ .top-nav-search-action { display: none; }
+.top-nav-search-kbd {
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  min-width: 22px; height: 22px; padding: 0 6px; margin-right: 3px; border-radius: 6px;
+  font: 600 11px 'IBM Plex Mono', monospace; color: rgba(190,210,240,0.7);
+  background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.10); border-bottom-width: 2px;
+}
+.top-nav-search-input:not(:placeholder-shown) ~ .top-nav-search-kbd,
+.top-nav-panel:focus-within .top-nav-search-kbd { display: none; }
+.top-nav-search-sugg { border-radius: 14px; top: calc(100% + 8px); }
+
+/* Tabs: quiet by default, a soft lit plate + crisp underline when active */
+.top-nav-item { font-weight: 500; color: rgba(200,215,240,0.74); letter-spacing: 0; }
+.top-nav-item::before { inset: 12px 2px; border-radius: 9px; }
+.top-nav-item:hover::before { background: rgba(255,255,255,0.055); }
+.top-nav-item.open::before { background: rgba(255,255,255,0.075); }
+.top-nav-item.active { font-weight: 600; color: #ffffff; }
+.top-nav-item.active::before { background: rgba(255,255,255,0.07); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06); }
+.top-nav-item::after {
+  left: calc(var(--nav-pad, 14px) + 4px); right: calc(var(--nav-pad, 14px) + 4px);
+  background: #34d399; box-shadow: 0 0 10px rgba(52,211,153,0.45);
+}
+.top-nav-item-icon { opacity: .7; }
+.top-nav-item.active .top-nav-item-icon { color: #34d399; }
+.top-nav-sep { height: 16px; margin: 0 6px; background: rgba(160,190,240,0.14); }
+
+/* Dropdowns */
+.top-nav-dropdown {
+  background: linear-gradient(180deg, #10223f 0%, #0b1a31 100%);
+  border: 1px solid rgba(130,170,240,0.16); border-radius: 14px; padding: 8px;
+  box-shadow: 0 24px 56px rgba(2,8,23,0.55), 0 0 0 1px rgba(255,255,255,0.03) inset;
+}
+.top-nav-dropdown-item { padding: 10px 12px; }
+
+/* Account chip: always styled for the dark bar */
+.top-nav-user-chip {
+  gap: 6px; padding: 3px 8px 3px 3px; border-radius: 999px;
+  background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.10);
+  color: rgba(210,225,250,0.85);
+}
+.top-nav-user-chip:hover { background: rgba(255,255,255,0.09); border-color: rgba(255,255,255,0.16); transform: none; }
+.top-nav-user-chip.open { background: rgba(255,255,255,0.11); border-color: rgba(52,211,153,0.45); }
+.top-nav-user-avatar {
+  width: 30px; height: 30px; font-size: 12px; font-weight: 700;
+  background: linear-gradient(135deg, #34d399, #059669);
+  box-shadow: 0 0 0 2px #051833, 0 0 0 3px rgba(52,211,153,0.35);
+}
+@media (min-width: 1024px) {
+  .top-nav-brand { padding-right: 18px; border-right: 1px solid rgba(160,190,240,0.12); height: 28px; }
+}
+@media (max-width: 768px) {
+  .top-nav { background: linear-gradient(180deg, #051833 0%, #020f24 100%); }
+  .top-nav-panel { height: 40px; border-radius: 12px; background: rgba(255,255,255,0.05); border: 1px solid rgba(150,180,240,0.18); box-shadow: none; }
+  .top-nav-logo-text { font-size: 13px; letter-spacing: .08em; }
+  .top-nav-search-kbd { display: none; }
+  .top-nav-search-action { height: 30px; padding: 0 11px; border: 0; background: #22c55e; color: #03170d; font-size: 12px; }
+  .top-nav-mobile-menu-btn { width: 40px; height: 40px; border-radius: 10px; background: rgba(255,255,255,0.05); border: 1px solid rgba(150,180,240,0.18); box-shadow: none; }
+  .top-nav-user-avatar { border-radius: 50%; background: linear-gradient(135deg, #34d399, #059669); }
+}
+
+/* Theme switch in the header (desktop; the mobile drawer has its own) */
+.top-nav .theme-toggle-btn {
+  width: 36px; height: 36px; border-radius: 10px; padding: 0;
+  background: rgba(255,255,255,0.05); border: 1px solid rgba(150,180,240,0.16);
+  color: rgba(210,225,250,0.85);
+  transition: background .15s, border-color .15s, color .15s, transform .15s;
+}
+.top-nav .theme-toggle-btn:hover { background: rgba(255,255,255,0.09); border-color: rgba(150,180,240,0.3); color: #ffffff; }
+.top-nav .theme-toggle-btn:active { transform: scale(.94); }
+.top-nav .theme-toggle-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(56,211,159,0.3); }
+.top-nav .theme-toggle-btn svg { display: block; }
+@media (max-width: 768px) { .top-nav .theme-toggle-btn { display: none; } }
+.ticker-alert-fab {
+  position: fixed; right: 24px; bottom: 56px; z-index: 900;
+  display: inline-flex; align-items: center; gap: 8px; height: 42px; padding: 0 18px 0 16px;
+  border: 0; border-radius: 999px; cursor: pointer;
+  background: linear-gradient(135deg, #22c55e, #059669); color: #03170d;
+  font: 700 13.5px 'IBM Plex Sans', sans-serif; letter-spacing: .01em;
+  box-shadow: 0 10px 28px rgba(5,150,105,0.35), 0 0 0 1px rgba(255,255,255,0.08) inset;
+  transition: transform .15s, box-shadow .15s;
+}
+.ticker-alert-fab:hover { transform: translateY(-2px); box-shadow: 0 14px 32px rgba(5,150,105,0.42); }
+@media (max-width: 768px) {
+  .ticker-alert-fab { right: 14px; bottom: calc(76px + env(safe-area-inset-bottom)); height: 44px; padding: 0 14px; }
+  .ticker-alert-fab span { display: none; }
+}
 `;
 }
 
@@ -3331,6 +3468,7 @@ function parseAppRoute(pathname = "/") {
     }
     if (section === "forum") return { kind: "app", ...DEFAULT_APP_STATE, productTab: "forum" };
     if (section === "learn") return { kind: "app", ...DEFAULT_APP_STATE, productTab: "learn" };
+    if (section === "alerts") return { kind: "app", ...DEFAULT_APP_STATE, productTab: "alerts" };
     if (section === "delete-account") return { kind: "app", ...DEFAULT_APP_STATE, productTab: "delete-account" };
     if (section === "legal") {
         return {
@@ -12609,6 +12747,25 @@ let _prefetchStockAnalyticsPromise = null;
 
 function _lsWriteScreens(key, value) {
     try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* quota */ }
+}
+
+// ─── Top-nav search hotkey: "/" or Ctrl/⌘+K focuses the header search ────────
+function NavSearchHotkey() {
+    useEffect(() => {
+        const onKey = (e) => {
+            const t = e.target;
+            const typing = t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+            const isSlash = e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey;
+            const isK = (e.key === "k" || e.key === "K") && (e.ctrlKey || e.metaKey);
+            if ((isSlash && !typing) || isK) {
+                const input = document.querySelector(".top-nav-search-input");
+                if (input && input.offsetParent !== null) { e.preventDefault(); input.focus(); input.select(); }
+            }
+        };
+        window.addEventListener("keydown", onKey);
+        return () => window.removeEventListener("keydown", onKey);
+    }, []);
+    return null;
 }
 
 // ─── Background prefetch helpers ─────────────────────────────────────────────
@@ -22342,7 +22499,14 @@ export default function App() {
                 {/* 
                     TOP NAVIGATION BAR
                  */}
+                <AlertDialogHost
+                    T={T}
+                    session={session && !isDemo ? session : null}
+                    getToken={async () => (await supabase.getValidToken()) || session?.access_token}
+                    onLoginRequired={() => setShowLoginModal(true)}
+                />
                 <nav className="top-nav">
+                    <NavSearchHotkey />
                     <button
                         className="top-nav-mobile-menu-btn"
                         aria-label={railCollapsed ? "Open navigation menu" : "Close navigation menu"}
@@ -22413,6 +22577,7 @@ export default function App() {
                                     </svg>
                                     <span>Go</span>
                                 </button>
+                                <kbd className="top-nav-search-kbd" title="Press / or Ctrl+K to search">/</kbd>
                             </div>
                             {showTopbarSuggestions && topbarSuggestions.length > 0 && (
                                 <div className="top-nav-search-sugg" ref={topbarSearchDropdownRef}>
@@ -22471,6 +22636,22 @@ export default function App() {
                     </div>
 
                     <div className="top-nav-actions">
+                        <AlertsBell
+                            session={session && !isDemo ? session : null}
+                            getToken={async () => (await supabase.getValidToken()) || session?.access_token}
+                            onOpenAll={() => { clearTickerRoute(); setProductTab("alerts"); }}
+                            onTickerClick={(sym) => navigateToTicker(sym)}
+                            onLoginRequired={() => setShowLoginModal(true)}
+                        />
+                        <button
+                            type="button"
+                            className="theme-toggle-btn"
+                            onClick={toggleTheme}
+                            aria-label={isLight ? "Switch to dark theme" : "Switch to light theme"}
+                            title={isLight ? "Switch to dark theme" : "Switch to light theme"}
+                        >
+                            {isLight ? <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" /></svg> : <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" /></svg>}
+                        </button>
                         {isDemo && (
                             <div className="demo-banner">
                                 <svg width="9" height="9" viewBox="0 0 24 24" fill="currentColor"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" /></svg>
@@ -22625,8 +22806,12 @@ export default function App() {
                     ))}
                     {/* Mobile footer actions */}
                     <div className="top-nav-mobile-footer">
+                        <div className={`top-nav-mobile-item${productTab === "alerts" ? " active" : ""}`} onClick={() => { clearTickerRoute(); setProductTab("alerts"); setRailCollapsed(true); }}>
+                            <span className="top-nav-mobile-item-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.73 21a2 2 0 0 1-3.46 0" /></svg></span>
+                            Alerts
+                        </div>
                         <div className="top-nav-mobile-item" onClick={() => { toggleTheme(); setRailCollapsed(true); }}>
-                            <span className="top-nav-mobile-item-icon">T</span>
+                            <span className="top-nav-mobile-item-icon">{isLight ? <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" /></svg> : <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" /></svg>}</span>
                             {isLight ? "Switch to Dark" : "Switch to Light"}
                         </div>
                         {session && !isDemo && (
@@ -22700,7 +22885,13 @@ export default function App() {
                         ) : productTab === "disclaimer" ? (
                             <LegalPage T={T} initialTab={legalInitialTab} onClose={closeLegal} />
                         ) : route.kind === "ticker" ? (
-                            <PremiumTickerDashboard symbol={route.symbol} T={T} />
+                            <>
+                                <PremiumTickerDashboard symbol={route.symbol} T={T} />
+                                <button type="button" className="ticker-alert-fab" onClick={() => openAlertDialog(route.symbol)} aria-label={`Set an alert for ${route.symbol}`}>
+                                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.73 21a2 2 0 0 1-3.46 0" /></svg>
+                                    <span>Set alert</span>
+                                </button>
+                            </>
                         ) : (
                             <>
 
@@ -22843,6 +23034,24 @@ export default function App() {
                                 {/* TECHNICALS */}
                                 {productTab === "technical" && (
                                     <TechnicalAnalyticsModule T={T} subPage={technicalSubPage} onTechnoFundaScan={handleTechnoFundaScan} />
+                                )}
+
+                                {/* ALERTS */}
+                                {productTab === "alerts" && (
+                                    <ModuleErrorBoundary
+                                        T={T}
+                                        moduleName="Alerts"
+                                        resetKey={`alerts-${theme}`}
+                                        onRecover={() => { setProductTab(SAFE_PRODUCT_TAB); setPage("dashboard"); }}
+                                    >
+                                        <AlertsPage
+                                            T={T}
+                                            session={session && !isDemo ? session : null}
+                                            getToken={async () => (await supabase.getValidToken()) || session?.access_token}
+                                            onTickerClick={(sym) => navigateToTicker(sym)}
+                                            onLoginRequired={() => setShowLoginModal(true)}
+                                        />
+                                    </ModuleErrorBoundary>
                                 )}
 
                                 {/* COMMUNITY FORUM */}

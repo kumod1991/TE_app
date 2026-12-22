@@ -134,6 +134,8 @@ function elevate(T, level = 1) {
 // Injected once at module root — focus rings, scrollbars, shared keyframes.
 const GLOBAL_CSS = `
   .te-forum * { box-sizing: border-box; }
+  .te-forum .te-hscroll { contain: inline-size; min-width: 0; max-width: 100%; scrollbar-width: none; }
+  .te-forum .te-hscroll::-webkit-scrollbar { display: none; }
   .te-forum ::selection { background: rgba(96,165,250,0.28); }
   .te-forum button, .te-forum input, .te-forum textarea, .te-forum select { font-family: inherit; }
   .te-forum button:focus-visible, .te-forum input:focus-visible, .te-forum textarea:focus-visible, .te-forum select:focus-visible, .te-forum [tabindex]:focus-visible {
@@ -1011,7 +1013,7 @@ function ActivityStrip({ threads, T, isMobile }) {
     { l: "Community lean", v: s.bullPct == null ? "--" : `${s.bullPct}% bull`, sub: `${s.bull} bullish · ${s.bear} bearish`, tone: s.bullPct == null ? null : s.bullPct >= 50 ? T.green : T.red, bar: s.bullPct },
   ];
   return (
-    <div className="te-kpis" style={isMobile
+    <div className={isMobile ? "te-kpis te-hscroll" : "te-kpis"} style={isMobile
       ? { display: "flex", gap: 10, overflowX: "auto", scrollSnapType: "x mandatory", margin: "0 -12px", padding: "2px 12px 6px", scrollPaddingInline: 12, scrollbarWidth: "none" }
       : { display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 12 }}>
       {tiles.map(t => (
@@ -1149,9 +1151,10 @@ const ThreadCard = memo(function ThreadCard({ thread, onClick, session, userVote
             <Avatar name={thread.author_display_name} size={24} T={T} />
             <span style={{ fontSize: 12.5, fontWeight: 600, color: T.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{thread.author_display_name || "Anon"}</span>
             <span style={{ fontSize: 12.5, color: T.muted, flexShrink: 0 }}>{timeAgo(thread.created_at)}</span>
+            {isMobile && (thread.reply_count || 0) === 0 && <span style={{ fontSize: 11.5, fontWeight: 600, color: T.accent, flexShrink: 0 }}>· No replies yet</span>}
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
-            <NeedsTake thread={thread} T={T} />
+          <div style={{ display: "flex", alignItems: "center", gap: isMobile ? 8 : 10, flexShrink: isMobile ? 1 : 0, flexWrap: "wrap", minWidth: 0 }}>
+            {!isMobile && <NeedsTake thread={thread} T={T} />}
             <div onClick={e => e.stopPropagation()}>
               <VoteButton upvotes={thread.upvotes} downvotes={thread.downvotes} userVote={myVote} onVote={session ? (v) => onVote(thread.id, "thread", v) : null} onLoginRequired={onLoginRequired} T={T} compact />
             </div>
@@ -2550,8 +2553,8 @@ function ForumFeed({ session, onViewThread, onNewThread, onLoginRequired, onTick
 
         {/* Sticky filter bar */}
         <div style={{ position: "sticky", top: 0, zIndex: 20, padding: "8px 0", marginBottom: 8, background: withAlpha(T.bg, 0.9), backdropFilter: "blur(16px)", WebkitBackdropFilter: "blur(16px)" }}>
-        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", padding: 8, background: T.surface, border: `1px solid ${T.border}`, borderRadius: R.lg, boxShadow: elevate(T, 1) }}>
-          <div style={{ position: "relative", flex: isMobile ? "1 1 100%" : "0 1 340px" }}>
+        <div style={{ display: "flex", gap: isMobile ? 6 : 8, alignItems: "center", flexWrap: "wrap", padding: isMobile ? 6 : 8, background: T.surface, border: `1px solid ${T.border}`, borderRadius: R.lg, boxShadow: elevate(T, 1) }}>
+          <div style={{ position: "relative", flex: isMobile ? "1 1 0" : "0 1 340px", minWidth: 0 }}>
             <span style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", display: "flex", pointerEvents: "none" }}><Icon name="search" size={14} color={T.muted} strokeWidth={1.8} /></span>
             <input
               value={search} onChange={e => setSearch(e.target.value)} placeholder="Search tickers, theses, tags…"
@@ -2561,7 +2564,7 @@ function ForumFeed({ session, onViewThread, onNewThread, onLoginRequired, onTick
             />
           </div>
 
-          {!showSidebars && <div style={{ display: "flex", background: T.mutedFill, borderRadius: R.md, padding: 3, overflowX: "auto", flexShrink: 0, maxWidth: "100%", scrollbarWidth: "none" }}>
+          {!showSidebars && <div className="te-hscroll" style={{ display: "flex", background: T.mutedFill, borderRadius: R.md, padding: 3, overflowX: "auto", flex: isMobile ? "1 1 100%" : "0 1 auto", order: isMobile ? 3 : 0 }}>
             {tabs.map(f => (
               <button key={f.id} onClick={() => { setFilter(f.id); setPage(1); }} style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 13px", borderRadius: R.sm, border: "none", fontSize: 13, fontWeight: 600, cursor: "pointer", background: filter === f.id ? T.surface : "transparent", color: filter === f.id ? T.text : T.subtext, transition: `background ${MOTION.fast}, color ${MOTION.fast}, box-shadow ${MOTION.fast}`, whiteSpace: "nowrap", boxShadow: filter === f.id ? elevate(T, 1) : "none" }}>
                 {f.icon && <Icon name={f.icon} size={12} color={filter === f.id ? T.text : T.subtext} strokeWidth={1.8} />}
@@ -2571,11 +2574,11 @@ function ForumFeed({ session, onViewThread, onNewThread, onLoginRequired, onTick
           </div>}
 
           {!isMobile && <span style={{ marginLeft: "auto", fontSize: 12, color: T.muted, fontFamily: MONO, whiteSpace: "nowrap" }}>{displayed.length} {displayed.length === 1 ? "thesis" : "theses"}</span>}
-          <div style={{ position: "relative", display: "flex" }}>
+          <div style={{ position: "relative", display: "flex", flexShrink: 0 }}>
             <select value={sort} onChange={e => { setSort(e.target.value); setPage(1); }} style={selectStyle} aria-label="Sort theses">
               <option value="latest">Latest</option>
-              <option value="top">Top voted</option>
-              <option value="discussed">Most discussed</option>
+              <option value="top">{isMobile ? "Top" : "Top voted"}</option>
+              <option value="discussed">{isMobile ? "Discussed" : "Most discussed"}</option>
             </select>
             <span style={{ position: "absolute", right: 12, top: "50%", transform: "translateY(-50%)", display: "flex", pointerEvents: "none" }}><Icon name="chevronDown" size={12} color={T.muted} strokeWidth={2} /></span>
           </div>
@@ -2685,7 +2688,7 @@ export default function ForumModule({ T, session, getToken: getTokenProp, onTick
           to   { opacity: 1; transform: translateY(0); }
         }
       `}</style>
-      <div className="te-forum" style={{ "--md-text": T.text, "--md-sub": T.subtext, "--md-muted": T.muted, "--md-border": T.border, "--md-accent": T.accent, "--md-fill": T.mutedFill, "--te-focus": T.accent, display: "flex", flexDirection: "column", flex: 1, background: T.bg, minHeight: "100vh", position: "relative", fontFamily: "'IBM Plex Sans', sans-serif" }}>
+      <div className="te-forum" style={{ "--md-text": T.text, "--md-sub": T.subtext, "--md-muted": T.muted, "--md-border": T.border, "--md-accent": T.accent, "--md-fill": T.mutedFill, "--te-focus": T.accent, display: "flex", flexDirection: "column", flex: 1, width: "100%", minWidth: 0, maxWidth: "100vw", overflowX: "clip", background: T.bg, minHeight: "100vh", position: "relative", fontFamily: "'IBM Plex Sans', sans-serif" }}>
         {view === "feed" && (
           <ForumFeed
             session={session} onViewThread={handleViewThread}

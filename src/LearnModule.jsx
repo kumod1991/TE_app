@@ -10,8 +10,8 @@ import { useLearnCatalog, useLessonBody, prefetchLessonBody } from "./learnData"
 const SANS = "'IBM Plex Sans', -apple-system, BlinkMacSystemFont, sans-serif";
 const MONO = "'IBM Plex Mono', monospace";
 const LS_KEY = "te_learn_progress_v1";
-const SHELL_MAX = 1400;   // same centered container width as StockDashboard
-const TEXT_MAX = 940;     // readable measure for paragraphs and lists only
+const SHELL_MAX = 1440;   // same centered container width as the other TradeEdge pages
+const TEXT_MAX = 860;     // one reading column for text, tables, formulas and the quiz
 
 /* Catalog (tracks, lessons, groups, glossary) now comes from the backend via learnData.js. */
 const CatalogCtx = createContext(null);
@@ -129,6 +129,11 @@ function buildCss(T) {
         .lm-done:hover { box-shadow: ${T.shadowMd}; }
         .lm-input:focus { border-color: ${T.accent}; box-shadow: 0 0 0 3px ${T.ring}; outline: none; }
         .lm-article { animation: lmIn .28s ease; }
+        .lm-hscroll { contain: inline-size; min-width: 0; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+        .lm-hscroll::-webkit-scrollbar { display: none; }
+        .lm-toc { transition: color .15s ease, border-color .15s ease; }
+        .lm-toc:hover { color: ${T.text} !important; }
+        .lm-root h3[id] { scroll-margin-top: 16px; }
         .lm-bar { transition: width .5s cubic-bezier(.2,.7,.2,1); }
         .lm-skel { animation: lmPulse 1.2s ease-in-out infinite; }
         @keyframes lmPulse { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
@@ -206,32 +211,32 @@ function calloutStyle(kind, T) {
 }
 
 /* ── Block renderer ──────────────────────────────────────────────────────── */
-function Block({ b, T, mobile }) {
+function Block({ b, T, mobile, hid }) {
     switch (b.t) {
         case "p":
-            return <p style={{ margin: "0 0 18px", maxWidth: TEXT_MAX, fontSize: 16, lineHeight: 1.8, color: T.text }}><Inline x={b.x} T={T} /></p>;
+            return <p style={{ margin: "0 0 16px", fontSize: mobile ? 15.5 : 16, lineHeight: 1.78, color: T.text }}><Inline x={b.x} T={T} /></p>;
         case "h":
-            return <h3 style={{ margin: "34px 0 12px", maxWidth: TEXT_MAX, fontSize: 18.5, fontWeight: 700, letterSpacing: "-0.015em", lineHeight: 1.35, color: T.text }}>{b.x}</h3>;
+            return <h3 id={hid} style={{ margin: mobile ? "28px 0 10px" : "32px 0 12px", fontSize: mobile ? 17 : 18.5, fontWeight: 650, letterSpacing: "-0.015em", lineHeight: 1.35, color: T.text }}>{b.x}</h3>;
         case "ul":
         case "ol": {
             const Tag = b.t;
             return (
-                <Tag style={{ margin: "0 0 20px", maxWidth: TEXT_MAX, paddingLeft: 22, color: T.text, fontSize: 16, lineHeight: 1.75 }}>
+                <Tag style={{ margin: "0 0 18px", paddingLeft: 22, color: T.text, fontSize: mobile ? 15.5 : 16, lineHeight: 1.72 }}>
                     {b.items.map((it, i) => <li key={i} style={{ marginBottom: 8, paddingLeft: 3 }}><Inline x={it} T={T} /></li>)}
                 </Tag>
             );
         }
         case "formula":
             return (
-                <div style={{ margin: "8px 0 24px", border: `1px solid ${T.panelBorder}`, borderRadius: 14, background: T.card, boxShadow: T.shadowMd, overflow: "hidden" }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 9, padding: "10px 14px", background: T.tableHeadBg, borderBottom: `1px solid ${T.panelBorder}` }}>
-                        <Tile color={T.accent} size={24}><Icon name="sigma" size={13} /></Tile>
-                        <span style={{ fontSize: 13.5, fontWeight: 700, color: T.text, letterSpacing: "-0.005em" }}>{b.label}</span>
+                <div style={{ margin: "6px 0 22px", border: `1px solid ${T.panelBorder}`, borderLeft: `3px solid ${T.accent}`, borderRadius: 12, background: T.card, boxShadow: T.shadowSm, overflow: "hidden" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 14px", borderBottom: `1px solid ${T.panelBorder}` }}>
+                        <span style={{ color: T.accent, display: "flex" }}><Icon name="sigma" size={14} /></span>
+                        <span style={{ fontSize: 13, fontWeight: 650, color: T.text, letterSpacing: "-0.005em" }}>{b.label}</span>
                     </div>
-                    <div style={{ padding: "16px 18px" }}>
-                        <pre style={{ margin: 0, fontFamily: MONO, fontSize: 14.5, fontWeight: 500, lineHeight: 1.7, color: T.text, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{b.expr}</pre>
-                        {b.note && <div style={{ marginTop: 12, paddingTop: 12, borderTop: `1px solid ${T.panelBorder}`, fontSize: 13.5, lineHeight: 1.65, color: T.subtext }}><Inline x={b.note} T={T} /></div>}
-                    </div>
+                    <div style={{ padding: mobile ? "12px 14px" : "14px 18px", background: T.tableHeadBg }}>
+                        <pre style={{ margin: 0, fontFamily: MONO, fontSize: mobile ? 13 : 14, fontWeight: 500, lineHeight: 1.7, color: T.text, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{b.expr}</pre>
+                        </div>
+                    {b.note && <div style={{ padding: mobile ? "10px 14px" : "11px 18px", borderTop: `1px solid ${T.panelBorder}`, fontSize: 13.5, lineHeight: 1.65, color: T.subtext }}><Inline x={b.note} T={T} /></div>}
                 </div>
             );
         case "table": {
@@ -240,9 +245,9 @@ function Block({ b, T, mobile }) {
             const stackable = mobile && cols <= 3 && !numericCol.slice(1).every(Boolean);
             if (stackable) {
                 return (
-                    <figure style={{ margin: "8px 0 24px" }}>
-                        {b.caption && <figcaption style={{ fontSize: 13.5, fontWeight: 700, color: T.text, marginBottom: 10 }}>{b.caption}</figcaption>}
-                        <div style={{ border: `1px solid ${T.panelBorder}`, borderRadius: 14, background: T.card, boxShadow: T.shadowMd, overflow: "hidden" }}>
+                    <figure style={{ margin: "6px 0 22px" }}>
+                        {b.caption && <figcaption style={{ fontSize: 13, fontWeight: 650, color: T.subtext, marginBottom: 8 }}>{b.caption}</figcaption>}
+                        <div style={{ border: `1px solid ${T.panelBorder}`, borderRadius: 12, background: T.card, boxShadow: T.shadowSm, overflow: "hidden" }}>
                             {b.rows.map((r, ri) => (
                                 <div key={ri} style={{ padding: "12px 14px", borderBottom: ri === b.rows.length - 1 ? "none" : `1px solid ${T.panelBorder}` }}>
                                     <div style={{ fontSize: 14.5, fontWeight: 700, color: T.text, lineHeight: 1.45, marginBottom: 6 }}><Inline x={r[0]} T={T} /></div>
@@ -260,16 +265,16 @@ function Block({ b, T, mobile }) {
             }
             const stickyFirst = mobile ? { position: "sticky", left: 0, zIndex: 1 } : null;
             return (
-                <figure style={{ margin: "8px 0 26px" }}>
-                    {b.caption && <figcaption style={{ fontSize: 13.5, fontWeight: 700, color: T.text, marginBottom: 10, letterSpacing: "-0.005em" }}>{b.caption}</figcaption>}
-                    <div style={{ overflowX: "auto", border: `1px solid ${T.panelBorder}`, borderRadius: 14, background: T.card, boxShadow: T.shadowMd, overscrollBehavior: "contain" }}>
-                        <table style={{ width: "100%", borderCollapse: "separate", borderSpacing: 0, fontSize: 14, minWidth: cols > 3 ? 560 : 0 }}>
+                <figure style={{ margin: "6px 0 22px" }}>
+                    {b.caption && <figcaption style={{ fontSize: 13, fontWeight: 650, color: T.subtext, marginBottom: 8, letterSpacing: "-0.005em" }}>{b.caption}</figcaption>}
+                    <div className="lm-hscroll" style={{ border: `1px solid ${T.panelBorder}`, borderRadius: 12, background: T.card, boxShadow: T.shadowSm, overscrollBehavior: "contain" }}>
+                        <table style={{ width: "100%", borderCollapse: "separate", borderSpacing: 0, fontSize: mobile ? 13.5 : 14, minWidth: cols > 3 ? 560 : 0 }}>
                             <thead>
                                 <tr>
                                     {b.head.map((h, c) => (
                                         <th key={c} style={{
-                                            textAlign: numericCol[c] ? "right" : "left", padding: "11px 14px", fontWeight: 700, color: T.muted, fontSize: 12,
-                                            letterSpacing: "0.06em", textTransform: "uppercase", background: T.tableHeadBg, borderBottom: `1px solid ${T.panelBorder}`, whiteSpace: "nowrap",
+                                            textAlign: numericCol[c] ? "right" : "left", padding: "9px 14px", fontWeight: 600, color: T.muted, fontSize: 11,
+                                            fontFamily: MONO, letterSpacing: "0.06em", textTransform: "uppercase", background: T.tableHeadBg, borderBottom: `1px solid ${T.panelBorder}`, whiteSpace: "nowrap",
                                             ...(c === 0 ? stickyFirst : null),
                                         }}>{h}</th>
                                     ))}
@@ -280,7 +285,7 @@ function Block({ b, T, mobile }) {
                                     <tr key={ri}>
                                         {r.map((cell, c) => (
                                             <td key={c} style={{
-                                                padding: "11px 14px", verticalAlign: "top", color: T.text, lineHeight: 1.55,
+                                                padding: "10px 14px", verticalAlign: "top", color: T.text, lineHeight: 1.55,
                                                 textAlign: numericCol[c] ? "right" : "left",
                                                 fontFamily: numericCol[c] ? MONO : SANS,
                                                 fontWeight: c === 0 ? 600 : 400,
@@ -302,13 +307,13 @@ function Block({ b, T, mobile }) {
             const s = calloutStyle(b.kind, T);
             return (
                 <aside style={{
-                    margin: "8px 0 24px", display: "flex", gap: 12, alignItems: "flex-start", padding: "14px 16px", borderRadius: 14,
+                    margin: "6px 0 22px", display: "flex", gap: 12, alignItems: "flex-start", padding: mobile ? "12px 14px" : "14px 16px", borderRadius: 12,
                     background: s.soft, border: `1px solid ${withAlpha(s.color, 0.24)}`,
                 }}>
-                    <Tile color={s.color} size={30}><Icon name={s.icon} size={16} /></Tile>
+                    <Tile color={s.color} size={28}><Icon name={s.icon} size={15} /></Tile>
                     <div style={{ minWidth: 0, flex: 1 }}>
-                        <div style={{ fontSize: 14, fontWeight: 700, color: s.color, marginBottom: 3, letterSpacing: "-0.005em" }}>{b.title || s.label}</div>
-                        <div style={{ fontSize: 14.5, lineHeight: 1.7, color: T.text }}><Inline x={b.x} T={T} /></div>
+                        <div style={{ fontSize: 13.5, fontWeight: 650, color: s.color, marginBottom: 3, letterSpacing: "-0.005em" }}>{b.title || s.label}</div>
+                        <div style={{ fontSize: mobile ? 14.5 : 15, lineHeight: 1.68, color: T.text }}><Inline x={b.x} T={T} /></div>
                     </div>
                 </aside>
             );
@@ -329,11 +334,11 @@ function Quiz({ items, T }) {
     const allDone = answered === items.length;
     const scoreColor = correct === items.length ? T.pos : T.amber;
     return (
-        <section style={{ marginTop: 40, border: `1px solid ${T.panelBorder}`, borderRadius: 16, background: T.card, boxShadow: T.shadowMd, overflow: "hidden" }}>
+        <section id="lm-quiz" style={{ marginTop: 34, border: `1px solid ${T.panelBorder}`, borderRadius: 14, background: T.card, boxShadow: T.shadowMd, overflow: "hidden", scrollMarginTop: 16 }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "14px 18px", background: T.tableHeadBg, borderBottom: `1px solid ${T.panelBorder}`, flexWrap: "wrap" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                     <Tile color={T.accent} size={28}><Icon name="check" size={15} /></Tile>
-                    <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, letterSpacing: "-0.01em", color: T.text }}>Check yourself</h3>
+                    <h3 style={{ margin: 0, fontSize: 15.5, fontWeight: 650, letterSpacing: "-0.01em", color: T.text }}>Check yourself</h3>
                 </div>
                 {allDone ? (
                     <span role="status" style={{ fontSize: 12.5, fontWeight: 700, fontFamily: MONO, padding: "3px 10px", borderRadius: 999, color: scoreColor, background: withAlpha(scoreColor, 0.12), border: `1px solid ${withAlpha(scoreColor, 0.26)}` }}>
@@ -349,7 +354,7 @@ function Quiz({ items, T }) {
                     const done = sel != null;
                     return (
                         <div key={qi} style={{ padding: "16px 0", borderBottom: qi === items.length - 1 ? "none" : `1px solid ${T.panelBorder}` }}>
-                            <div style={{ fontSize: 15, fontWeight: 650, lineHeight: 1.55, color: T.text, marginBottom: 12, letterSpacing: "-0.005em" }}>{q.q}</div>
+                            <div style={{ display: "flex", gap: 10, fontSize: 15, fontWeight: 600, lineHeight: 1.55, color: T.text, marginBottom: 12, letterSpacing: "-0.005em" }}><span style={{ fontFamily: MONO, fontSize: 12.5, color: T.muted, paddingTop: 2 }}>Q{qi + 1}</span><span style={{ minWidth: 0 }}>{q.q}</span></div>
                             <div role="group" aria-label={q.q} style={{ display: "grid", gap: 8 }}>
                                 {q.options.map((opt, oi) => {
                                     const isRight = oi === q.answer;
@@ -366,7 +371,7 @@ function Quiz({ items, T }) {
                                             disabled={done}
                                             onClick={() => setPicked(p => ({ ...p, [qi]: oi }))}
                                             style={{
-                                                display: "flex", alignItems: "center", gap: 12, textAlign: "left", padding: "10px 14px", borderRadius: 12,
+                                                display: "flex", alignItems: "center", gap: 12, textAlign: "left", padding: "9px 12px", borderRadius: 10,
                                                 border: `1px solid ${border}`, background: bg, color, opacity, fontSize: 14.5, lineHeight: 1.5,
                                                 cursor: done ? "default" : "pointer",
                                             }}
@@ -661,17 +666,17 @@ function Outline({ activeId, done, onPick, T, tracks, groups, mobile }) {
                 const complete = d === n && n > 0;
                 const isOpen = !!open[tr.id];
                 return (
-                    <div key={tr.id} style={{ marginBottom: mobile ? 6 : 18 }}>
-                        <div style={{ padding: mobile ? "8px 10px 6px" : "4px 10px 8px" }}>
+                    <div key={tr.id} style={{ marginBottom: mobile ? 4 : 6 }}>
+                        <div style={{ padding: mobile ? "8px 10px 6px" : "6px 10px 8px" }}>
                             <button type="button" onClick={() => toggle(tr.id)} aria-expanded={isOpen} style={{ display: "flex", alignItems: "center", gap: 9, width: "100%", padding: 0, border: "none", background: "transparent", cursor: "pointer", textAlign: "left", fontFamily: SANS }}>
                                 <Tile color={col} size={24}>
                                     {complete ? <Icon name="check" size={13} stroke={3} /> : <span style={{ fontFamily: MONO, fontSize: 11.5, fontWeight: 700 }}>{tracks.indexOf(tr) + 1}</span>}
                                 </Tile>
-                                <span style={{ flex: 1, minWidth: 0, fontSize: 13.5, fontWeight: 700, color: T.text, letterSpacing: "-0.01em", lineHeight: 1.3 }}>{tr.title}</span>
+                                <span style={{ flex: 1, minWidth: 0, fontSize: 13.5, fontWeight: 600, color: T.text, letterSpacing: "-0.01em", lineHeight: 1.3 }}>{tr.title}</span>
                                 <span style={{ fontSize: 12, fontWeight: 700, color: complete ? T.pos : T.muted, fontFamily: MONO }}>{d}/{n}</span>
                                 <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={T.muted} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" style={{ flex: "0 0 auto", transform: isOpen ? "rotate(180deg)" : "none", transition: "transform .15s ease" }}><polyline points="6 9 12 15 18 9" /></svg>
                             </button>
-                            <div style={{ height: 3, borderRadius: 2, background: withAlpha(T.muted, 0.16), marginTop: mobile ? 7 : 9, overflow: "hidden" }}>
+                            <div style={{ height: 2, borderRadius: 2, background: withAlpha(T.muted, 0.14), margin: mobile ? "7px 0 0 33px" : "7px 0 0 33px", overflow: "hidden" }}>
                                 <div className="lm-bar" style={{ width: `${n ? (d / n) * 100 : 0}%`, height: "100%", background: complete ? T.pos : col, borderRadius: 2 }} />
                             </div>
                         </div>
@@ -687,10 +692,10 @@ function Outline({ activeId, done, onPick, T, tracks, groups, mobile }) {
                                     aria-current={active ? "page" : undefined}
                                     style={{
                                         display: "flex", alignItems: "center", gap: 10, width: "100%", textAlign: "left",
-                                        padding: mobile ? "11px 10px" : "8px 10px", marginBottom: 2, cursor: "pointer", borderRadius: 10,
+                                        padding: mobile ? "10px 10px" : "7px 10px", marginBottom: 1, cursor: "pointer", borderRadius: 9,
                                         border: `1px solid ${active ? withAlpha(col, 0.32) : "transparent"}`,
                                         background: active ? withAlpha(col, T.isDark ? 0.16 : 0.08) : "transparent",
-                                        color: active ? T.text : T.subtext, fontSize: 13.5, lineHeight: 1.4, fontWeight: active ? 650 : 500,
+                                        color: active ? T.text : T.subtext, fontSize: 13, lineHeight: 1.4, fontWeight: active ? 600 : 500,
                                     }}
                                 >
                                     <span aria-hidden="true" style={{
@@ -717,11 +722,11 @@ function Outline({ activeId, done, onPick, T, tracks, groups, mobile }) {
                     const d = lessons.filter(l => done[l.id]).length;
                     return (
                         <section key={g.id} aria-label={g.title} style={{ marginTop: gi === 0 ? 0 : (mobile ? 10 : 6), paddingTop: gi === 0 ? 0 : (mobile ? 10 : 14), borderTop: gi === 0 ? "none" : `1px solid ${T.panelBorder}` }}>
-                            <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", padding: "2px 10px 10px", fontFamily: SANS }}>
-                                <span style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 11, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: T.muted }}>
-                                    {g.color && <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: "50%", background: g.color, boxShadow: `0 0 0 3px ${withAlpha(g.color, 0.18)}` }} />}{g.title}
+                            <div title={`${g.tracks.length} ${g.tracks.length === 1 ? (g.unit || ["company", "companies"])[0] : (g.unit || ["company", "companies"])[1]}`} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "2px 10px 8px", fontFamily: SANS }}>
+                                <span style={{ display: "inline-flex", alignItems: "center", gap: 8, minWidth: 0, fontSize: 11, fontWeight: 650, letterSpacing: "0.06em", textTransform: "uppercase", color: T.muted, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                                    {g.color && <span aria-hidden="true" style={{ flex: "0 0 auto", width: 7, height: 7, borderRadius: "50%", background: g.color, boxShadow: `0 0 0 3px ${withAlpha(g.color, 0.18)}` }} />}{g.title}
                                 </span>
-                                <span style={{ fontSize: 11, fontWeight: 600, color: T.muted, fontFamily: MONO }}>{g.tracks.length} {g.tracks.length === 1 ? (g.unit || ["company", "companies"])[0] : (g.unit || ["company", "companies"])[1]} · {d}/{lessons.length}</span>
+                                <span style={{ flex: "0 0 auto", fontSize: 11, fontWeight: 600, color: d === lessons.length && d > 0 ? T.pos : T.muted, fontFamily: MONO }}>{d}/{lessons.length}</span>
                             </div>
                             {g.tracks.map(renderTrack)}
                         </section>
@@ -757,14 +762,9 @@ function Glossary({ T, mobile }) {
     }, [items]);
 
     return (
-        <div className="lm-article" style={{ width: "100%", maxWidth: SHELL_MAX, margin: "0 auto", padding: mobile ? "20px 14px 56px" : "32px 20px 72px" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 8 }}>
-                <h2 style={{ margin: 0, fontSize: mobile ? 23 : 28, fontWeight: 700, letterSpacing: "-0.025em", lineHeight: 1.2, color: T.text }}>Glossary</h2>
-                <span style={{ fontSize: 12.5, fontWeight: 700, color: T.accent, padding: "2px 9px", borderRadius: 999, background: T.accentSoft, border: `1px solid ${withAlpha(T.accent, 0.22)}`, fontFamily: MONO }}>{items.length}</span>
-            </div>
-            <p style={{ margin: "0 0 18px", fontSize: 15, color: T.subtext, lineHeight: 1.6 }}>Short definitions of the terms used across the fundamental and technical courses.</p>
-
-            <div style={{ position: "sticky", top: 0, zIndex: 2, padding: "6px 0 14px", background: T.bg }}>
+        <div className="lm-article" style={{ width: "100%", maxWidth: SHELL_MAX, margin: "0 auto", padding: mobile ? "14px 14px 56px" : "4px 4px 64px" }}>
+            {mobile && <h2 style={{ margin: "0 0 12px", fontSize: 22, fontWeight: 650, letterSpacing: "-0.02em", color: T.text }}>Glossary</h2>}
+            <div style={{ position: "sticky", top: 0, zIndex: 2, padding: "4px 0 12px", background: T.bg }}>
                 <div style={{ position: "relative" }}>
                     <span style={{ position: "absolute", left: 14, top: "50%", transform: "translateY(-50%)", color: T.muted, display: "flex" }}><Icon name="search" size={16} /></span>
                     <input
@@ -775,24 +775,37 @@ function Glossary({ T, mobile }) {
                         placeholder="Search terms, e.g. ROCE or RSI"
                         aria-label="Search glossary"
                         style={{
-                            width: "100%", padding: "12px 14px 12px 40px", borderRadius: 14,
+                            width: "100%", height: 44, padding: "0 14px 0 40px", borderRadius: 12,
                             border: `1px solid ${T.panelBorder}`, background: T.card, boxShadow: T.shadowMd,
                             color: T.text, fontFamily: SANS, fontSize: 14.5,
                         }}
                     />
                 </div>
-                <div role="group" aria-label="Glossary scope" style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 10, flexWrap: "wrap" }}>
+                <div role="group" aria-label="Glossary scope" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                     {[["all", "All"], ["fund", "Fundamentals"], ["tech", "Technicals"], ["fno", "F&O"]].map(([id, label]) => {
                         const on = scope === id;
                         return (
                             <button key={id} type="button" className="lm-ghost" aria-pressed={on} onClick={() => setScope(id)} style={{
-                                padding: "6px 14px", borderRadius: 999, cursor: "pointer", fontSize: 13, fontWeight: on ? 700 : 600,
+                                padding: "5px 13px", borderRadius: 999, cursor: "pointer", fontSize: 12.5, fontWeight: on ? 650 : 550,
                                 border: `1px solid ${on ? withAlpha(T.accent, 0.45) : T.panelBorder}`,
                                 background: on ? T.accentSoft : T.card, color: on ? T.accent : T.subtext,
                             }}>{label}</button>
                         );
                     })}
                 </div>
+                <span style={{ marginLeft: "auto", fontSize: 12, color: T.muted, fontFamily: MONO }}>{items.length} {items.length === 1 ? "term" : "terms"}</span>
+                </div>
+                {groups.length > 1 && (
+                    <div className="lm-hscroll" style={{ marginTop: 10 }}>
+                        <div style={{ display: "flex", gap: 4, width: "max-content" }}>
+                            {groups.map(([letter]) => (
+                                <button key={letter} type="button" className="lm-ghost" onClick={() => { const n = document.getElementById(`lm-l-${letter}`); if (n) n.scrollIntoView({ behavior: "smooth", block: "start" }); }}
+                                    style={{ width: 28, height: 28, borderRadius: 8, border: `1px solid ${T.panelBorder}`, background: T.card, color: T.subtext, fontFamily: MONO, fontSize: 12, fontWeight: 600, cursor: "pointer" }}>{letter}</button>
+                            ))}
+                        </div>
+                    </div>
+                )}
             </div>
 
             {items.length === 0 && (
@@ -802,19 +815,19 @@ function Glossary({ T, mobile }) {
             )}
 
             {groups.map(([letter, list]) => (
-                <section key={letter} style={{ marginBottom: 22 }}>
+                <section key={letter} id={`lm-l-${letter}`} style={{ marginBottom: 20, scrollMarginTop: groups.length > 1 ? 150 : 110 }}>
                     <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
                         <Tile color={T.accent} size={28}><span style={{ fontFamily: MONO, fontSize: 13, fontWeight: 700 }}>{letter}</span></Tile>
                         <div style={{ flex: 1, height: 1, background: T.panelBorder }} />
                     </div>
-                    <dl style={{ margin: 0, border: `1px solid ${T.panelBorder}`, borderRadius: 14, background: T.card, boxShadow: T.shadowMd, overflow: "hidden" }}>
-                        {list.map((g, i) => (
-                            <div key={g.kind + g.term} style={{ padding: "14px 18px", borderBottom: i === list.length - 1 ? "none" : `1px solid ${T.panelBorder}` }}>
-                                <dt style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 15, fontWeight: 700, color: T.text, marginBottom: 4, letterSpacing: "-0.01em" }}>
+                    <dl style={{ margin: 0, display: "grid", gridTemplateColumns: mobile ? "1fr" : "repeat(auto-fill, minmax(360px, 1fr))", gap: 10 }}>
+                        {list.map((g) => (
+                            <div key={g.kind + g.term} style={{ padding: "12px 16px", border: `1px solid ${T.panelBorder}`, borderRadius: 12, background: T.card, boxShadow: T.shadowSm }}>
+                                <dt style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 14.5, fontWeight: 650, color: T.text, marginBottom: 4, letterSpacing: "-0.01em" }}>
                                     {g.term}
                                     {scope === "all" && <span style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase", padding: "1px 7px", borderRadius: 999, color: KIND_META[g.kind] ? KIND_META[g.kind].color : T.muted, background: KIND_META[g.kind] ? withAlpha(KIND_META[g.kind].color, 0.12) : T.pillBg, border: `1px solid ${KIND_META[g.kind] ? withAlpha(KIND_META[g.kind].color, 0.24) : T.panelBorder}` }}>{KIND_META[g.kind] ? KIND_META[g.kind].label : "Fundamental"}</span>}
                                 </dt>
-                                <dd style={{ margin: 0, fontSize: 14.5, lineHeight: 1.7, color: T.subtext }}>{g.def}</dd>
+                                <dd style={{ margin: 0, fontSize: 14, lineHeight: 1.62, color: T.subtext }}>{g.def}</dd>
                             </div>
                         ))}
                     </dl>
@@ -824,12 +837,80 @@ function Glossary({ T, mobile }) {
     );
 }
 
+/* ── Sidebar course progress ─────────────────────────────────────────────── */
+function CourseProgress({ done, total, current, T }) {
+    const pct = total ? Math.round((done / total) * 100) : 0;
+    return (
+        <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 12px 14px", margin: "0 0 10px", borderBottom: `1px solid ${T.panelBorder}` }}>
+            <ProgressRing pct={pct} size={44} stroke={4} T={T} showLabel />
+            <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ fontSize: 13.5, fontWeight: 650, color: T.text }}><span style={{ fontFamily: MONO }}>{done}</span> of <span style={{ fontFamily: MONO }}>{total}</span> lessons done</div>
+                <div style={{ fontSize: 12, color: T.muted, marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{current}</div>
+            </div>
+        </div>
+    );
+}
+
+/* ── Right rail: headings in this lesson + what's next ───────────────────── */
+function LessonRail({ heads, hasQuiz, scrollEl, next, onPick, isDone, col, T, lessonId }) {
+    const [active, setActive] = useState(null);
+    useEffect(() => {
+        const el = scrollEl.current;
+        if (!el) return undefined;
+        const ids = [...heads.map(h => h.id), ...(hasQuiz ? ["lm-quiz"] : [])];
+        const onScroll = () => {
+            const top = el.getBoundingClientRect().top + 120;
+            let cur = null;
+            ids.forEach(id => { const n = document.getElementById(id); if (n && n.getBoundingClientRect().top <= top) cur = id; });
+            setActive(cur);
+        };
+        onScroll();
+        el.addEventListener("scroll", onScroll, { passive: true });
+        return () => el.removeEventListener("scroll", onScroll);
+    }, [heads, hasQuiz, scrollEl, lessonId]);
+    const go = (id) => { const n = document.getElementById(id); if (n) n.scrollIntoView({ behavior: "smooth", block: "start" }); };
+    const items = [...heads, ...(hasQuiz ? [{ id: "lm-quiz", text: "Check yourself" }] : [])];
+    return (
+        <aside style={{ position: "sticky", top: 8, display: "flex", flexDirection: "column", gap: 12, fontFamily: SANS }}>
+            {items.length > 0 && (
+                <nav aria-label="In this lesson" style={{ border: `1px solid ${T.panelBorder}`, borderRadius: 14, background: T.card, boxShadow: T.shadowSm, padding: "12px 6px 8px" }}>
+                    <div style={{ fontSize: 11, fontWeight: 650, letterSpacing: "0.06em", textTransform: "uppercase", color: T.muted, padding: "0 12px 6px" }}>In this lesson</div>
+                    {items.map(it => {
+                        const on = active === it.id;
+                        return (
+                            <button key={it.id} type="button" className="lm-toc" onClick={() => go(it.id)} style={{
+                                display: "block", width: "100%", textAlign: "left", padding: "6px 12px", border: "none", background: "transparent", cursor: "pointer",
+                                fontSize: 12.5, lineHeight: 1.45, color: on ? T.text : T.muted, fontWeight: on ? 600 : 500,
+                                borderLeft: `2px solid ${on ? col : "transparent"}`,
+                            }}>{it.text}</button>
+                        );
+                    })}
+                </nav>
+            )}
+            {next && (
+                <button type="button" className="lm-nav" onClick={() => onPick(next.id)} style={{ textAlign: "left", border: `1px solid ${T.panelBorder}`, borderRadius: 14, background: T.card, boxShadow: T.shadowSm, padding: "12px 14px", cursor: "pointer", color: T.text }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 11, fontWeight: 650, letterSpacing: "0.06em", textTransform: "uppercase", color: T.muted, marginBottom: 6 }}>
+                        Up next <Icon name="right" size={14} />
+                    </div>
+                    <div style={{ fontSize: 13.5, fontWeight: 600, lineHeight: 1.4 }}>{next.title}</div>
+                    <div style={{ fontSize: 12, color: T.muted, marginTop: 4, fontFamily: MONO }}>{next.minutes} min</div>
+                </button>
+            )}
+            <div style={{ fontSize: 12, color: isDone ? T.posText : T.muted, padding: "0 4px", display: "flex", alignItems: "center", gap: 6 }}>
+                {isDone ? <><Icon name="check" size={13} stroke={2.6} /> You've completed this lesson</> : "Mark the lesson complete at the end."}
+            </div>
+        </aside>
+    );
+}
+
 /* ── Main module ─────────────────────────────────────────────────────────── */
 function LearnBody({ T: baseT }) {
     const catalog = useContext(CatalogCtx);
     const { LESSONS, LESSON_INDEX, COURSE_LESSONS, SECTIONS, TECH_LEVEL_OF, sectionOf, trackColor } = catalog;
     const T = useMemo(() => buildLearnTheme(baseT || {}), [baseT]);
     const mobile = useIsMobile();
+    const compact = useIsMobile(1100);
+    const wide = !useIsMobile(1279);
     const [progress, setProgress] = useState(() => loadProgress(LESSON_INDEX));
     const [initialId] = useState(() => { const last = loadProgress(LESSON_INDEX).last; const l = last != null ? LESSONS[LESSON_INDEX[last]] : null; return l ? l.id : COURSE_LESSONS[0].id; });
     const [view, setView] = useState(() => sectionOf(LESSONS[LESSON_INDEX[initialId] ?? 0].trackId)); // course | tech | cases | glossary
@@ -853,6 +934,7 @@ function LearnBody({ T: baseT }) {
     const isDone = !!progress.done[lesson.id];
     const col = trackColor(lesson.trackId);
     const body = useLessonBody(lesson.id, catalog.version);
+    const heads = useMemo(() => (body.status === "ready" ? body.data.blocks.map((b, i) => (b.t === "h" ? { id: `lm-h-${lesson.id}-${i}`, text: b.x } : null)).filter(Boolean) : []), [body.status, body.data, lesson.id]);
     const nextId = next ? next.id : null;
     useEffect(() => { if (body.status === "ready" && nextId) prefetchLessonBody(nextId, catalog.version); }, [body.status, nextId, catalog.version]);
 
@@ -926,8 +1008,8 @@ function LearnBody({ T: baseT }) {
                 onClick={() => switchView(id)}
                 aria-pressed={active}
                 style={{
-                    flex: mobile ? 1 : "0 0 auto", minHeight: mobile ? 36 : undefined, padding: mobile ? "7px 2px" : "7px 16px", border: "none", borderRadius: 9, cursor: "pointer", fontSize: mobile ? 12 : 13.5, whiteSpace: "nowrap", letterSpacing: "-0.005em",
-                    fontWeight: active ? 700 : 600, background: active ? T.card : "transparent", color: active ? T.text : T.muted,
+                    flex: "0 0 auto", minHeight: mobile ? 34 : 32, padding: mobile ? "6px 11px" : "6px 14px", border: "none", borderRadius: 8, cursor: "pointer", fontSize: mobile ? 12.5 : 13, whiteSpace: "nowrap", letterSpacing: "-0.005em",
+                    fontWeight: active ? 650 : 550, background: active ? T.card : "transparent", color: active ? T.text : T.muted,
                     boxShadow: active ? T.shadowSm : "none",
                 }}
             >{label}</button>
@@ -942,9 +1024,9 @@ function LearnBody({ T: baseT }) {
             onClick={() => target && pick(target.id)}
             style={{
                 flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 12, flexDirection: dir === "next" ? "row-reverse" : "row",
-                textAlign: dir === "next" ? "right" : "left", padding: "14px 16px", borderRadius: 14,
+                textAlign: dir === "next" ? "right" : "left", padding: "12px 14px", borderRadius: 12,
                 border: `1px solid ${T.panelBorder}`, background: T.card, color: T.text,
-                cursor: target ? "pointer" : "default", opacity: target ? 1 : 0.4, boxShadow: target ? T.shadowMd : "none",
+                cursor: target ? "pointer" : "default", opacity: target ? 1 : 0.4, boxShadow: target ? T.shadowSm : "none",
             }}
         >
             <span style={{ color: T.muted, display: "flex" }}><Icon name={dir === "next" ? "right" : "left"} size={18} /></span>
@@ -960,29 +1042,29 @@ function LearnBody({ T: baseT }) {
             <style>{buildCss(T)}</style>
 
             {/* Header */}
-            <div style={{ position: "relative", flex: "0 0 auto", background: T.surface, borderBottom: `1px solid ${T.panelBorder}`, padding: mobile ? "8px 12px" : "14px 20px" }}>
-              <div style={{ width: "100%", maxWidth: SHELL_MAX, margin: "0 auto", display: "flex", alignItems: "center", justifyContent: "space-between", gap: mobile ? 8 : 12, flexWrap: mobile ? "nowrap" : "wrap" }}>
+            <div style={{ position: "relative", flex: "0 0 auto", background: T.surface, borderBottom: `1px solid ${T.panelBorder}`, padding: mobile ? "8px 0" : "14px 28px" }}>
+              <div style={{ width: "100%", maxWidth: SHELL_MAX, margin: "0 auto", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: compact && !mobile ? "wrap" : "nowrap" }}>
                 {mobile ? (
-                    <h1 style={{ position: "absolute", width: 1, height: 1, margin: -1, padding: 0, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap", border: 0 }}>{sec.title}</h1>
+                    <h1 style={{ position: "absolute", width: 1, height: 1, margin: -1, padding: 0, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap", border: 0 }}>{view === "glossary" ? "Glossary" : sec.title}</h1>
                 ) : (
-                <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0, flex: "1 1 420px" }}>
                     <Tile color={T.accent} size={40} radius={12}><Icon name="book" size={20} /></Tile>
                     <div style={{ minWidth: 0 }}>
-                        <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700, letterSpacing: "-0.02em", color: T.text, lineHeight: 1.25 }}>{view === "glossary" ? "Glossary" : sec.title}</h1>
-                        <div style={{ fontSize: 13.5, color: T.subtext, marginTop: 2 }}>{view === "glossary" ? "Definitions across fundamentals, technical analysis and F&O." : sec.sub(list.length)}</div>
+                        <div style={{ fontFamily: MONO, fontSize: 10.5, fontWeight: 600, letterSpacing: "0.14em", textTransform: "uppercase", color: T.accent, marginBottom: 3 }}>Learn{view === "glossary" ? " · Glossary" : ` · ${section === "course" ? "Fundamentals" : section === "tech" ? "Technicals" : section === "fno" ? "F&O" : "Case studies"}`}</div>
+                        <h1 style={{ margin: 0, fontSize: 20, fontWeight: 650, letterSpacing: "-0.02em", color: T.text, lineHeight: 1.2 }}>{view === "glossary" ? "Glossary" : sec.title}</h1>
+                        <div style={{ fontSize: 13, color: T.subtext, marginTop: 3, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{view === "glossary" ? "Definitions across fundamentals, technical analysis and F&O." : sec.sub(list.length)}</div>
                     </div>
                 </div>
                 )}
-                <div style={{ display: "flex", alignItems: "center", gap: mobile ? 8 : 12, flexWrap: mobile ? "nowrap" : "wrap", flex: mobile ? 1 : "0 1 auto", minWidth: 0 }}>
-                    <div role="group" aria-label="Section" style={{ display: "inline-flex", alignItems: "center", gap: 2, padding: mobile ? 3 : 4, borderRadius: 12, background: T.pillBg, border: `1px solid ${T.panelBorder}`, flex: mobile ? 1 : "0 0 auto", minWidth: 0 }}>
-                        {segBtn("course", mobile ? "Fundamentals" : "Fundamentals")}
+                <div className={mobile ? "lm-hscroll" : undefined} style={{ flex: mobile ? "1 1 auto" : "0 0 auto", padding: mobile ? "0 12px" : 0 }}>
+                    <div role="group" aria-label="Section" style={{ display: "inline-flex", alignItems: "center", gap: 2, padding: 3, borderRadius: 11, background: T.pillBg, border: `1px solid ${T.panelBorder}` }}>
+                        {segBtn("course", "Fundamentals")}
                         {segBtn("tech", "Technicals")}
                         {segBtn("fno", "F&O")}
                         {segBtn("cases", mobile ? "Cases" : "Case studies")}
                         {segBtn("glossary", "Glossary")}
                     </div>
                 </div>
-                {!mobile && <ProgressPill done={doneCount} total={list.length} T={T} />}
               </div>
                 {view !== "glossary" && (
                     <div aria-hidden="true" style={{ position: "absolute", left: 0, right: 0, bottom: -1, height: 2, background: "transparent" }}>
@@ -1021,9 +1103,10 @@ function LearnBody({ T: baseT }) {
             )}
 
             {/* Body */}
-            <div style={{ display: "flex", flex: 1, minHeight: 0, width: "100%", maxWidth: SHELL_MAX, margin: "0 auto", gap: mobile ? 0 : 20, padding: mobile ? 0 : "20px 20px 0" }}>
+            <div style={{ display: "flex", flex: 1, minHeight: 0, width: "100%", maxWidth: SHELL_MAX, margin: "0 auto", gap: mobile ? 0 : 24, padding: mobile ? 0 : "18px 28px 0" }}>
                 {!mobile && view !== "glossary" && (
-                    <aside ref={sideRef} style={{ flex: "0 0 296px", alignSelf: "stretch", overflowY: "auto", background: T.surface, border: `1px solid ${T.panelBorder}`, borderRadius: 16, boxShadow: T.shadowMd, padding: "16px 12px 24px", marginBottom: 20, overscrollBehavior: "contain" }}>
+                    <aside ref={sideRef} style={{ flex: compact ? "0 0 268px" : "0 0 300px", alignSelf: "stretch", overflowY: "auto", background: T.surface, border: `1px solid ${T.panelBorder}`, borderRadius: 14, boxShadow: T.shadowSm, padding: "4px 8px 16px", marginBottom: 18, overscrollBehavior: "contain" }}>
+                        <CourseProgress done={doneCount} total={list.length} current={`Now: ${lesson.trackTitle}`} T={T} />
                         <Outline activeId={lesson.id} done={progress.done} onPick={pick} T={T} tracks={sec.tracks} groups={sec.groups} mobile={mobile} />
                     </aside>
                 )}
@@ -1032,25 +1115,26 @@ function LearnBody({ T: baseT }) {
                     {view === "glossary" ? (
                         <Glossary T={T} mobile={mobile} />
                     ) : (
-                        <article key={lesson.id} className="lm-article" style={{ width: "100%", padding: mobile ? "22px 16px 56px" : "8px 8px 80px" }}>
+                        <div style={{ display: wide ? "grid" : "block", gridTemplateColumns: `minmax(0, ${TEXT_MAX}px) 236px`, gap: 32, justifyContent: "start", alignItems: "start", padding: mobile ? 0 : "4px 4px 0" }}>
+                        <article key={lesson.id} className="lm-article" style={{ width: "100%", maxWidth: TEXT_MAX, padding: mobile ? "18px 16px 56px" : "6px 0 72px" }}>
                             <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
-                                <span style={{ display: "inline-flex", alignItems: "center", gap: 7, padding: "4px 11px", borderRadius: 999, fontSize: 12.5, fontWeight: 700, color: col, background: withAlpha(col, T.isDark ? 0.16 : 0.09), border: `1px solid ${withAlpha(col, 0.26)}` }}>
+                                <span style={{ display: "inline-flex", alignItems: "center", gap: 7, padding: "3px 10px", borderRadius: 999, fontSize: 12, fontWeight: 650, color: col, background: withAlpha(col, T.isDark ? 0.16 : 0.09), border: `1px solid ${withAlpha(col, 0.26)}` }}>
                                     <span style={{ width: 6, height: 6, borderRadius: "50%", background: col }} />{lesson.trackTitle}
                                 </span>
                                 {techLevel && (
-                                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "4px 11px", borderRadius: 999, fontSize: 12.5, fontWeight: 600, color: T.subtext, background: T.pillBg, border: `1px solid ${T.panelBorder}` }}>{techLevel.title}</span>
+                                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "3px 10px", borderRadius: 999, fontSize: 12, fontWeight: 550, color: T.subtext, background: T.pillBg, border: `1px solid ${T.panelBorder}` }}>{techLevel.title}</span>
                                 )}
-                                <span style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "4px 11px", borderRadius: 999, fontSize: 12.5, fontWeight: 600, color: T.subtext, background: T.pillBg, border: `1px solid ${T.panelBorder}` }}>
+                                <span style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "3px 10px", borderRadius: 999, fontSize: 12, fontWeight: 550, color: T.subtext, background: T.pillBg, border: `1px solid ${T.panelBorder}` }}>
                                     <Icon name="clock" size={13} />{lesson.minutes} min read
                                 </span>
-                                <span style={{ fontSize: 12.5, fontWeight: 700, color: T.muted, fontFamily: MONO }}>{idx + 1}/{list.length}</span>
+                                {!mobile && <span style={{ marginLeft: "auto", fontSize: 12, fontWeight: 600, color: T.muted, fontFamily: MONO }}>Lesson {idx + 1}/{list.length}</span>}
                             </div>
-                            <h2 style={{ margin: "0 0 12px", fontSize: mobile ? 26 : 34, fontWeight: 700, letterSpacing: "-0.03em", lineHeight: 1.18, color: T.text }}>{lesson.title}</h2>
-                            <p style={{ margin: "0 0 28px", paddingBottom: 26, maxWidth: TEXT_MAX, borderBottom: `1px solid ${T.panelBorder}`, fontSize: mobile ? 16 : 17, lineHeight: 1.65, color: T.subtext }}>{lesson.summary}</p>
+                            <h2 style={{ margin: "0 0 10px", fontSize: mobile ? 24 : 30, fontWeight: 650, letterSpacing: "-0.025em", lineHeight: 1.2, color: T.text }}>{lesson.title}</h2>
+                            <p style={{ margin: "0 0 24px", paddingBottom: 22, borderBottom: `1px solid ${T.panelBorder}`, fontSize: mobile ? 15.5 : 16.5, lineHeight: 1.62, color: T.subtext }}>{lesson.summary}</p>
 
                             {body.status === "ready" ? (
                                 <>
-                                    {body.data.blocks.map((b, i) => <Block key={i} b={b} T={T} mobile={mobile} />)}
+                                    {body.data.blocks.map((b, i) => <Block key={i} b={b} T={T} mobile={mobile} hid={b.t === "h" ? `lm-h-${lesson.id}-${i}` : undefined} />)}
 
                                     <Quiz key={`q-${lesson.id}`} items={body.data.quiz} T={T} />
                                 </>
@@ -1058,33 +1142,41 @@ function LearnBody({ T: baseT }) {
                                 <LessonBodyState status={body.status} notFound={body.notFound} onRetry={body.retry} T={T} />
                             )}
 
-                            <div style={{ marginTop: 32, display: "flex", justifyContent: "center" }}>
+                            <div style={{ marginTop: 28, padding: mobile ? "16px" : "18px 20px", border: `1px solid ${isDone ? withAlpha(T.pos, 0.3) : T.panelBorder}`, borderRadius: 14, background: isDone ? T.posSoft : T.card, boxShadow: T.shadowSm, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 14, flexWrap: "wrap" }}>
+                                <div style={{ minWidth: 0 }}>
+                                    <div style={{ fontSize: 14.5, fontWeight: 650, color: T.text }}>{isDone ? "Lesson complete" : "Finished reading?"}</div>
+                                    <div style={{ fontSize: 13, color: T.subtext, marginTop: 2 }}>{doneCount} of {list.length} lessons done in this course</div>
+                                </div>
                                 <button
                                     type="button"
                                     className="lm-done"
                                     onClick={toggleDone}
                                     aria-pressed={isDone}
                                     style={{
-                                        display: "inline-flex", alignItems: "center", gap: 9, padding: "12px 24px", borderRadius: 999, fontSize: 14.5, fontWeight: 700, cursor: "pointer", letterSpacing: "-0.005em",
+                                        display: "inline-flex", alignItems: "center", gap: 8, height: 40, padding: "0 20px", borderRadius: 10, fontSize: 14, fontWeight: 650, cursor: "pointer", letterSpacing: "-0.005em",
                                         border: `1px solid ${isDone ? withAlpha(T.pos, 0.45) : T.accent}`,
                                         background: isDone ? T.posSoft : T.accent,
                                         color: isDone ? T.posText : T.onAccent,
                                     }}
                                 >
                                     <Icon name="check" size={16} stroke={2.8} />
-                                    {isDone ? "Completed. Click to undo" : "Mark lesson complete"}
+                                    {isDone ? "Completed · undo" : "Mark lesson complete"}
                                 </button>
                             </div>
 
-                            <div style={{ marginTop: 24, display: "flex", gap: 12, flexDirection: mobile ? "column" : "row" }}>
+                            <div style={{ marginTop: 12, display: "flex", gap: 12, flexDirection: mobile ? "column" : "row" }}>
                                 {navBtn(prev, "prev")}
                                 {navBtn(next, "next")}
                             </div>
 
-                            <p style={{ margin: "30px 0 0", fontSize: 12.5, lineHeight: 1.65, color: T.muted, textAlign: "center" }}>
+                            <p style={{ margin: "26px 0 0", fontSize: 12, lineHeight: 1.65, color: T.muted, textAlign: "center" }}>
                                 {sec.foot}
                             </p>
                         </article>
+                        {wide && body.status === "ready" && (
+                            <LessonRail heads={heads} hasQuiz={!!(body.data.quiz && body.data.quiz.length)} scrollEl={scrollRef} next={next} onPick={pick} isDone={isDone} col={col} T={T} lessonId={lesson.id} />
+                        )}
+                        </div>
                     )}
                 </main>
             </div>
