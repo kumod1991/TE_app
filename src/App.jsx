@@ -1491,6 +1491,78 @@ a:hover { text-decoration: underline; }
   display: flex; flex-direction: column; gap: 0;
 }
 
+/* ---- Phone drawer: compact nav, pinned account card, settings view ---- */
+.top-nav-mobile-drawer { padding: 6px 0 0; }
+.top-nav-mobile-drawer .tnm-nav { flex: 1 0 auto; padding-bottom: 14px; }
+.top-nav-mobile-drawer .top-nav-mobile-section-label { font-size: 10.5px; letter-spacing: .14em; padding: 14px 22px 6px; color: rgba(160,180,215,0.55); }
+.top-nav-mobile-drawer .top-nav-mobile-sep { display: none; }
+.top-nav-mobile-drawer .top-nav-mobile-item { font-size: 14.5px; min-height: 46px; padding: 0 14px; margin: 0 12px 2px; color: rgba(222,232,250,0.88); }
+.top-nav-mobile-drawer .top-nav-mobile-item-icon { width: 30px; height: 30px; border-radius: 9px; background: rgba(255,255,255,0.05); opacity: 1; color: rgba(190,206,235,0.8); }
+.top-nav-mobile-drawer .top-nav-mobile-item.active { color: #5eead4; background: rgba(52,211,153,0.08); border-color: rgba(52,211,153,0.22); }
+.top-nav-mobile-drawer .top-nav-mobile-item.active .top-nav-mobile-item-icon { background: rgba(52,211,153,0.14); color: #34d399; }
+.top-nav-mobile-drawer .top-nav-mobile-sub { font-size: 13.5px; padding-left: 58px; min-height: 40px; margin: 0 12px 2px; color: rgba(170,188,220,0.75); }
+.top-nav-mobile-drawer .top-nav-mobile-sub.active { color: #5eead4; background: rgba(52,211,153,0.06); }
+
+.tnm-foot {
+  position: sticky; bottom: 0; z-index: 2; margin-top: auto;
+  padding: 12px 12px calc(12px + env(safe-area-inset-bottom, 0px));
+  background: linear-gradient(180deg, rgba(10,22,42,0) 0%, rgba(10,22,42,0.96) 22%, rgba(10,22,42,0.99) 100%);
+}
+.tnm-account, .tnm-profile {
+  width: 100%; display: flex; align-items: center; gap: 12px; text-align: left;
+  padding: 11px 12px; border-radius: 14px; cursor: pointer; font-family: 'IBM Plex Sans', sans-serif;
+  background: rgba(255,255,255,0.055); border: 1px solid rgba(150,180,240,0.16); color: #eef4ff;
+  transition: background .15s, border-color .15s;
+}
+.tnm-account:active { background: rgba(255,255,255,0.09); }
+.tnm-profile { cursor: default; margin: 16px 14px 0; width: auto; }
+.tnm-avatar {
+  width: 36px; height: 36px; border-radius: 50%; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
+  background: linear-gradient(135deg, #34d399, #059669); color: #03170d; font: 700 15px 'IBM Plex Sans', sans-serif;
+}
+.tnm-avatar.lg { width: 44px; height: 44px; font-size: 18px; }
+.tnm-account-txt { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 1px; }
+.tnm-account-name { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tnm-account-sub { font-size: 12px; color: rgba(170,188,220,0.72); }
+.tnm-gear { width: 34px; height: 34px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; color: rgba(210,225,250,0.85); background: rgba(255,255,255,0.06); flex-shrink: 0; }
+.tnm-guest { display: flex; gap: 10px; }
+.tnm-login {
+  flex: 1; height: 46px; border-radius: 13px; border: 0; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  background: linear-gradient(180deg, #34d399, #10b981); color: #03170d; font: 650 14.5px 'IBM Plex Sans', sans-serif;
+  box-shadow: 0 8px 20px rgba(16,185,129,0.22);
+}
+.tnm-icon-btn {
+  width: 46px; height: 46px; border-radius: 13px; flex-shrink: 0; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+  background: rgba(255,255,255,0.06); border: 1px solid rgba(150,180,240,0.18); color: rgba(220,232,250,0.9);
+}
+
+.tnm-settings { display: flex; flex-direction: column; padding: 0 0 calc(28px + env(safe-area-inset-bottom, 0px)); animation: tnmIn .18s cubic-bezier(.4,0,.2,1); }
+@keyframes tnmIn { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: none; } }
+.tnm-set-head { position: sticky; top: -6px; z-index: 2; display: flex; align-items: center; height: 52px; padding: 0 10px; background: #0a1629; border-bottom: 1px solid rgba(150,180,240,0.1); }
+.tnm-back { display: inline-flex; align-items: center; gap: 2px; height: 36px; padding: 0 10px 0 6px; border: 0; border-radius: 10px; background: transparent; color: #5eead4; font: 500 14.5px 'IBM Plex Sans', sans-serif; cursor: pointer; position: relative; z-index: 1; }
+.tnm-set-title { position: absolute; left: 0; right: 0; text-align: center; font: 650 15.5px 'IBM Plex Sans', sans-serif; color: #f1f6ff; pointer-events: none; }
+.tnm-group-label { font-size: 10.5px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: rgba(160,180,215,0.55); padding: 20px 26px 8px; }
+.tnm-card { margin: 0 14px; border-radius: 14px; overflow: hidden; background: rgba(255,255,255,0.045); border: 1px solid rgba(150,180,240,0.13); }
+.tnm-row {
+  width: 100%; display: flex; align-items: center; gap: 12px; min-height: 50px; padding: 9px 14px; border: 0; background: transparent;
+  text-align: left; cursor: pointer; color: rgba(228,236,252,0.92); font: 500 14.5px 'IBM Plex Sans', sans-serif;
+}
+.tnm-row + .tnm-row { border-top: 1px solid rgba(150,180,240,0.1); }
+.tnm-row:active { background: rgba(255,255,255,0.05); }
+.tnm-row-ico { width: 30px; height: 30px; border-radius: 9px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; background: rgba(255,255,255,0.06); color: rgba(190,206,235,0.85); }
+.tnm-row-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.tnm-row-txt small { font-size: 12px; font-weight: 400; color: rgba(160,180,215,0.65); }
+.tnm-chev { flex-shrink: 0; color: rgba(160,180,215,0.45); }
+.tnm-row.danger { color: #fb7185; }
+.tnm-row.danger .tnm-row-ico { background: rgba(244,63,94,0.12); color: #fb7185; }
+.tnm-seg { display: flex; gap: 4px; padding: 4px; }
+.tnm-seg button {
+  flex: 1; height: 42px; border: 0; border-radius: 10px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  background: transparent; color: rgba(190,206,235,0.75); font: 600 14px 'IBM Plex Sans', sans-serif; transition: background .15s, color .15s;
+}
+.tnm-seg button.on { background: rgba(255,255,255,0.1); color: #ffffff; box-shadow: inset 0 0 0 1px rgba(150,180,240,0.22), 0 2px 8px rgba(0,0,0,0.25); }
+.tnm-legal { margin-top: 22px; text-align: center; font-size: 11.5px; color: rgba(150,170,205,0.5); }
+
 /* Hide desktop breadth chart grid on mobile and swap in dedicated mobile chart stack */
 .breadth-mobile-charts { display: none; }
 @media (max-width: 768px) {
@@ -17683,15 +17755,24 @@ function ScreensConfluence({ universe, ready }) {
     return (
         <div className="scr-conf">
             <div className="scr-conf-head">
-                <span className="scr-conf-title">Strongest confluence</span>
-                <span className="scr-conf-sub">Stocks on the most bullish screens right now, out of {screens}</span>
+                <span className="scr-conf-ico" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="9" cy="12" r="6" /><circle cx="15" cy="12" r="6" /></svg>
+                </span>
+                <span className="scr-conf-ttl">
+                    <span className="scr-conf-title">Strongest confluence</span>
+                    <span className="scr-conf-sub">Stocks showing up on the most bullish screens, out of {screens}</span>
+                </span>
                 <button type="button" className="scr-conf-copy" onClick={copy}>{copied ? "Copied" : "Copy tickers"}</button>
             </div>
             <div className="scr-conf-grid">
-                {ranked.map(t => (
+                {ranked.map((t, i) => (
                     <div className="scr-conf-row" key={t}>
+                        <span className="scr-conf-rank">{String(i + 1).padStart(2, "0")}</span>
                         <span className="scr-conf-tk">{t}</span>
-                        <span className="scr-conf-n">{byTicker[t].length} screens</span>
+                        <span className="scr-conf-meter">
+                            <b><i style={{ width: `${Math.round(100 * byTicker[t].length / Math.max(1, screens))}%` }} /></b>
+                            <span className="scr-conf-n">{byTicker[t].length}</span>
+                        </span>
                         <span className="scr-conf-names">{byTicker[t].slice(0, 3).join(", ")}{byTicker[t].length > 3 ? `, +${byTicker[t].length - 3}` : ""}</span>
                     </div>
                 ))}
@@ -18825,6 +18906,31 @@ function ScreensModule({ T: themeTokens, onTechnoFundaScan }) {
     // Base, moved out of Pullbacks).
     const tightBasesCount = dLeadershipTightBase.length + dVolatilityContraction.length + dTightNearBreakout.length + dWeeklyTightBase.length + dHighTightFlag.length;
 
+    // Page-level summary for the hero tiles (bullish vs bearish screens, unique tickers).
+    const scrBullArrs = [dRsRating, dRsImproving, dPowerTrend, dStage2Early, dAdxDi, dRsiMomentum, dVolumeMomentum,
+        dVolBreakout, d52wBreakout, dPivotBreakout, dFreshBreakout, dFreshBreakoutWeekly, dMultiyearBreakout, dMultiyearHighSoon, dWeeklyBreakoutSoon,
+        dFreshGapBreakoutWeekly, dPostGapTightBaseWeekly, dPostGapConsolidationWeekly, dPostGapExtendedWeekly,
+        dPb50dma, dPbPivotRetest, dPbShallow, dPbWeekly, dPbVolDryup, dMultiyearPullback,
+        dLeadershipTightBase, dVolatilityContraction, dTightNearBreakout, dWeeklyTightBase, dHighTightFlag,
+        dMinervini, dWeinsteinTier1, dWeinsteinTier2, dTrendTemplate7of8];
+    const scrBearArrs = [dStage4Downtrend, dFreshBreakdown, dBearishTightBase];
+    const scrUniq = arrs => {
+        const set = new Set();
+        arrs.forEach(a => (a || []).forEach(r => { const t = String((r && r.ticker) || "").replace(/\.(NS|BO)$/i, ""); if (t) set.add(t); }));
+        return set.size;
+    };
+    const scrHero = {
+        total: scrBullArrs.length + scrBearArrs.length + PATTERN_FILTER_TABS.length,
+        scanned: scrBullArrs.length + scrBearArrs.length,
+        live: scrBullArrs.concat(scrBearArrs).filter(a => a && a.length).length,
+        bull: scrUniq(scrBullArrs),
+        bear: scrUniq(scrBearArrs),
+        any: scrUniq(scrBullArrs.concat(scrBearArrs)),
+        busiest: [["Market Leaders", marketLeadersCount], ["Momentum", momentumScreensCount], ["Breakouts", breakoutsCount],
+            ["Gap Screens", gapScreensCount], ["Pullbacks", pullbacksCount], ["Tight Bases", tightBasesCount], ["Legend Screens", legendScreensCount]]
+            .sort((a, b) => b[1] - a[1])[0],
+    };
+
     //  Pill navigation: consume window.__wl_openScreen set by WatchlistDashboard 
     // Effect 1: on mount, read the global and store in state
     useEffect(() => {
@@ -18907,7 +19013,7 @@ function ScreensModule({ T: themeTokens, onTechnoFundaScan }) {
             raf = requestAnimationFrame(() => {
                 const blocks = root.querySelectorAll(".scr-cat-block");
                 if (!blocks.length) return;
-                const line = root.getBoundingClientRect().top + 130;
+                const line = root.getBoundingClientRect().top + 170;
                 let cur = blocks[0].dataset.cat;
                 blocks.forEach(b => { if (b.getBoundingClientRect().top <= line) cur = b.dataset.cat; });
                 setScrActiveCat(p => (p === cur ? p : cur));
@@ -19120,6 +19226,136 @@ function ScreensModule({ T: themeTokens, onTechnoFundaScan }) {
     @media (max-width:420px) {
       .scr-card-grid { grid-template-columns:1fr; }
     }
+
+    /* ===== Premium layer ===== */
+    .scr-root { width:100%; min-width:0; max-width:100vw; overflow-x:clip; }
+    .scr-page-shell { width:min(100%, 1440px); padding:26px 28px 64px; gap:0; box-sizing:border-box; }
+    .scr-hero { display:grid; grid-template-columns:minmax(0, 1fr) auto; gap:28px; align-items:end; padding:4px 0 22px; }
+    .scr-eyebrow { display:inline-flex; align-items:center; gap:8px; font-family:${mono}; font-size:11px; font-weight:600; letter-spacing:.12em; text-transform:uppercase; color:${ACCENT}; }
+    .scr-eyebrow-dot { width:6px; height:6px; border-radius:50%; background:${ACCENT}; box-shadow:0 0 0 3px color-mix(in srgb, ${ACCENT} 22%, transparent); }
+    .scr-h1 { margin:10px 0 0; font-family:${sans}; font-size:30px; line-height:1.15; font-weight:700; letter-spacing:-0.025em; color:${D.text}; }
+    .scr-lede { margin:8px 0 0; max-width:620px; font-size:14px; line-height:1.6; color:${D.subtext}; }
+    .scr-lede b { color:${D.text}; font-weight:600; }
+    .scr-kpis { display:grid; grid-template-columns:repeat(4, minmax(150px, 1fr)); gap:10px; }
+    .scr-kpi {
+      position:relative; min-width:0; padding:13px 15px 12px; border-radius:12px; border:1px solid ${D.panelBorder};
+      background:${D.panelBg}; box-shadow:${D.shadowMd}; display:flex; flex-direction:column; gap:3px;
+    }
+    .scr-kpi-l { font-size:11px; font-weight:600; color:${D.muted || D.subtext}; letter-spacing:.02em; white-space:nowrap; }
+    .scr-kpi-v { font-family:${mono}; font-size:21px; font-weight:600; letter-spacing:-0.02em; color:${D.text}; font-variant-numeric:tabular-nums; line-height:1.25; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .scr-kpi-v small { font-size:12px; font-weight:500; color:${D.muted || D.subtext}; margin-left:3px; letter-spacing:0; }
+    .scr-kpi-v.txt { font-family:${sans}; font-size:16px; letter-spacing:-0.01em; padding:3px 0 2px; }
+    .scr-kpi-s { font-size:11px; color:${D.subtext}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .scr-kpi-bar { display:flex; height:4px; border-radius:99px; overflow:hidden; margin-top:5px; background:${D.pillBg}; }
+    .scr-kpi-bar i { display:block; height:100%; }
+    .scr-kpi .scr-shim { height:20px; width:70%; border-radius:6px; margin:3px 0; background:${D.pillBg};
+      background-image:linear-gradient(90deg, transparent 25%, ${isDark ? "rgba(255,255,255,.07)" : "rgba(0,0,0,.05)"} 50%, transparent 75%);
+      background-size:400px 100%; animation:scr-shimmer 1.4s ease infinite; }
+
+    .scr-toolbar-wrap { position:sticky; top:0; z-index:20; padding:10px 0 12px; margin-bottom:12px; background:${T.bg}; }
+    .scr-toolbar {
+      border:1px solid ${D.panelBorder}; border-radius:14px; background:${D.panelBg}; box-shadow:${D.shadowMd};
+      display:flex; flex-direction:column; min-width:0;
+    }
+    .scr-tb-row { display:flex; align-items:center; gap:12px; padding:10px 12px; min-width:0; }
+    .scr-seg { display:flex; align-items:center; gap:2px; padding:3px; border:1px solid ${D.panelBorder}; border-radius:10px; background:${D.pillBg}; flex-shrink:0; }
+    .scr-seg button {
+      height:28px; padding:0 14px; border:none; border-radius:7px; background:transparent; color:${D.muted || D.subtext};
+      font-family:${sans}; font-size:12px; font-weight:600; cursor:pointer; white-space:nowrap; transition:background .12s, color .12s, box-shadow .12s;
+    }
+    .scr-seg button:hover { color:${D.text}; }
+    .scr-seg button.on { background:${D.panelBg}; color:${D.text}; box-shadow:0 1px 2px rgba(0,0,0,.14), 0 0 0 1px ${D.panelBorder}; }
+    .scr-tb-meta { font-family:${mono}; font-size:11px; color:${D.muted || D.subtext}; white-space:nowrap; }
+    .scr-ctrl-tools { padding:0; }
+    .scr-search { height:34px; width:260px; border-radius:10px; font-size:13px; }
+    .scr-search-kbd {
+      position:absolute; right:8px; top:50%; transform:translateY(-50%); pointer-events:none;
+      font-family:${mono}; font-size:11px; line-height:1; padding:3px 6px; border-radius:5px;
+      border:1px solid ${D.panelBorder}; color:${D.muted || D.subtext}; background:${D.panelBg};
+    }
+    .scr-view button { height:28px; }
+    .scr-rail { width:auto; margin:0; padding:8px 12px; border-top:1px solid ${D.panelBorder}; gap:6px; }
+    .scr-rail-chip { display:inline-flex; align-items:center; gap:7px; height:28px; padding:0 12px; border:1px solid ${D.panelBorder}; background:transparent; }
+    .scr-rail-chip i { width:7px; height:7px; border-radius:50%; flex-shrink:0; background:var(--c); opacity:.85; }
+    .scr-rail-chip:hover { background:${D.pillBg}; }
+    .scr-rail-chip.on { background:color-mix(in srgb, var(--c) 12%, ${D.panelBg}); border-color:color-mix(in srgb, var(--c) 45%, transparent); color:${D.text}; }
+
+    .scr-sections { gap:40px; }
+    .scr-cat-block { gap:16px; scroll-margin-top:150px; }
+    .scr-cat-head { gap:5px; }
+    .scr-cat-mark { width:10px; height:10px; border-radius:3px; flex-shrink:0; box-shadow:0 0 0 3px color-mix(in srgb, var(--c) 18%, transparent); background:var(--c); }
+    .scr-cat-title { font-size:18px; font-weight:650; letter-spacing:-0.015em; }
+    .scr-cat-meta { font-weight:600; padding:2px 8px; border-radius:999px; color:var(--c); background:color-mix(in srgb, var(--c) 11%, transparent); }
+    .scr-cat-desc { font-size:13px; color:${D.subtext}; line-height:1.5; padding-left:20px; }
+
+    .scr-screen-card { border-radius:14px; padding:18px 18px 15px; gap:11px; min-height:184px; transition:box-shadow .18s ease, border-color .18s ease, transform .18s ease, opacity .15s ease; }
+    .scr-screen-card::before { left:0; right:0; top:0; width:auto; height:3px; border-radius:14px 14px 0 0; opacity:.9;
+      background:linear-gradient(90deg, var(--scr-accent), color-mix(in srgb, var(--scr-accent) 0%, transparent) 70%); }
+    .scr-screen-card:hover { transform:translateY(-2px); border-color:color-mix(in srgb, var(--scr-accent) 40%, ${D.panelBorder}); }
+    .scr-card-title { font-size:14px; letter-spacing:-0.01em; }
+    .scr-card-sub { font-size:12.5px; line-height:1.55; }
+    .scr-top-row span:not(.scr-top-more) { padding:2px 6px; border-radius:5px; background:${D.pillBg}; color:${D.text}; font-weight:500; }
+    .scr-top-row { gap:5px; }
+    .scr-card-footer { align-items:center; padding-top:12px; }
+    .scr-avg-pill { display:inline-flex; align-items:center; height:22px; padding:0 8px; border-radius:7px; background:color-mix(in srgb, currentColor 11%, transparent); }
+    .scr-list { border-radius:14px; overflow:hidden; }
+    .scr-list-head { height:36px; text-transform:uppercase; letter-spacing:.06em; font-weight:600; font-size:10.5px; background:${D.pillBg}; }
+    .scr-row:last-child { border-radius:0; }
+
+    .scr-conf { border-radius:14px; padding:18px 20px 8px; margin-bottom:6px; }
+    .scr-conf-ico { width:30px; height:30px; border-radius:9px; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; align-self:center;
+      color:${ACCENT}; background:color-mix(in srgb, ${ACCENT} 12%, transparent); }
+    .scr-conf-head { align-items:center; gap:12px; margin-bottom:12px; flex-wrap:nowrap; }
+    .scr-conf-ttl + .scr-conf-copy { margin-left:auto; }
+    .scr-conf-ttl { display:flex; flex-direction:column; gap:2px; min-width:0; flex:1 1 220px; }
+    .scr-conf-title { font-size:16px; }
+    .scr-conf-row { grid-template-columns:22px 108px 112px minmax(0, 1fr); gap:12px; padding:10px 0; }
+    .scr-conf-rank { font-family:${mono}; font-size:11px; color:${D.muted || D.subtext}; }
+    .scr-conf-meter { display:flex; align-items:center; gap:8px; }
+    .scr-conf-meter b { flex:1; height:4px; border-radius:99px; background:${D.pillBg}; overflow:hidden; }
+    .scr-conf-meter b i { display:block; height:100%; border-radius:99px; background:${ACCENT}; }
+
+    @media (max-width:1240px) {
+      .scr-hero { grid-template-columns:1fr; align-items:start; gap:18px; }
+      .scr-kpis { grid-template-columns:repeat(4, minmax(0, 1fr)); }
+    }
+    @media (max-width:1100px) { .scr-tb-meta { display:none; } .scr-conf-grid { grid-template-columns:1fr; } }
+    @media (max-width:760px) {
+      .scr-page-shell { padding:18px 14px 48px; }
+      .scr-hero { padding-bottom:14px; gap:16px; }
+      .scr-h1 { font-size:24px; margin-top:8px; }
+      .scr-lede { font-size:13px; }
+      .scr-kpis { grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; }
+      .scr-kpi { padding:11px 12px 10px; border-radius:11px; }
+      .scr-kpi-v { font-size:18px; }
+      .scr-kpi-v.txt { font-size:14px; }
+      .scr-toolbar-wrap { padding:8px 0 10px; margin-bottom:8px; }
+      .scr-toolbar { border-radius:12px; }
+      .scr-tb-row { flex-wrap:wrap; gap:8px; padding:8px; }
+      .scr-seg { flex:1; min-width:0; }
+      .scr-seg button { flex:1; padding:0 6px; height:28px; }
+      .scr-ctrl-tools { width:100%; gap:8px; }
+      .scr-search { height:34px; }
+      .scr-search-kbd { display:none; }
+      .scr-rail { padding:7px 8px; contain:inline-size; }
+      .scr-rail-chip { height:28px; padding:0 10px; }
+      .scr-sections { gap:30px; }
+      .scr-cat-block { scroll-margin-top:178px; gap:12px; }
+      .scr-cat-title { font-size:16px; }
+      .scr-cat-desc { padding-left:0; font-size:12px; }
+      .scr-screen-card { min-height:0; padding:15px 14px 12px; border-radius:12px; }
+      .scr-screen-card:hover { transform:none; }
+      .scr-conf { padding:14px 14px 6px; }
+      .scr-conf-head { flex-wrap:wrap; }
+      .scr-conf-copy { margin-left:42px; }
+      .scr-conf-sub { font-size:11.5px; }
+      .scr-conf-row { grid-template-columns:18px minmax(0, 1fr) 96px; }
+      .scr-conf-names { display:none; }
+      .scr-conf-row:nth-child(n+6) { display:none; }
+    }
+    @media (max-width:600px) {
+      .scr-cat-block { scroll-margin-top:178px; }
+    }
   `;
 
     // Quick stats helper  every card reports the same two numbers: how many
@@ -19327,14 +19563,14 @@ function ScreensModule({ T: themeTokens, onTechnoFundaScan }) {
                 ) : stats ? (
                     <div className="scr-card-footer">
                         <div>
-                            <div className="scr-stat-num" style={{ fontSize: 16, color: T.text }}>
+                            <div className="scr-stat-num" style={{ fontSize: 20, lineHeight: 1.2, color: T.text }}>
                                 {fmtCompact(stats.count)}
                                 {newCount > 0 && <span className="scr-new" title={newTitle}>+{fmtCompact(newCount)} new</span>}
                             </div>
                             <div className="scr-stat-label">stocks</div>
                         </div>
                         <div style={{ marginLeft: "auto", textAlign: "right" }}>
-                            <div className="scr-stat-num" style={{ fontSize: 13, color: avgColor }}>{avgText}</div>
+                            <div className="scr-stat-num scr-avg-pill" style={{ fontSize: 12, color: avgColor }}>{avgText}</div>
                             <div className="scr-stat-label">avg 3M return</div>
                         </div>
                     </div>
@@ -19373,13 +19609,14 @@ function ScreensModule({ T: themeTokens, onTechnoFundaScan }) {
             ? `${all.length} ${all.length === 1 ? "screen" : "screens"}`
             : `${visible.length} of ${all.length} screens`;
         return (
-            <div className="scr-cat-block" id={scrCatId(name)} data-cat={name}>
+            <div className="scr-cat-block" id={scrCatId(name)} data-cat={name} style={{ "--c": color || ACCENT }}>
                 <div className="scr-cat-head">
                     <div className="scr-cat-head-left">
+                        <span className="scr-cat-mark" aria-hidden="true" />
                         <span className="scr-cat-title">{name}</span>
                         <span className="scr-cat-meta">{meta}</span>
                     </div>
-                    <div style={{ fontSize: 13, color: T.subtext, lineHeight: 1.5 }} className="scr-cat-desc">{desc}</div>
+                    <div className="scr-cat-desc">{desc}</div>
                 </div>
                 <catColorCtx.Provider value={color || ACCENT}>
                     {scrView === "list" ? (
@@ -19937,92 +20174,121 @@ function ScreensModule({ T: themeTokens, onTechnoFundaScan }) {
     ) : null;
     const scrRailCats = (scrPinnedEls.length ? ["Pinned"] : []).concat(SCR_CATS);
 
+    const SCR_CAT_COLOR = {
+        "Pinned": ACCENT, "Market Leaders": ACCENT, "Momentum Screens": isDark ? "#f472b6" : "#db2777",
+        "Breakouts": isDark ? "#34d399" : "#059669", "Gap Screens": isDark ? "#38bdf8" : "#0284c7",
+        "Pullbacks": isDark ? "#fbbf24" : "#b45309", "Tight Bases": isDark ? "#2dd4bf" : "#0f766e",
+        "Legend Screens": isDark ? "#60a5fa" : "#2563eb", "Chart Patterns": isDark ? "#c084fc" : "#7c3aed",
+        "Bearish Screens": isDark ? "#f87171" : "#dc2626",
+    };
+    const scrUp = isDark ? "#4ade80" : "#059669";
+    const scrDown = isDark ? "#f87171" : "#dc2626";
+    const scrUniverseLabel = universe === "nifty500" ? "Nifty 500" : universe === "fo" ? "F&O stocks" : "all NSE stocks";
+    const scrHeroLoading = tablesLoading || universeLoading;
+    const bullShare = scrHero.bull + scrHero.bear > 0 ? (100 * scrHero.bull) / (scrHero.bull + scrHero.bear) : 50;
+    const kpiShim = <div className="scr-shim" />;
+
     return (
-        <div ref={scrRootRef} style={{
+        <div ref={scrRootRef} className="scr-root" style={{
             fontFamily: sans, background: T.bg, color: T.text,
             flex: 1, overflow: "auto", minHeight: 0, display: "flex", flexDirection: "column"
         }}>
             <style>{css}</style>
 
-            {/*  CONTROL BAR  */}
-            <div className="scr-ctrl-bar" style={{
-                flexShrink: 0, background: T.card, borderBottom: `1px solid ${T.border}`,
-                display: "flex", flexDirection: "column", position: "sticky", top: 0, zIndex: 20
-            }}>
-                <div className="scr-ctrl-bar-inner" style={{
-                    width: "min(100%, 1400px)", margin: "0 auto", padding: "0 24px",
-                    display: "flex", alignItems: "center", flexWrap: "wrap", minHeight: 44
-                }}>
-                    <div style={{
-                        display: "flex", alignItems: "center", marginRight: 20,
-                        paddingRight: 20, borderRight: `1px solid ${T.border}`, padding: "10px 20px 10px 0"
-                    }}>
-                        <span className="scr-ctrl-title" style={{ fontSize: 13, fontWeight: 600, color: T.text }}>Screens</span>
+            <div className="scr-page-shell">
+                {/*  HERO  */}
+                <header className="scr-hero">
+                    <div style={{ minWidth: 0 }}>
+                        <div className="scr-eyebrow"><span className="scr-eyebrow-dot" />TechEdge · Screens</div>
+                        <h1 className="scr-h1">Technical screens</h1>
+                        <p className="scr-lede">
+                            <b>{scrHero.total}</b> rule-based scans for leaders, breakouts, pullbacks and tight bases, refreshed after every close.
+                            Showing <b>{scrUniverseLabel}</b>.
+                        </p>
                     </div>
-                    <div className="scr-ctrl-universe" style={{
-                        display: "flex", alignItems: "center", gap: 2, padding: "4px",
-                        border: `1px solid ${D.panelBorder}`, borderRadius: 10, background: D.pillBg
-                    }}>
-                        {[{ v: "all", l: "All stocks" }, { v: "nifty500", l: "Nifty 500" }, { v: "fo", l: "F&O" }].map(opt => (
-                            <button key={opt.v} onClick={() => setUniverse(opt.v)}
-                                style={{
-                                    height: 28, padding: "0 14px", border: "none", borderRadius: 10,
-                                    background: universe === opt.v ? T.card : "transparent",
-                                    color: universe === opt.v ? T.text : T.muted,
-                                    fontWeight: universe === opt.v ? 600 : 600,
-                                    fontSize: 12, fontFamily: sans, cursor: "pointer", transition: "background .12s, color .12s, box-shadow .12s",
-                                    boxShadow: universe === opt.v ? D.shadowMd.split(",")[0] : "none"
-                                }}>
-                                {opt.l}
-                            </button>
-                        ))}
+                    <div className="scr-kpis">
+                        <div className="scr-kpi">
+                            <span className="scr-kpi-l">Active screens</span>
+                            {scrHeroLoading ? kpiShim : <span className="scr-kpi-v">{scrHero.live}<small>/ {scrHero.scanned}</small></span>}
+                            <span className="scr-kpi-s">with matches today</span>
+                        </div>
+                        <div className="scr-kpi">
+                            <span className="scr-kpi-l">Stocks flagged</span>
+                            {scrHeroLoading ? kpiShim : <span className="scr-kpi-v">{fmtCompact(scrHero.any)}</span>}
+                            <span className="scr-kpi-s">unique tickers on any screen</span>
+                        </div>
+                        <div className="scr-kpi">
+                            <span className="scr-kpi-l">Bullish share</span>
+                            {scrHeroLoading ? kpiShim : <span className="scr-kpi-v" style={{ color: bullShare >= 50 ? scrUp : scrDown }}>{Math.round(bullShare)}%</span>}
+                            <span className="scr-kpi-bar" aria-hidden="true">
+                                <i style={{ width: `${bullShare}%`, background: scrUp }} />
+                                <i style={{ width: `${100 - bullShare}%`, background: scrDown }} />
+                            </span>
+                            <span className="scr-kpi-s" style={{ marginTop: 3 }}>{fmtCompact(scrHero.bull)} bullish · {fmtCompact(scrHero.bear)} bearish</span>
+                        </div>
+                        <div className="scr-kpi">
+                            <span className="scr-kpi-l">Busiest setup</span>
+                            {scrHeroLoading ? kpiShim : <span className="scr-kpi-v txt">{scrHero.busiest && scrHero.busiest[1] > 0 ? scrHero.busiest[0] : "\u2014"}</span>}
+                            <span className="scr-kpi-s">{scrHero.busiest && scrHero.busiest[1] > 0 ? `${fmtCompact(scrHero.busiest[1])} hits across its screens` : "no matches yet"}</span>
+                        </div>
                     </div>
-                    <div className="scr-ctrl-tools">
-                        <div className="scr-search-wrap">
-                            <svg className="scr-search-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={D.muted || D.subtext} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
-                            <input ref={scrSearchRef} className="scr-search" type="text" value={scrQuery}
-                                onChange={e => setScrQuery(e.target.value)}
-                                onKeyDown={e => { if (e.key === "Escape") { setScrQuery(""); e.currentTarget.blur(); } }}
-                                placeholder="Filter screens  ( / )" aria-label="Filter screens" spellCheck={false} autoComplete="off" />
-                            {scrQuery && <button type="button" className="scr-search-clear" aria-label="Clear filter" onClick={() => { setScrQuery(""); if (scrSearchRef.current) scrSearchRef.current.focus(); }}>{"\u00d7"}</button>}
+                </header>
+
+                {/*  STICKY TOOLBAR  */}
+                <div className="scr-toolbar-wrap">
+                    <div className="scr-toolbar">
+                        <div className="scr-tb-row">
+                            <div className="scr-seg" role="group" aria-label="Stock universe">
+                                {[{ v: "all", l: "All stocks" }, { v: "nifty500", l: "Nifty 500" }, { v: "fo", l: "F&O" }].map(opt => (
+                                    <button key={opt.v} type="button" className={universe === opt.v ? "on" : ""} aria-pressed={universe === opt.v}
+                                        onClick={() => setUniverse(opt.v)}>{opt.l}</button>
+                                ))}
+                            </div>
+                            <span className="scr-tb-meta">{scrHero.total} screens · {SCR_CATS.length} groups</span>
+                            <div className="scr-ctrl-tools">
+                                <div className="scr-search-wrap">
+                                    <svg className="scr-search-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={D.muted || D.subtext} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
+                                    <input ref={scrSearchRef} className="scr-search" type="text" value={scrQuery}
+                                        onChange={e => setScrQuery(e.target.value)}
+                                        onKeyDown={e => { if (e.key === "Escape") { setScrQuery(""); e.currentTarget.blur(); } }}
+                                        placeholder="Filter screens…" aria-label="Filter screens" spellCheck={false} autoComplete="off" />
+                                    {scrQuery
+                                        ? <button type="button" className="scr-search-clear" aria-label="Clear filter" onClick={() => { setScrQuery(""); if (scrSearchRef.current) scrSearchRef.current.focus(); }}>{"\u00d7"}</button>
+                                        : <span className="scr-search-kbd" aria-hidden="true">/</span>}
+                                </div>
+                                <div className="scr-view" role="group" aria-label="View">
+                                    <button type="button" className={scrView === "grid" ? "on" : ""} aria-pressed={scrView === "grid"} aria-label="Grid view" title="Grid view" onClick={() => changeScrView("grid")}>
+                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></svg>
+                                    </button>
+                                    <button type="button" className={scrView === "list" ? "on" : ""} aria-pressed={scrView === "list"} aria-label="List view" title="List view" onClick={() => changeScrView("list")}>
+                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+                                    </button>
+                                </div>
+                            </div>
                         </div>
-                        <div className="scr-view" role="group" aria-label="View">
-                            <button type="button" className={scrView === "grid" ? "on" : ""} aria-pressed={scrView === "grid"} aria-label="Grid view" title="Grid view" onClick={() => changeScrView("grid")}>
-                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></svg>
-                            </button>
-                            <button type="button" className={scrView === "list" ? "on" : ""} aria-pressed={scrView === "list"} aria-label="List view" title="List view" onClick={() => changeScrView("list")}>
-                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
-                            </button>
-                        </div>
+                        {!scrQuery.trim() && (
+                            <div className="scr-rail" role="navigation" aria-label="Screen categories">
+                                {scrRailCats.map(n => (
+                                    <button key={n} type="button" className={`scr-rail-chip${scrActiveCat === n ? " on" : ""}`}
+                                        style={{ "--c": SCR_CAT_COLOR[n] || ACCENT }}
+                                        onClick={() => {
+                                            const el = scrRootRef.current && scrRootRef.current.querySelector("#" + scrCatId(n));
+                                            if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+                                        }}><i aria-hidden="true" />{n}</button>
+                                ))}
+                            </div>
+                        )}
                     </div>
                 </div>
-                {!scrQuery.trim() && (
-                    <div className="scr-rail" role="navigation" aria-label="Screen categories">
-                        {scrRailCats.map(n => (
-                            <button key={n} type="button" className={`scr-rail-chip${scrActiveCat === n ? " on" : ""}`}
-                                onClick={() => {
-                                    const el = scrRootRef.current && scrRootRef.current.querySelector("#" + scrCatId(n));
-                                    if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
-                                }}>{n}</button>
-                        ))}
-                    </div>
-                )}
-            </div>
 
-            {/*  BODY  */}
-            <div className="scr-body-pad" style={{ flex: 1, minHeight: 0 }}>
-                <div className="scr-page-shell">
-                    <div className="scr-main-grid">
-                        <div className="scr-sections">
-                            {!scrQuery.trim() && <ScreensConfluence universe={universe} ready={!tablesLoading} />}
-                            {scrPinnedSection}
-                            {scrSectionsEl}
-                            {scrQuery.trim() && (
-                                <div className="scr-noresult">No screens match &ldquo;{scrQuery.trim()}&rdquo;.<br />Try a setup name like breakout, pullback or tight base.</div>
-                            )}
-
-                        </div>
-                    </div>
+                {/*  BODY  */}
+                <div className="scr-sections">
+                    {!scrQuery.trim() && <ScreensConfluence universe={universe} ready={!tablesLoading} />}
+                    {scrPinnedSection}
+                    {scrSectionsEl}
+                    {scrQuery.trim() && (
+                        <div className="scr-noresult">No screens match &ldquo;{scrQuery.trim()}&rdquo;.<br />Try a setup name like breakout, pullback or tight base.</div>
+                    )}
                 </div>
             </div>
         </div>
@@ -21591,6 +21857,8 @@ export default function App() {
     const [checking, setChecking] = useState(true);
     const [railCollapsed, setRailCollapsed] = useState(true);   //  changed to true
     const [mobileExpandedNav, setMobileExpandedNav] = useState(null); // which drawer group is expanded on mobile
+    const [mobileDrawerView, setMobileDrawerView] = useState("nav");  // "nav" | "settings" inside the phone drawer
+    useEffect(() => { if (railCollapsed) setMobileDrawerView("nav"); }, [railCollapsed]);
     const [showProfileMenu, setShowProfileMenu] = useState(false);
     const [showLoginModal, setShowLoginModal] = useState(false);
     const journalPortfolioRefreshIdRef = useRef(0);
@@ -22729,7 +22997,8 @@ export default function App() {
                 </nav>
 
                 {/* Mobile full-screen nav drawer */}
-                <div className={`top-nav-mobile-drawer${!railCollapsed ? " open" : ""}`}>
+                <div className={`top-nav-mobile-drawer${!railCollapsed ? " open" : ""}${mobileDrawerView === "settings" ? " is-settings" : ""}`}>
+                    {mobileDrawerView === "nav" && (<div className="tnm-nav">
                     {isDemo && (
                         <div style={{ padding: "10px 18px" }}>
                             <div className="demo-banner" style={{ display: "inline-flex" }}>
@@ -22802,49 +23071,119 @@ export default function App() {
                                     ))}
                                 </div>
                             ))}
+                            {section.label === "My Portfolio" && (
+                                <div
+                                    className={`top-nav-mobile-item${productTab === "alerts" ? " active" : ""}`}
+                                    onClick={() => {
+                                        if (!(session || isDemo)) { setRailCollapsed(true); setShowLoginModal(true); return; }
+                                        clearTickerRoute(); setProductTab("alerts"); setRailCollapsed(true);
+                                    }}
+                                >
+                                    <span className="top-nav-mobile-item-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.73 21a2 2 0 0 1-3.46 0" /></svg></span>
+                                    Alerts
+                                </div>
+                            )}
                         </div>
                     ))}
-                    {/* Mobile footer actions */}
-                    <div className="top-nav-mobile-footer">
-                        <div className={`top-nav-mobile-item${productTab === "alerts" ? " active" : ""}`} onClick={() => { clearTickerRoute(); setProductTab("alerts"); setRailCollapsed(true); }}>
-                            <span className="top-nav-mobile-item-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.73 21a2 2 0 0 1-3.46 0" /></svg></span>
-                            Alerts
+                    </div>)}
+
+                    {mobileDrawerView === "nav" && (
+                        <div className="tnm-foot">
+                            {session || isDemo ? (
+                                <button type="button" className="tnm-account" onClick={() => setMobileDrawerView("settings")} aria-label="Account and settings">
+                                    <span className="tnm-avatar">{emailDisplay[0].toUpperCase()}</span>
+                                    <span className="tnm-account-txt">
+                                        <span className="tnm-account-name">{emailDisplay}</span>
+                                        <span className="tnm-account-sub">{isDemo ? "Demo mode · Settings" : "Account & settings"}</span>
+                                    </span>
+                                    <span className="tnm-gear" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg></span>
+                                </button>
+                            ) : (
+                                <div className="tnm-guest">
+                                    <button type="button" className="tnm-login" onClick={() => { setShowLoginModal(true); setRailCollapsed(true); }}>
+                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="8" r="4" /><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7" /></svg>
+                                        Log in or sign up
+                                    </button>
+                                    <button type="button" className="tnm-icon-btn" onClick={() => setMobileDrawerView("settings")} aria-label="Settings" title="Settings"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg></button>
+                                </div>
+                            )}
                         </div>
-                        <div className="top-nav-mobile-item" onClick={() => { toggleTheme(); setRailCollapsed(true); }}>
-                            <span className="top-nav-mobile-item-icon">{isLight ? <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" /></svg> : <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" /></svg>}</span>
-                            {isLight ? "Switch to Dark" : "Switch to Light"}
+                    )}
+
+                    {mobileDrawerView === "settings" && (
+                        <div className="tnm-settings">
+                            <div className="tnm-set-head">
+                                <button type="button" className="tnm-back" onClick={() => setMobileDrawerView("nav")} aria-label="Back to menu">
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M15 6l-6 6 6 6" /></svg>
+                                    Menu
+                                </button>
+                                <span className="tnm-set-title">Settings</span>
+                            </div>
+
+                            {(session || isDemo) && (
+                                <div className="tnm-profile">
+                                    <span className="tnm-avatar lg">{emailDisplay[0].toUpperCase()}</span>
+                                    <span className="tnm-account-txt">
+                                        <span className="tnm-account-name">{emailDisplay}</span>
+                                        <span className="tnm-account-sub">{isDemo ? "Demo account" : "Signed in"}</span>
+                                    </span>
+                                </div>
+                            )}
+
+                            <div className="tnm-group-label">Appearance</div>
+                            <div className="tnm-card">
+                                <div className="tnm-seg" role="radiogroup" aria-label="Theme">
+                                    <button type="button" role="radio" aria-checked={isLight} className={isLight ? "on" : ""} onClick={() => { if (!isLight) toggleTheme(); }}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" /></svg>Light</button>
+                                    <button type="button" role="radio" aria-checked={!isLight} className={!isLight ? "on" : ""} onClick={() => { if (isLight) toggleTheme(); }}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" /></svg>Dark</button>
+                                </div>
+                            </div>
+
+                            {(session || isDemo) && (<>
+                                <div className="tnm-group-label">Notifications</div>
+                                <div className="tnm-card">
+                                    <button type="button" className="tnm-row" onClick={() => { clearTickerRoute(); setProductTab("alerts"); setRailCollapsed(true); }}>
+                                        <span className="tnm-row-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.73 21a2 2 0 0 1-3.46 0" /></svg></span>
+                                        <span className="tnm-row-txt">Alerts & push notifications<small>Manage alerts and phone notifications</small></span>
+                                        <svg className="tnm-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 6l6 6-6 6" /></svg>
+                                    </button>
+                                </div>
+                            </>)}
+
+                            <div className="tnm-group-label">About</div>
+                            <div className="tnm-card">
+                                {[["about", "About TradeEdge"], ["disclaimer", "Disclaimer"], ["privacy", "Privacy policy"], ["terms", "Terms of use"], ["contact", "Contact us"]].map(([id, label]) => (
+                                    <button key={id} type="button" className="tnm-row" onClick={() => { openLegal(id); setRailCollapsed(true); }}>
+                                        <span className="tnm-row-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6" /></svg></span>
+                                        <span className="tnm-row-txt">{label}</span>
+                                        <svg className="tnm-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 6l6 6-6 6" /></svg>
+                                    </button>
+                                ))}
+                            </div>
+
+                            {(session || isDemo) ? (<>
+                                <div className="tnm-group-label">Account</div>
+                                <div className="tnm-card">
+                                    <button type="button" className="tnm-row" onClick={() => { handleLogout(); setRailCollapsed(true); }}>
+                                        <span className="tnm-row-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><polyline points="16 17 21 12 16 7" /><line x1="21" y1="12" x2="9" y2="12" /></svg></span>
+                                        <span className="tnm-row-txt">Sign out</span>
+                                    </button>
+                                    {session && !isDemo && (
+                                        <button type="button" className="tnm-row danger" onClick={() => { openDeleteAccount(); setRailCollapsed(true); }}>
+                                            <span className="tnm-row-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" /></svg></span>
+                                            <span className="tnm-row-txt">Delete account<small>Permanently removes your account and data</small></span>
+                                            <svg className="tnm-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 6l6 6-6 6" /></svg>
+                                        </button>
+                                    )}
+                                </div>
+                            </>) : (
+                                <button type="button" className="tnm-login" style={{ margin: "18px 14px 0" }} onClick={() => { setShowLoginModal(true); setRailCollapsed(true); }}>
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="8" r="4" /><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7" /></svg>
+                                    Log in or sign up
+                                </button>
+                            )}
+                            <div className="tnm-legal">{"\u00A9"} {new Date().getFullYear()} TradeEdge · Not SEBI registered</div>
                         </div>
-                        {session && !isDemo && (
-                            <div className="top-nav-mobile-item" onClick={() => { openDeleteAccount(); setRailCollapsed(true); }}>
-                                <span className="top-nav-mobile-item-icon">
-                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" /></svg>
-                                </span>
-                                Delete Account
-                            </div>
-                        )}
-                        {session || isDemo ? (
-                            <div className="top-nav-mobile-item" style={{ color: T.red }} onClick={() => { handleLogout(); setRailCollapsed(true); }}>
-                                <span className="top-nav-mobile-item-icon">
-                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><polyline points="16 17 21 12 16 7" /><line x1="21" y1="12" x2="9" y2="12" /></svg>
-                                </span>
-                                Sign Out
-                            </div>
-                        ) : (
-                            <div
-                                className="top-nav-mobile-item"
-                                style={{ color: T.green, fontWeight: 600 }}
-                                onClick={() => { setShowLoginModal(true); setRailCollapsed(true); }}
-                            >
-                                <span className="top-nav-mobile-item-icon">
-                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                        <circle cx="12" cy="8" r="4" />
-                                        <path d="M4 20c0-4 3.6-7 8-7s8 3 8 7" />
-                                    </svg>
-                                </span>
-                                Login
-                            </div>
-                        )}
-                    </div>
+                    )}
                 </div>
 
                 {/* 
