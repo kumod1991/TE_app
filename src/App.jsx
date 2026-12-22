@@ -1,6 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, Fragment, createContext, useContext, Component, memo, lazy, Suspense, Children, cloneElement } from "react";
 import { createPortal } from "react-dom";
-import ForumModule from "./ForumModule";
+const ForumModule = lazy(() => import("./ForumModule"));
 import FuturesJournal, { useFutData, FutDashboardSection, FutPortfolio, SegmentedTabs, FutTaxTable, calcFutFYRows } from "./FuturesJournal";
 const LearnModule = lazy(() => import("./LearnModule"));
 const SectorRotationModule = lazy(() => import("./SectorRotationModule"));
@@ -8,19 +8,39 @@ const SectorRotationModule = lazy(() => import("./SectorRotationModule"));
 const warmSectorRotation = () => import("./SectorRotationModule").then(m => m.prefetchSectorRotation?.()).catch(() => { });
 const IndustryRotationModule = lazy(() => import("./IndustryRotationModule"));
 const warmIndustryRotation = () => import("./IndustryRotationModule").then(m => m.prefetchIndustryRotation?.()).catch(() => { });
-import WatchlistDashboard from "./WatchlistDashboard";
+const WatchlistDashboard = lazy(() => import("./WatchlistDashboard"));
 import AlertsPage, { AlertsBell, AlertDialogHost, openAlertDialog } from "./AlertsModule";
-import FiiDiiModule, { prefetchFiiDiiData } from "./FiiDiiModule";
-import OwnershipScansModule, { prefetchOwnershipData } from "./OwnershipScansModule";
-import AnnouncementsModule from "./AnnouncementsModule";
-import DeleteAccountPage from "./DeleteAccountPage";
+const PortfolioHealth = lazy(() => import("./PortfolioHealthModule"));
+const CompareModule = lazy(() => import("./CompareModule"));
+const FiiDiiModule = lazy(() => import("./FiiDiiModule"));
+const prefetchFiiDiiData = () => import("./FiiDiiModule").then(m => m.prefetchFiiDiiData?.()).catch(() => { });
+const OwnershipScansModule = lazy(() => import("./OwnershipScansModule"));
+const prefetchOwnershipData = () => import("./OwnershipScansModule").then(m => m.prefetchOwnershipData?.()).catch(() => { });
+const AnnouncementsModule = lazy(() => import("./AnnouncementsModule"));
+const DeleteAccountPage = lazy(() => import("./DeleteAccountPage"));
 import StockDashboard, { warmStockDashboardCaches, buildDashboardTheme, withAlpha, OpenTickerContext, canHoverPointer, openTickerFromEvent } from "./StockDashboard";
-import PremiumTickerDashboard from "./PremiumTickerDashboard";
-import ScreenerPro, { prefetchScreenerPro } from "./ScreenerPro";
-import MarketBreadthView from "./MarketBreadthView";
+const PremiumTickerDashboard = lazy(() => import("./PremiumTickerDashboard"));
+const ScreenerPro = lazy(() => import("./ScreenerPro"));
+const prefetchScreenerPro = () => import("./ScreenerPro").then(m => m.prefetchScreenerPro?.()).catch(() => { });
+const MarketBreadthView = lazy(() => import("./MarketBreadthView"));
+const CommandPalette = lazy(() => import("./CommandPalette"));
+// TechEdge › Screens names offered by the command palette (it opens Screens filtered to the one picked).
+const PALETTE_SCREENS = ["52W High Breakout", "ADX/DI Momentum", "Bearish Tight Base", "Fresh Breakdown", "Fresh Breakout", "Fresh Breakout (Weekly)", "Fresh Gap Breakout (Weekly)", "High Tight Flag", "Multiyear High + Pullback", "Multiyear High Breakout", "Multiyear High Soon", "Pivot Breakout", "Pivot Retest", "Post Breakout Consolidation (Weekly)", "Post Breakout Extended (Weekly)", "Post Breakout Tight Base (Weekly)", "Power Trend", "Pullback to 50 DMA", "RS Improving", "RS Rating Leaders", "RSI Momentum", "Shallow Pullback", "Stage 2 Early", "Stage 4 Downtrend", "Strict Tight Base", "Tight Near Breakout", "Trend Template — 7 of 8", "Trend Template — All 8 Criteria", "Volatility Contraction", "Volume Breakout", "Volume Dry-up Pullback", "Volume Momentum", "Weekly Breakout Soon", "Weekly Pullback", "Weekly Tight Base", "Weinstein Tier-I", "Weinstein Tier-II", "Chart Patterns"];
+// After the first screen is up, quietly download the pages people open most, so switching feels instant.
+if (typeof window !== "undefined") {
+    const warm = () => ["./PremiumTickerDashboard", "./ScreenerPro", "./WatchlistDashboard"].forEach((m, i) => setTimeout(() => {
+        if (m === "./PremiumTickerDashboard") import("./PremiumTickerDashboard").catch(() => { });
+        else if (m === "./ScreenerPro") import("./ScreenerPro").catch(() => { });
+        else import("./WatchlistDashboard").catch(() => { });
+    }, i * 1500));
+    const start = () => (window.requestIdleCallback ? window.requestIdleCallback(warm, { timeout: 6000 }) : setTimeout(warm, 3000));
+    if (document.readyState === "complete") setTimeout(start, 2500); else window.addEventListener("load", () => setTimeout(start, 2500), { once: true });
+}
 import { fetchWeeklyOHLCFromDB, MiniCandleChart, ChartPreviewPopover, prefetchWeeklyCharts } from "./ChartPreviewPopover";
 import { QuoteContext } from "./QuoteContext";
 import { Capacitor } from "@capacitor/core";
+import { initTelemetry, trackPage, trackAction, trackError, setTelemetryToken } from "./telemetry";
+import { isNativeApp, listenNativePush, refreshNativePush, storedToken as nativePushToken, disableNativePush } from "./nativePush";
 import { Browser } from "@capacitor/browser";
 import { App as CapApp } from "@capacitor/app";
 // import { Preferences } from "@capacitor/preferences";
@@ -154,6 +174,7 @@ const SUB_ROUTE_SEO = {
     financial: {
         search: { title: "Stock Research", description: "Search Indian listed companies and review financial statements, ratios, charts, ownership, and announcements." },
         screener: { title: "Indian Stock Screener", description: "Filter Indian equities with quality, valuation, growth, ownership, and market data factors." },
+        compare: { title: "Compare Stocks", description: "Compare up to four Indian stocks side by side: price performance, valuation, returns, growth, balance sheet, shareholding trend and RS rating." },
         fiidii: { title: "FII DII Flow Tracker", description: "Track FII and DII cash, index futures, stock futures, and institutional participation trends." },
         ownership: { title: "Ownership Scans", description: "Review promoter, FII, DII, public shareholder, and pledge changes across Indian companies." },
         announcements: { title: "Company Announcements", description: "Follow exchange filings, corporate announcements, presentations, and disclosure events." },
@@ -166,6 +187,7 @@ const SUB_ROUTE_SEO = {
     },
     tradevault: {
         dashboard: { title: "Trading Dashboard", description: "Review realized and unrealized P&L, active exposure, portfolio health, and recent trading activity." },
+        health: { title: "Portfolio Health Check", description: "Check sector concentration, lagging industries, 200-DMA breaks, weighted P/E, ROE and beta of your holdings against the Nifty 500." },
         trades: { title: "Trade Journal", description: "Log entries, exits, quantities, prices, and notes to understand trading behavior over time." },
         "fut-trades": { title: "Futures Trade Journal", description: "Log long and short NSE futures trades with lots, expiry, entry and exit, and track open futures positions against end-of-day bhavcopy prices." },
         analytics: { title: "Trading Analytics", description: "Analyze win rate, expectancy, drawdowns, best trades, worst trades, and execution quality." },
@@ -182,9 +204,9 @@ const SUB_ROUTE_SEO = {
         contact: { title: "Contact TradeEdge", description: "Contact TradeEdge for support, feedback, suggestions, and platform queries." },
     },
 };
-const FINANCIAL_ROUTE_SEGMENTS = new Set(["search", "screener", "fiidii", "ownership", "announcements"]);
+const FINANCIAL_ROUTE_SEGMENTS = new Set(["search", "screener", "compare", "fiidii", "ownership", "announcements"]);
 const TECHNICAL_ROUTE_SEGMENTS = new Set(["breadth", "screens", "rotation", "industries"]);
-const JOURNAL_ROUTE_SEGMENTS = new Set(["dashboard", "trades", "fut-trades", "analytics", "capital-gains", "funds", "dividends"]);
+const JOURNAL_ROUTE_SEGMENTS = new Set(["dashboard", "health", "trades", "fut-trades", "analytics", "capital-gains", "funds", "dividends"]);
 const LEGAL_ROUTE_SEGMENTS = new Set(["about", "disclaimer", "privacy", "terms", "contact"]);
 const BreadthDataContext = createContext({ industryMap: {}, tablesLoading: true });
 const useBreadthData = () => useContext(BreadthDataContext);
@@ -1503,6 +1525,12 @@ a:hover { text-decoration: underline; }
 .top-nav-mobile-drawer .top-nav-mobile-sub { font-size: 13.5px; padding-left: 58px; min-height: 40px; margin: 0 12px 2px; color: rgba(170,188,220,0.75); }
 .top-nav-mobile-drawer .top-nav-mobile-sub.active { color: #5eead4; background: rgba(52,211,153,0.06); }
 
+.tnm-quick {
+  display: flex; align-items: center; gap: 10px; width: calc(100% - 24px); margin: 8px 12px 4px; height: 44px; padding: 0 14px;
+  border-radius: 12px; border: 1px solid rgba(150,180,240,0.18); background: rgba(255,255,255,0.05); color: rgba(200,215,240,0.75);
+  font: 400 14px 'IBM Plex Sans', sans-serif; text-align: left; cursor: pointer;
+}
+.tnm-quick:active { background: rgba(255,255,255,0.09); }
 .tnm-foot {
   position: sticky; bottom: 0; z-index: 2; margin-top: auto;
   padding: 12px 12px calc(12px + env(safe-area-inset-bottom, 0px));
@@ -4481,6 +4509,20 @@ function HeroMobileCarousel({ cards, T }) {
 // Journal page header — shared by every Journal tab (and FuturesJournal via its Hero prop).
 // Same props as before. The "aside" becomes a featured KPI tile; on phones the KPI row
 // becomes a swipeable strip (using `mobileMetrics` when a page provides it).
+// Shown for a moment while a page's code downloads (first visit to that page only).
+function PageLoading({ T }) {
+    return (
+        <div style={{ flex: 1, minHeight: 0, display: "flex", alignItems: "center", justifyContent: "center", background: T.bg }} aria-busy="true" aria-label="Loading">
+            <div style={{ display: "flex", gap: 6 }}>
+                {[0, 1, 2].map(i => (
+                    <span key={i} style={{ width: 7, height: 7, borderRadius: "50%", background: T.accent, opacity: 0.35, animation: `te-pl 1s ${i * 0.15}s ease-in-out infinite` }} />
+                ))}
+            </div>
+            <style>{`@keyframes te-pl { 0%,100% { opacity:.25; transform:translateY(0) } 50% { opacity:.9; transform:translateY(-3px) } }`}</style>
+        </div>
+    );
+}
+
 function JournalHero({ T, kicker, title, subtitle, metrics = [], mobileMetrics = null, actions = null, asideTitle = "", asideValue = "", asideBody = "", asideTone = "neutral", asideFirst = false }) {
     const toneColor = (tone) => tone === "positive" ? T.pos : tone === "negative" ? T.neg : T.text;
     const eyebrow = (() => {
@@ -4527,6 +4569,11 @@ const JT_PAGES = [
         "Combined P&L, win rate, reward/risk and average holding days sit at the top.",
         "Charts show cumulative P&L, the win/loss split and P&L by ticker.",
         "The holdings table uses end-of-day prices. Press Refresh to update, click a column header to sort, and click a row to see its lots.",
+    ] },
+    { name: "Portfolio Health", lead: "Is what I hold in good shape?", points: [
+        "A 0–100 score built from diversification, trend, industry tailwind and quality.",
+        "What to review lists holdings that broke their 200 DMA, sit in lagging industries, are oversized or look stretched.",
+        "Sector weights, P/E, ROE, ROCE, debt, yield and beta are compared with the Nifty 500.",
     ] },
     { name: "Trade Journal", lead: "What exactly did I buy and sell?", points: [
         "Add Trade logs a buy. Edit an open trade to record the sell.",
@@ -12822,13 +12869,16 @@ function _lsWriteScreens(key, value) {
 }
 
 // ─── Top-nav search hotkey: "/" or Ctrl/⌘+K focuses the header search ────────
-function NavSearchHotkey() {
+function NavSearchHotkey({ onPalette }) {
+    const cb = useRef(onPalette);
+    cb.current = onPalette;
     useEffect(() => {
         const onKey = (e) => {
             const t = e.target;
             const typing = t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
             const isSlash = e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey;
-            const isK = (e.key === "k" || e.key === "K") && (e.ctrlKey || e.metaKey);
+            const isK = (e.key === "k" || e.key === "K") && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey;
+            if (isK && cb.current) { e.preventDefault(); cb.current(); return; }
             if ((isSlash && !typing) || isK) {
                 const input = document.querySelector(".top-nav-search-input");
                 if (input && input.offsetParent !== null) { e.preventDefault(); input.focus(); input.select(); }
@@ -18969,7 +19019,19 @@ function ScreensModule({ T: themeTokens, onTechnoFundaScan }) {
         dVolBreakout, d52wBreakout, dPivotBreakout, dFreshBreakout, dPb50dma, dPbShallow, dPbWeekly, dPbVolDryup]);
 
     // Screens page controls: filter text, Grid/List view, rail scroll-spy
-    const [scrQuery, setScrQuery] = useState("");
+    const [scrQuery, setScrQuery] = useState(() => {
+        // The command palette can open Screens filtered to one screen.
+        try {
+            const raw = JSON.parse(sessionStorage.getItem("te_scr_q") || "null");
+            if (raw && raw.q && Date.now() - raw.t < 8000) return raw.q;
+        } catch { /* ignore */ }
+        return "";
+    });
+    useEffect(() => {
+        const on = (e) => { if (typeof e.detail === "string") setScrQuery(e.detail); };
+        window.addEventListener("te-screens-filter", on);
+        return () => window.removeEventListener("te-screens-filter", on);
+    }, []);
     const [scrView, setScrView] = useState(() => {
         try { return localStorage.getItem("tradeedge_screens_view") === "list" ? "list" : "grid"; } catch (e) { return "grid"; }
     });
@@ -20299,7 +20361,7 @@ function ScreensModule({ T: themeTokens, onTechnoFundaScan }) {
 class SectorRotationErrorBoundary extends Component {
     constructor(props) { super(props); this.state = { error: null }; }
     static getDerivedStateFromError(e) { return { error: e }; }
-    componentDidCatch(e, info) { console.error("[SectorRotation]", e, info); }
+    componentDidCatch(e, info) { console.error("[SectorRotation]", e, info); trackError(e, { module: "Sector Rotation", componentStack: info?.componentStack }); }
     render() {
         if (this.state.error) {
             const T = this.props.T || {};
@@ -20332,6 +20394,7 @@ class ModuleErrorBoundary extends Component {
         return { hasError: true, error };
     }
     componentDidCatch(error, info) {
+        trackError(error, { module: this.props.moduleName || "module", componentStack: info?.componentStack });
         console.error(`[ModuleErrorBoundary:${this.props.moduleName || "module"}]`, error, info);
     }
     componentDidUpdate(prevProps) {
@@ -21861,6 +21924,7 @@ export default function App() {
     useEffect(() => { if (railCollapsed) setMobileDrawerView("nav"); }, [railCollapsed]);
     const [showProfileMenu, setShowProfileMenu] = useState(false);
     const [showLoginModal, setShowLoginModal] = useState(false);
+    const [paletteOpen, setPaletteOpen] = useState(false);
     const journalPortfolioRefreshIdRef = useRef(0);
     const moversWarmupRef = useRef(false);
 
@@ -22244,6 +22308,14 @@ export default function App() {
     };
 
     const handleLogout = () => {
+        // Stop this phone getting the signed-out user's alerts (uses the token before it is cleared).
+        if (isNativeApp() && nativePushToken() && session?.access_token && !isDemo) {
+            const jwt = session.access_token;
+            disableNativePush(t => fetch(`${SUPABASE_URL}/rest/v1/rpc/delete_native_push_token`, {
+                method: "POST", headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${jwt}`, "Content-Type": "application/json" },
+                body: JSON.stringify({ p_token: t }),
+            })).catch(() => { });
+        }
         supabase._session = null;
         clearPersistedSession();
         setSession(null);
@@ -22563,6 +22635,7 @@ export default function App() {
             icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="3" width="5" height="18" /><rect x="9.5" y="8" width="5" height="13" /><rect x="17" y="13" width="5" height="8" /></svg>,
             subItems: [
                 { id: "screener", label: "Screener", description: "Filter the market with structured factor and quality rules." },
+                { id: "compare", label: "Compare", description: "Put 2–4 stocks side by side: ratios, growth, ownership, RS and price." },
                 { id: "fiidii", label: "FII / DII Flow", description: "Track institutional cash and derivatives participation." },
                 { id: "ownership", label: "Ownership Scans", description: "Review promoter, fund, and shareholder positioning." },
                 { id: "announcements", label: "Announcements", description: "Track corporate disclosures and regulatory filings in real time." },
@@ -22574,8 +22647,8 @@ export default function App() {
             subItems: [
                 { id: "breadth", label: "Market Breadth", description: "Read trend participation and internal market strength." },
                 { id: "screens", label: "Screens", description: "Surface technical setups, breakouts, and pullbacks." },
-                { id: "rotation", label: "Sector Rotation (RRG)", description: "Compare leadership rotation across sector groups." },
-                { id: "industries", label: "Industry Rotation", description: "Rank every industry and find the stocks leading each one." },
+                { id: "rotation", label: "Relative Rotations", description: "Compare leadership rotation across sector groups." },
+                { id: "industries", label: "Sector Leadership", description: "Rank every industry and find the stocks leading each one." },
             ],
         },
         {
@@ -22583,6 +22656,7 @@ export default function App() {
             icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>,
             subItems: [
                 { id: "dashboard", label: "Dashboard", description: "Open your portfolio summary and recent activity." },
+                { id: "health", label: "Portfolio Health", description: "Concentration, trend, industry and valuation checks on what you hold." },
                 { id: "trades", label: "Trade Journal", description: "Record entries, exits, and execution notes." },
                 { id: "fut-trades", label: "Trade Journal-FUT", description: "Log futures trades; marked to NSE F&O bhavcopy." },
                 { id: "analytics", label: "Analytics", description: "Review win rate, expectancy, and trading patterns." },
@@ -22600,6 +22674,59 @@ export default function App() {
             icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" /><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" /></svg>,
         },
     ];
+
+    //  COMMAND PALETTE (Ctrl/⌘K) — pages come straight from NAV_ITEMS so it never goes stale.
+    const SUB_BASE = { financial: "/fundamentals", technical: "/technicals", tradevault: "/journal" };
+    const paletteData = paletteOpen ? {
+        pages: [
+            ...NAV_ITEMS.flatMap(item => item.subItems && SUB_BASE[item.id]
+                ? item.subItems.map(sub => ({ label: `${item.label} \u203A ${sub.label}`, path: `${SUB_BASE[item.id]}/${sub.id}`, desc: sub.description, keywords: `${sub.label} ${item.label}` }))
+                : [{ label: item.label, path: APP_ROUTE_MAP[item.id] || `/${item.id}`, desc: item.description || "", keywords: item.label }]),
+            { label: "Alerts", path: "/alerts", desc: "Price and signal alerts, push notifications", keywords: "alerts notifications bell" },
+            { label: "Stock research", path: "/fundamentals/search", desc: "Financials, ratios, ownership and filings for any company", keywords: "search research financials" },
+            { label: "About TradeEdge", path: "/legal/about", desc: "", keywords: "about" },
+            { label: "Privacy policy", path: "/legal/privacy", desc: "", keywords: "privacy legal" },
+            { label: "Contact us", path: "/legal/contact", desc: "", keywords: "contact support help" },
+        ],
+        actions: [
+            { id: "theme", label: theme !== "dark" ? "Switch to dark theme" : "Switch to light theme", hint: "Appearance", keywords: "theme dark light mode", noRecent: true },
+            { id: "compare", label: "Compare stocks", hint: "FinEdge \u203A Compare", forStock: sym => `Compare ${sym} with others` },
+            { id: "alert", label: "Set a price alert", hint: "Alerts", forStock: sym => `Set an alert for ${sym}` },
+            session || isDemo
+                ? { id: "logout", label: "Sign out", hint: "Account", noRecent: true }
+                : { id: "login", label: "Log in or sign up", hint: "Account", noRecent: true },
+        ],
+    } : { pages: [], actions: [] };
+
+    const goToPath = (path) => {
+        clearTickerRoute();
+        applyAppRouteState(parseAppRoute(path));
+    };
+    const runPaletteItem = (item) => {
+        if (!item) return;
+        trackAction(`palette:${item.kind}`);
+        if (item.kind === "stock") { navigateToTicker(item.id); return; }
+        if (item.kind === "page") { goToPath(item.payload?.path || item.id); return; }
+        if (item.kind === "screen") {
+            const name = item.payload?.name || item.id;
+            try { sessionStorage.setItem("te_scr_q", JSON.stringify({ q: name, t: Date.now() })); } catch { /* ignore */ }
+            goToPath("/technicals/screens");
+            window.dispatchEvent(new CustomEvent("te-screens-filter", { detail: name }));
+            return;
+        }
+        if (item.kind === "action") {
+            const [id, stock] = String(item.id).split(":");
+            if (id === "theme") toggleTheme();
+            else if (id === "login") setShowLoginModal(true);
+            else if (id === "logout") handleLogout();
+            else if (id === "compare") {
+                if (stock) import("./CompareModule").then(m => m.addToCompare(stock)).catch(() => { });
+                goToPath("/fundamentals/compare");
+            } else if (id === "alert") {
+                if (stock) openAlertDialog(stock); else goToPath("/alerts");
+            }
+        }
+    };
 
     const emailDisplay = isDemo ? "demo@tradeedge.app" : (session?.user?.email || session?.email || "Guest");
     const isLight = theme === "light";
@@ -22658,6 +22785,44 @@ export default function App() {
         window.history.pushState(null, "", nextPath);
         setRoute(parseAppRoute(nextPath));
     }, [route.kind, productTab, page, financialSubPage, technicalSubPage, legalInitialTab]);
+
+    // Usage & error tracking (public.log_app_events). Runs once; page views follow the URL.
+    useEffect(() => {
+        initTelemetry({
+            platform: (Capacitor.getPlatform && Capacitor.getPlatform()) || "web",
+            version: import.meta.env.VITE_APP_VERSION || "",
+        });
+    }, []);
+    useEffect(() => {
+        setTelemetryToken(session && !isDemo ? async () => (await supabase.getValidToken()) || session?.access_token : null);
+    }, [session, isDemo]);
+
+    // Phone app: a tapped alert notification opens its page; after sign-in the push token is re-saved.
+    useEffect(() => {
+        listenNativePush((url) => {
+            try {
+                const u = new URL(url, window.location.origin);
+                window.history.pushState(null, "", u.pathname + u.search);
+                window.dispatchEvent(new PopStateEvent("popstate"));
+            } catch { /* ignore bad url */ }
+        });
+    }, []);
+    const sessionUserId = session?.user?.id;
+    useEffect(() => {
+        if (!sessionUserId || isDemo) return;
+        refreshNativePush(async (token, platform) => {
+            const jwt = (await supabase.getValidToken()) || session?.access_token;
+            await fetch(`${SUPABASE_URL}/rest/v1/rpc/save_native_push_token`, {
+                method: "POST", headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${jwt}`, "Content-Type": "application/json" },
+                body: JSON.stringify({ p_token: token, p_platform: platform, p_app_version: import.meta.env.VITE_APP_VERSION || null }),
+            });
+        });
+        // eslint-disable-next-line
+    }, [sessionUserId, isDemo]);
+    useEffect(() => {
+        const id = setTimeout(() => trackPage(window.location.pathname), 0);   // after the URL effect above has run
+        return () => clearTimeout(id);
+    }, [route, productTab, page, financialSubPage, technicalSubPage, legalInitialTab]);
 
     useEffect(() => {
         if (route.kind !== "ticker" || !route.symbol) return;
@@ -22767,6 +22932,19 @@ export default function App() {
                 {/* 
                     TOP NAVIGATION BAR
                  */}
+                {paletteOpen && (
+                    <Suspense fallback={null}>
+                        <CommandPalette
+                            T={T}
+                            onClose={() => setPaletteOpen(false)}
+                            pages={paletteData.pages}
+                            screens={PALETTE_SCREENS}
+                            actions={paletteData.actions}
+                            searchStocks={fetchFinancialAutocompleteSuggestions}
+                            onRun={runPaletteItem}
+                        />
+                    </Suspense>
+                )}
                 <AlertDialogHost
                     T={T}
                     session={session && !isDemo ? session : null}
@@ -22774,7 +22952,7 @@ export default function App() {
                     onLoginRequired={() => setShowLoginModal(true)}
                 />
                 <nav className="top-nav">
-                    <NavSearchHotkey />
+                    <NavSearchHotkey onPalette={() => setPaletteOpen(v => !v)} />
                     <button
                         className="top-nav-mobile-menu-btn"
                         aria-label={railCollapsed ? "Open navigation menu" : "Close navigation menu"}
@@ -22999,6 +23177,10 @@ export default function App() {
                 {/* Mobile full-screen nav drawer */}
                 <div className={`top-nav-mobile-drawer${!railCollapsed ? " open" : ""}${mobileDrawerView === "settings" ? " is-settings" : ""}`}>
                     {mobileDrawerView === "nav" && (<div className="tnm-nav">
+                    <button type="button" className="tnm-quick" onClick={() => { setRailCollapsed(true); setPaletteOpen(true); }}>
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
+                        <span>Jump to a page, stock or screen</span>
+                    </button>
                     {isDemo && (
                         <div style={{ padding: "10px 18px" }}>
                             <div className="demo-banner" style={{ display: "inline-flex" }}>
@@ -23210,6 +23392,7 @@ export default function App() {
                     {/*  MODULE CONTENT  */}
                     <div className="content-area">
                     <OpenTickerContext.Provider value={navigateToTicker}>
+                    <Suspense fallback={<PageLoading T={T} />}>
 
                         {productTab === "delete-account" ? (
                             <DeleteAccountPage
@@ -23248,6 +23431,7 @@ export default function App() {
                                                 <main className="journal-main">
                                                     <div className="journal-main-inner">
                                                         {page === "dashboard" && <Dashboard trades={trades} tradeRows={journalTradeRows} stats={journalStats} isDemo={isDemo} T={T} session={session} />}
+                                                        {page === "health" && <PortfolioHealth T={T} session={session} isDemo={isDemo} trades={trades} getToken={async () => (await supabase.getValidToken()) || session?.access_token} Hero={JournalHero} />}
                                                         {page === "trades" && <Trades trades={trades} tradeRows={journalTradeRows} onAdd={() => setModal({ mode: "add" })} onEdit={t => setModal({ mode: "edit", trade: t })} onDelete={handleDelete} onImportCSV={handleImportCSV} T={T} />}
                                                                                                                 {page === "fut-trades" && <FuturesJournal T={T} session={session} isDemo={isDemo} getToken={async () => (await supabase.getValidToken()) || session?.access_token} Hero={JournalHero} />}
                                                         {page === "analytics" && <Analytics trades={trades} tradeRows={journalTradeRows} stats={journalStats} journal={{ ready: jReady, tags: jTags, entries: jEntries }} T={T} />}
@@ -23351,6 +23535,13 @@ export default function App() {
                                                 />
                                             </div>
                                         )}
+                                        {financialSubPage === "compare" && (
+                                            <div style={{ display: "flex", flex: 1, minHeight: 0, overflow: "hidden", width: "100%" }}>
+                                                <ModuleErrorBoundary T={T} moduleName="Compare">
+                                                    <CompareModule T={T} />
+                                                </ModuleErrorBoundary>
+                                            </div>
+                                        )}
                                         {financialSubPage === "fiidii" && (
                                             <div style={{ display: "flex", flex: 1, minHeight: 0, overflow: "hidden", width: "100%", justifyContent: "center" }}>
                                                 <FiiDiiModule T={T} />
@@ -23430,6 +23621,7 @@ export default function App() {
                             </>
                         )}
 
+                    </Suspense>
                     </OpenTickerContext.Provider>
                     </div>
 

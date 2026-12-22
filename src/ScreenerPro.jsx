@@ -23,14 +23,14 @@ const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY;
    kind: how a value is shown. dir: 1 higher is better, -1 lower is better, 0 neutral.
    ════════════════════════════════════════════════════════════════════════════ */
 
-const GROUPS = [
+export const GROUPS = [
     "Scores", "Valuation", "Profitability", "Growth", "Quarterly", "Balance Sheet",
     "Cash Flow", "Efficiency", "Dividends", "Ownership", "Technical", "Forensic", "Size & Price",
 ];
 
 const M = (key, label, group, kind, dir, desc, extra = {}) => ({ key, label, group, kind, dir, desc, ...extra });
 
-const METRICS = [
+export const METRICS = [
     // Scores
     M("overall_score", "Overall Score", "Scores", "score", 1, "Weighted blend of quality, growth, value and health percentiles (0–100)."),
     M("quality_score", "Quality Score", "Scores", "score", 1, "Returns, cash conversion, Piotroski and margin stability, as a percentile."),
@@ -215,7 +215,7 @@ function fmtCr(v) {
     return inr(v, n < 10 ? 2 : 1) + " Cr";
 }
 
-function fmtValue(m, raw) {
+export function fmtValue(m, raw) {
     if (!m) return raw == null ? "" : String(raw);
     if (m.kind === "text") return raw ?? "";
     if (m.kind === "stage") return raw ? STAGE_SHORT[raw] || raw : "";
@@ -694,7 +694,7 @@ async function fetchAllRatios() {
     return rows;
 }
 
-function loadRatios(force = false) {
+export function loadRatios(force = false) {
     if (!_cache.rows) { const ls = readLs(); if (ls) _cache = ls; }
     if (!force && _cache.rows && Date.now() - _cache.loadedAt < FRESH_MS) return Promise.resolve(_cache.rows);
     if (!_inflight) _inflight = fetchAllRatios().finally(() => { _inflight = null; });

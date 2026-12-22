@@ -2734,7 +2734,7 @@ const PremiumDashboardHero = React.memo(function PremiumDashboardHero({ D, isCom
 
     const lenses = [
         { key: "breadth", type: "breadth", tint: lensTint.breadth, title: "Breadth", meta: "Market participation", action: "Market Breadth", stat: breadthStat, onClick: () => onNavigate?.("technical", "breadth") },
-        { key: "techlens", type: "leaders", tint: lensTint.techlens, title: "TechLens", meta: "Identify leaders", action: "Tech Screens", locked: true, onClick: () => (userToken ? onNavigate?.("technical", "screens") : onLogin?.()) },
+        { key: "techlens", type: "leaders", tint: lensTint.techlens, title: "TechScreens", meta: "Identify leaders", action: "Tech Screens", locked: true, onClick: () => (userToken ? onNavigate?.("technical", "screens") : onLogin?.()) },
         { key: "rrg", type: "rrg", tint: lensTint.rrg, title: "Sector RRG", meta: "Sector rotation", action: "Open RRG", onClick: () => onNavigate?.("technical", "rotation") },
         { key: "industry", type: "industry", tint: lensTint.industry, title: "Industry Scan", meta: "Leading industries", action: "Industry ranks", onClick: () => onNavigate?.("technical", "industries") },
         { key: "finscreen", type: "finscreen", tint: lensTint.finscreen, title: "FinScreen", meta: "Fundamental screens", action: "Open screener", onClick: () => onNavigate?.("financial", "screener") },
