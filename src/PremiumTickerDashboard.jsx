@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { STOCK_PAGES, resolveStockPage, stockPath } from "./stockPages";
 import { StatementCard, StatementTable, RatioTable, HoldingCard, KeyRatios, useValuationHistory, useHoldingHistory, holdingView } from "./StockStatements";
+import StockDocuments from "./StockDocuments";
 
 // ─── SUPABASE CONFIG ──────────────────────────────────────────────────────────
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
@@ -4362,6 +4363,7 @@ export default function PremiumTickerDashboard({ symbol, page: pageProp, sub: su
         technicals: techInsight?.verdict ? `${techInsight.verdict}. ${techInsight.evaluated >= 5 ? `It meets ${techInsight.met} of ${techInsight.evaluated} conditions for a confirmed uptrend.` : ""}` : "Trend, momentum, relative strength and volume.",
         peers: "The closest listed companies in the same industry, side by side on fundamentals and price strength.",
         announcements: "Exchange filings, sorted so the ones that matter stand out.",
+        documents: "Annual reports, call transcripts and recordings, all in one place.",
     }[page];
     const site = ids.website ? (/^https?:/i.test(ids.website) ? ids.website : `https://${ids.website}`) : null;
     const nseSym = nseCode || symbol;
@@ -4812,6 +4814,11 @@ export default function PremiumTickerDashboard({ symbol, page: pageProp, sub: su
                     {page === "peers" && <PeerSection key={symbol} symbol={symbol} D={D} C={C} onSelectTicker={onSelectTicker} />}
 
                     {page === "announcements" && <AnnouncementsSection key={nseSym} symbol={nseSym} company={raw?.name} D={D} C={C} />}
+
+                    {page === "documents" && (
+                        <StockDocuments key={nseSym} symbol={nseSym} company={raw?.name} D={D}
+                            fyEnd={Number(String(latestAnnual?._period || "").slice(5, 7)) || 3} />
+                    )}
 
                     <nav className="stk-next" aria-label="Continue reading">
                         {prevPage && <a href={hrefOf(prevPage.id)} onClick={nav(prevPage.id)}>Previous<b>{prevPage.label}</b></a>}

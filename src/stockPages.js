@@ -32,6 +32,7 @@ export const STOCK_PAGES = [
     { id: "technicals", label: "Technicals", seo: "Technical Analysis", desc: "trend, momentum, relative strength and volume" },
     { id: "peers", label: "Peers", seo: "Peer Comparison", desc: "how it compares with its closest listed peers" },
     { id: "announcements", label: "Announcements", seo: "Announcements", desc: "exchange filings, results and corporate updates" },
+    { id: "documents", label: "Reports & concalls", seo: "Annual Reports and Concalls", desc: "annual reports, earnings call transcripts and recordings" },
 ];
 
 // Unknown pages fall back to the overview; unknown subs fall back to the page's first one.

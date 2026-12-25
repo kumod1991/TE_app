@@ -197,7 +197,7 @@ function StakeLine({ points, T }) {
 const Coverage = () => (
     <p className="bi-note">
         Compiled from quarterly shareholding filings on NSE. Only stakes of 1% or more are named in filings, and only companies above about {"\u20B9"}500 Cr market cap are tracked,
-        so these are disclosed holdings, not full portfolios or net worth. Value is the filed stake at the latest market cap. Stakes held through family members or companies count only when they have been linked. Not investment advice.
+        so these are disclosed holdings, not full portfolios or net worth. Value is the filed stake at the latest market cap. Stakes held as a company's promoter are listed but not added to the totals. Stakes held through family members or companies count only when they have been linked. Not investment advice.
     </p>
 );
 
@@ -264,7 +264,7 @@ function InvestorList({ getToken, userId, onOpen, onTicker }) {
                             <tbody>{rows.map(i => (
                                 <tr key={i.investor_id}>
                                     <td className="lead"><button type="button" className="bi-link bi-who" onClick={() => onOpen(i.slug)}><span className="bi-av" aria-hidden="true">{initials(i.name)}</span><span><span className="bi-t">{i.name}</span>{i.stocks_without_value > 0 ? <span className="bi-m">{i.stocks_without_value} without a market cap</span> : null}</span></button></td>
-                                    <td className="r bi-n" data-l="Disclosed value">{fmtCr(i.value_cr)}</td>
+                                    <td className="r bi-n" data-l="Disclosed value">{fmtCr(i.value_cr)}{i.promoter_stocks > 0 ? <span className="bi-m">+ {fmtCr(i.promoter_value_cr)} as promoter</span> : null}</td>
                                     <td className="r bi-n" data-l="Stocks">{i.stocks}</td>
                                     <td className="r bi-n" data-l="Largest holding">{fmtPct(i.largest_weight_pct, 0)}</td>
                                     <td className="r bi-n" data-l="New">{i.new_stocks}</td>
@@ -342,7 +342,7 @@ function Portfolio({ inv, getToken, userId, onTicker, T }) {
     const gone = history.filter(h => h.is_latest && h.status === "below_1pct_or_exited");
     const sectors = useMemo(() => {
         const m = new Map();
-        held.forEach(h => { const s = h.sector || "Unknown", c = m.get(s) || { s, w: 0, n: 0 }; c.w += num(h.weight_pct) || 0; c.n += 1; m.set(s, c); });
+        held.filter(h => !h.is_promoter).forEach(h => { const s = h.sector || "Unknown", c = m.get(s) || { s, w: 0, n: 0 }; c.w += num(h.weight_pct) || 0; c.n += 1; m.set(s, c); });
         return [...m.values()].sort((a, b) => b.w - a.w);
     }, [held]);
     const top5 = [...held].map(h => num(h.weight_pct) || 0).sort((a, b) => b - a).slice(0, 5).reduce((t, v) => t + v, 0);
@@ -358,7 +358,7 @@ function Portfolio({ inv, getToken, userId, onTicker, T }) {
                 </div>
             </header>
             <div className="bi-kpis">
-                <Kpi l="Disclosed value" v={fmtCr(inv.value_cr)} s={inv.stocks_without_value > 0 ? `Excludes ${inv.stocks_without_value} without a market cap` : "At latest market cap"} />
+                <Kpi l="Disclosed value" v={fmtCr(inv.value_cr)} s={inv.promoter_stocks > 0 ? `Plus ${fmtCr(inv.promoter_value_cr)} held as promoter` : inv.stocks_without_value > 0 ? `Excludes ${inv.stocks_without_value} without a market cap` : "At latest market cap"} />
                 <Kpi l="Stocks" v={inv.stocks} s="Stakes of 1% or more" />
                 <Kpi l="Top 5 weight" v={data ? fmtPct(top5, 0) : "\u2026"} s="Share of disclosed value" />
                 <Kpi l="This quarter" v={<><span className="bi-pos">{inv.new_stocks + inv.increased} up</span> <span className="bi-neg">{inv.reduced + inv.below_1pct_or_exited} down</span></>} s="New or increased, and reduced or exited" />
@@ -383,14 +383,14 @@ function Portfolio({ inv, getToken, userId, onTicker, T }) {
                                         <td className="r bi-n" data-l="Weight">{fmtPct(h.weight_pct, 1)}</td>
                                         <td className="r bi-n" data-l="Stake">{fmtPct(h.pct)}</td>
                                         <td className="r" data-l="Change (pts)">{num(h.prev_pct) === null ? <span className="bi-flat">{"\u2014"}</span> : <Delta v={h.pct_change} />}</td>
-                                        <td data-l="Move"><Status s={h.status} /></td>
+                                        <td data-l="Move">{h.is_promoter ? <span className="bi-tag bi-flat" style={{ marginRight: 6 }}>Promoter</span> : null}<Status s={h.status} /></td>
                                         <td data-l="Stake history"><StakeLine points={(lines.get(h.symbol) || []).slice(-8)} T={T} /></td>
                                     </tr>))}</tbody>
                             </table></div>
                         </section>
                     ) : <Empty title="No disclosed holdings" body="This investor is not named with 1% or more in the latest filings of the companies we track." />}
                     <div className="bi-two">
-                        {rows.length > 0 && <section className="bi-card">
+                        {sectors.length > 0 && <section className="bi-card">
                             <div className="bi-card-h"><h2>Sector mix</h2><p>{best && best.w > 0 ? `${best.s} is the largest at ${fmtPct(best.w, 0)} of disclosed value.` : "Values are not available yet."}</p></div>
                             <div className="bi-sec">{sectors.map(s => (
                                 <div key={s.s} className="bi-sec-r"><span>{s.s} <span className="bi-flat">({s.n})</span></span><span className="bi-n">{s.w > 0 ? fmtPct(s.w, 1) : "\u2014"}</span><div className="bi-track"><i style={{ width: `${Math.min(s.w, 100)}%` }} /></div></div>))}</div>
