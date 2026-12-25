@@ -1057,6 +1057,7 @@ function DashboardLensIcon({ type, size = 16 }) {
     if (type === "flow") return <svg {...common}><path d="M3 17l6-6 4 4 8-8" /><path d="M14 7h7v7" /></svg>;
     if (type === "learn") return <svg {...common}><path d="M2 9l10-5 10 5-10 5L2 9z" /><path d="M6 11.5V16c0 1.4 2.7 3 6 3s6-1.6 6-3v-4.5" /><path d="M22 9v6" /></svg>;
     if (type === "ownership") return <svg {...common}><path d="M12 3l8 4v6c0 4.5-3.1 7.4-8 8-4.9-.6-8-3.5-8-8V7l8-4z" /><path d="M9 12l2 2 4-5" /></svg>;
+    if (type === "investors") return <svg {...common}><circle cx="9" cy="7.5" r="3.5" /><path d="M2.5 20v-1.5A4.5 4.5 0 0 1 7 14h4" /><path d="M14 20v-3" /><path d="M17.5 20v-6" /><path d="M21 20v-9" /></svg>;
     if (type === "watchlist") return <svg {...common}><path d="M4 5h16" /><path d="M4 12h10" /><path d="M4 19h7" /><path d="M18 14v6" /><path d="M15 17h6" /></svg>;
     if (type === "journal") return <svg {...common}><path d="M7 3h8l4 4v14H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" /><path d="M14 3v5h5" /><path d="M9 14h6" /></svg>;
     if (type === "screens") return <svg {...common}><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M7 9h10" /><path d="M7 14h6" /></svg>;
@@ -2587,6 +2588,10 @@ const HeroDesktopCarousel = React.memo(function HeroDesktopCarousel({ D, items, 
     );
 });
 
+// Where the Big Investors tile and promo card go: onNavigate(tab, subPage).
+// Must match the tab / sub-page keys App.jsx uses for the Big Investors page.
+const BIG_INVESTORS_ROUTE = ["financial", "investors"];
+
 // ─── QUICK-ACCESS LENS TILES (bottom of the Market Snapshot hero) ───────────
 // Same language as the hero cards: elevated surface, hairline tint bar, 34px
 // icon tile, mono read-outs. Each tile carries its own tint (matching the
@@ -2713,6 +2718,7 @@ const PremiumDashboardHero = React.memo(function PremiumDashboardHero({ D, isCom
         industry: D.isDark ? "#4ade80" : "#15803d",
         finscreen: D.isDark ? "#e0b354" : "#96721f",
         flow: D.isDark ? "#e0b64a" : "#a8741a",
+        investors: D.isDark ? "#f472b6" : "#be185d",
         learn: D.accent || "#1e3a5f",
         watchlist: D.isDark ? "#a78bfa" : "#6d28d9",
         journal: D.pos || "#0e7a53",
@@ -2739,6 +2745,7 @@ const PremiumDashboardHero = React.memo(function PremiumDashboardHero({ D, isCom
         { key: "industry", type: "industry", tint: lensTint.industry, title: "Industry Scan", meta: "Leading industries", action: "Industry ranks", onClick: () => onNavigate?.("technical", "industries") },
         { key: "finscreen", type: "finscreen", tint: lensTint.finscreen, title: "FinScreen", meta: "Fundamental screens", action: "Open screener", onClick: () => onNavigate?.("financial", "screener") },
         { key: "flow", type: "flow", tint: lensTint.flow, title: "Institutions", meta: "FII / DII flows", action: "Flow Desk", stat: flowStat, onClick: () => onNavigate?.("financial", "fiidii") },
+        { key: "investors", type: "investors", tint: lensTint.investors, title: "Big Investors", meta: "Stake changes", action: "Portfolios", onClick: () => onNavigate?.(...BIG_INVESTORS_ROUTE) },
         { key: "learn", type: "learn", tint: lensTint.learn, title: "Learn", meta: "Guided lessons", action: "Start learning", onClick: () => onNavigate?.("learn") },
         { key: "watchlist", type: "watchlist", tint: lensTint.watchlist, title: "Watchlist", meta: "Saved setups", action: "Open lists", onClick: () => onNavigate?.("watchlist") },
         { key: "journal", type: "journal", tint: lensTint.journal, title: "Journal", meta: "P&L and execution", action: "Review trades", onClick: () => onNavigate?.("tradevault", "dashboard") },
@@ -2757,7 +2764,7 @@ const PremiumDashboardHero = React.memo(function PremiumDashboardHero({ D, isCom
                 <span style={{ fontSize: 11, fontWeight: 600, letterSpacing: "0.11em", textTransform: "uppercase", color: D.muted, fontFamily: HERO_SANS, whiteSpace: "nowrap" }}>Quick access</span>
                 <span aria-hidden="true" style={{ flex: 1, height: 1, background: D.panelBorder }} />
             </div>
-            {/* Swipeable row: as many tiles as fit (up to all nine), the next one peeking in */}
+            {/* Swipeable row: as many tiles as fit (up to all of them), the next one peeking in */}
             <HeroDesktopCarousel
                 D={D}
                 items={lensItems}
@@ -5605,6 +5612,51 @@ function FiiDiiPreviewVisual({ D, tint }) {
     );
 }
 
+// Big Investors: a sample quarter of stake changes. Holdings are labelled by industry,
+// not by real investor or stock names, so nobody reads the sample as an actual trade.
+function BigInvestorsPreviewVisual({ D, tint }) {
+    const pos = D.pos || "#0e7a53";
+    const neg = D.neg || "#c23b3b";
+    const rows = [
+        { act: "New", name: "Defence", from: 0, to: 1.8, c: tint },
+        { act: "Added", name: "Chemicals", from: 2.1, to: 3.4, c: pos },
+        { act: "Trimmed", name: "Textiles", from: 4.2, to: 2.9, c: neg },
+    ];
+    const max = 5;
+    const stats = [
+        { label: "Holdings", value: "24" },
+        { label: "Value", value: "\u20B9940 Cr" },
+        { label: "New buys", value: "3" },
+    ];
+    return (
+        <div className="sd-xp-panel">
+            <PromoPanelHead D={D} label="Stake changes" />
+            <div className="sd-xp-fill" style={{ justifyContent: "space-between", gap: 5 }}>
+                {rows.map(x => (
+                    <div key={x.act} style={{ flex: "1 1 0", minHeight: 25, maxHeight: 46, display: "grid", gridTemplateColumns: "58px minmax(0,1fr) 36px 38px", alignItems: "center", gap: 7, padding: "0 10px 0 7px", borderRadius: 9, background: D.panelBg, border: `1px solid ${D.panelBorder}`, minWidth: 0 }}>
+                        <span style={{ fontSize: 10.5, fontWeight: 600, textAlign: "center", color: x.c, background: withAlpha(x.c, D.isDark ? 0.18 : 0.1), borderRadius: 999, padding: "2px 0", whiteSpace: "nowrap" }}>{x.act}</span>
+                        <span style={{ minWidth: 0, fontSize: 12.5, fontWeight: 600, color: D.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{x.name}</span>
+                        {/* stake now (bar) against last quarter (tick) */}
+                        <span aria-hidden="true" style={{ position: "relative", height: 4, borderRadius: 2, background: withAlpha(D.muted, D.isDark ? 0.3 : 0.22) }}>
+                            <span style={{ display: "block", width: `${(x.to / max) * 100}%`, height: "100%", borderRadius: 2, background: x.c }} />
+                            {x.from > 0 && <span style={{ position: "absolute", left: `${(x.from / max) * 100}%`, top: -3, width: 1.5, height: 10, borderRadius: 1, background: D.muted }} />}
+                        </span>
+                        <span style={{ fontFamily: HERO_MONO, fontSize: 11.5, fontWeight: 600, color: D.text, textAlign: "right", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{x.to.toFixed(1)}%</span>
+                    </div>
+                ))}
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 6, marginTop: 3 }}>
+                    {stats.map(t => (
+                        <div key={t.label} style={{ minWidth: 0, padding: "5px 8px", borderRadius: 8, background: D.panelBg, border: `1px solid ${D.panelBorder}` }}>
+                            <div style={{ fontSize: 10, color: D.muted, fontWeight: 600, letterSpacing: "0.05em", textTransform: "uppercase", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{t.label}</div>
+                            <div style={{ marginTop: 2, fontFamily: HERO_MONO, fontSize: 12, fontWeight: 600, color: D.text, letterSpacing: "-0.02em", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{t.value}</div>
+                        </div>
+                    ))}
+                </div>
+            </div>
+        </div>
+    );
+}
+
 // Watchlist: three saved lists with RS and stock count.
 function WatchlistPreviewVisual({ D, tint }) {
     const lists = [
@@ -5798,7 +5850,7 @@ function IndustryScanVisual({ D, tint }) {
     );
 }
 
-// Learn, Stock Screener, Journal, FII / DII Flows, Watchlist, Announcements, Sector Rotation and Technical Screens
+// Learn, Stock Screener, Journal, Big Investors, FII / DII Flows, Watchlist, Announcements, Sector Rotation and Technical Screens
 // share one swipeable row (same carousel as the cards above): two per view on
 // desktop with the next card peeking in, one per view on compact screens.
 const ExploreCards = React.memo(function ExploreCards({ D, isCompact, onNavigate, userToken, onLogin }) {
@@ -5811,6 +5863,7 @@ const ExploreCards = React.memo(function ExploreCards({ D, isCompact, onNavigate
     const flowTint = D.isDark ? "#2dd4bf" : "#0f766e";
     const screenerTint = D.isDark ? "#e0b354" : "#96721f";
     const industryTint = D.isDark ? "#4ade80" : "#15803d";
+    const investorTint = D.isDark ? "#f472b6" : "#be185d";
     const iconProps = { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" };
     const items = useMemo(() => [
         {
@@ -5914,6 +5967,26 @@ const ExploreCards = React.memo(function ExploreCards({ D, isCompact, onNavigate
             ),
         },
         {
+            key: "big-investors",
+            label: "Big Investors",
+            node: (
+                <ExplorePromoCard
+                    D={D}
+                    isCompact={isCompact}
+                    tint={investorTint}
+                    eyebrow="Big Investors"
+                    icon={<DashboardLensIcon type="investors" size={18} />}
+                    title="See what the big investors are buying"
+                    blurb="Portfolios of India's best-known investors, with what they bought, added, trimmed or sold each quarter."
+                    chips={["Portfolios", "New buys", "Added", "Trimmed", "Exits"]}
+                    cta="Open Big Investors"
+                    onOpen={() => onNavigate && onNavigate(...BIG_INVESTORS_ROUTE)}
+                >
+                    <BigInvestorsPreviewVisual D={D} tint={investorTint} />
+                </ExplorePromoCard>
+            ),
+        },
+        {
             key: "fii-dii",
             label: "FII / DII Flows",
             node: (
@@ -5993,7 +6066,7 @@ const ExploreCards = React.memo(function ExploreCards({ D, isCompact, onNavigate
                 </ExplorePromoCard>
             ),
         },
-    ], [D, isCompact, onNavigate, userToken, onLogin, learnTint, journalTint, flowTint, screenerTint, industryTint, watchTint, annTint, rotTint, screenTint]);
+    ], [D, isCompact, onNavigate, userToken, onLogin, learnTint, journalTint, flowTint, screenerTint, industryTint, investorTint, watchTint, annTint, rotTint, screenTint]);
     return (
         <div style={{ minWidth: 0, marginTop: isCompact ? 14 : 18 }}>
             <style>{EXPLORE_CSS}</style>
@@ -6005,7 +6078,7 @@ const ExploreCards = React.memo(function ExploreCards({ D, isCompact, onNavigate
                 gap={isCompact ? 12 : 16}
                 peek={isCompact ? 0.1 : 0.2}
                 fadeBg={D.shellBg}
-                ariaLabel="Learn, FinScreen, Industry Scan, Sector RRG, journal, FII / DII flows, watchlist, announcements and technical screens"
+                ariaLabel="Learn, FinScreen, Industry Scan, Sector RRG, journal, Big Investors, FII / DII flows, watchlist, announcements and technical screens"
             />
         </div>
     );

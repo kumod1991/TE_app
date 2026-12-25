@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { STOCK_PAGES, resolveStockPage, stockPath } from "./stockPages";
+import { StatementCard, StatementTable, RatioTable, HoldingCard, KeyRatios, useValuationHistory, useHoldingHistory, holdingView } from "./StockStatements";
 
 // ─── SUPABASE CONFIG ──────────────────────────────────────────────────────────
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
@@ -47,7 +49,7 @@ function buildDashboardTheme(T = {}) {
         panelBorder: border,
         soft: isDark ? "rgba(148,163,184,0.08)" : "rgba(15,23,42,0.035)",
         hover: isDark ? "rgba(148,163,184,0.10)" : "rgba(15,23,42,0.045)",
-        shadow: isDark ? "0 1px 2px rgba(0,0,0,0.30), 0 10px 28px -12px rgba(0,0,0,0.45)" : "0 1px 2px rgba(15,23,42,0.04), 0 10px 28px -14px rgba(15,23,42,0.12)",
+        shadow: isDark ? "0 1px 2px rgba(0,0,0,0.30), 0 10px 28px -12px rgba(0,0,0,0.45)" : "0 1px 2px rgba(15,23,42,0.03), 0 18px 40px -28px rgba(15,23,42,0.18)",
         ring: withAlpha(accent, isDark ? 0.38 : 0.25),
     };
 }
@@ -184,24 +186,54 @@ function useMeasure() {
 
 
 // ─── PRIMITIVES ───────────────────────────────────────────────────────────────
-function Card({ D, children, style = {}, pad = 20, id }) {
+function Card({ D, children, style = {}, pad = "clamp(16px, 1.6vw, 20px)", id }) {
     return (
         <section id={id} style={{
             background: D.card, border: `1px solid ${D.border}`, borderRadius: 16,
-            boxShadow: D.shadow, padding: pad, minWidth: 0, scrollMarginTop: 64, ...style,
+            boxShadow: D.shadow, padding: pad, minWidth: 0, scrollMarginTop: 72, ...style,
         }}>{children}</section>
     );
 }
 
-function CardTitle({ D, kicker, title, sub, right }) {
+function CardTitle({ D, title, sub, right }) {
     return (
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, marginBottom: 14 }}>
             <div style={{ minWidth: 0 }}>
-                {kicker && <div style={{ fontSize: 10.5, fontWeight: 600, letterSpacing: ".14em", textTransform: "uppercase", color: D.muted, marginBottom: 5 }}>{kicker}</div>}
-                <div style={{ fontSize: 17, fontWeight: 600, letterSpacing: "-0.015em", color: D.text, lineHeight: 1.25 }}>{title}</div>
+                <div style={{ fontSize: 18, fontWeight: 600, letterSpacing: "-0.015em", color: D.text, lineHeight: 1.25 }}>{title}</div>
                 {sub && <div style={{ fontSize: 12.5, color: D.subtext, marginTop: 4, lineHeight: 1.5 }}>{sub}</div>}
             </div>
             {right && <div style={{ flexShrink: 0 }}>{right}</div>}
+        </div>
+    );
+}
+
+// Text button with a chevron, used wherever a list or panel opens in place.
+function MoreButton({ open, onClick, more, less = "Show less", D, style = {} }) {
+    return (
+        <button onClick={onClick} aria-expanded={open} className="ptd-more" style={{ color: D.accent, ...style }}>
+            {open ? less : more}<Chevron open={open} />
+        </button>
+    );
+}
+function Chevron({ open, size = 14 }) {
+    return (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"
+            style={{ transform: open ? "rotate(180deg)" : "none", transition: "transform .25s ease", flexShrink: 0 }}><path d="M6 9l6 6 6-6" /></svg>
+    );
+}
+// Secondary detail, closed by default. Children mount only once opened, so closed panels cost nothing.
+function Fold({ title, hint, D, children }) {
+    const [open, setOpen] = useState(false);
+    return (
+        <div>
+            <button onClick={() => setOpen(o => !o)} aria-expanded={open} className="ptd-fold">
+                <span style={{ minWidth: 0 }}>
+                    <span style={{ display: "block", fontSize: 14.5, fontWeight: 600, color: D.text }}>{title}</span>
+                    {hint && <span style={{ display: "block", fontSize: 12.5, color: D.subtext, marginTop: 3, lineHeight: 1.5 }}>{hint}</span>}
+                </span>
+                <Chevron open={open} size={18} />
+            </button>
+            {open && <div style={{ display: "flex", flexDirection: "column", gap: 16, marginTop: 16 }}>{children}</div>}
         </div>
     );
 }
@@ -264,26 +296,6 @@ function Spark({ values, labels, color, height = 44, fmtVal, strokeW = 1.75, fil
                     {fmtVal ? fmtVal(pairs[hi].v) : Number(pairs[hi].v).toFixed(2)}
                 </div>
             )}
-        </div>
-    );
-}
-
-// ─── SCORE RING (used on the dark hero) ───────────────────────────────────────
-function ScoreRing({ score, color, size = 124 }) {
-    const r = size / 2 - 9, c = size / 2, circ = 2 * Math.PI * r;
-    const frac = Math.min(Math.max((score || 0) / 100, 0), 1);
-    return (
-        <div style={{ position: "relative", width: size, height: size }}>
-            <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-                <circle cx={c} cy={c} r={r} fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth="7" />
-                <circle cx={c} cy={c} r={r} fill="none" stroke={color} strokeWidth="7" strokeLinecap="round"
-                    strokeDasharray={`${frac * circ} ${circ}`} transform={`rotate(-90 ${c} ${c})`}
-                    style={{ transition: "stroke-dasharray .9s cubic-bezier(.4,0,.2,1)" }} />
-            </svg>
-            <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center" }}>
-                <div style={{ fontFamily: MONO, fontSize: size * 0.3, fontWeight: 600, color: "#fff", letterSpacing: "-0.03em", lineHeight: 1 }}>{Math.round(score)}</div>
-                <div style={{ fontSize: 10, color: "rgba(255,255,255,0.55)", letterSpacing: ".12em", marginTop: 4 }}>OUT OF 100</div>
-            </div>
         </div>
     );
 }
@@ -369,7 +381,7 @@ function GroupedBars({ labels, series, D, height = 190, fmtVal = compact }) {
     );
 }
 
-function MultiLine({ labels, series, D, height = 190, fmtVal = v => `${v.toFixed(1)}%` }) {
+function MultiLine({ labels, series, D, height = 190, fmtVal = v => `${v.toFixed(1)}%`, fmtAxis = v => `${v.toFixed(0)}%` }) {
     const [ref, w] = useMeasure();
     const [hi, setHi] = useState(null);
     const all = series.flatMap(s => s.values).filter(v => v != null);
@@ -391,7 +403,7 @@ function MultiLine({ labels, series, D, height = 190, fmtVal = v => `${v.toFixed
                         {grid.map((g, i) => (
                             <g key={i}>
                                 <line x1={padL} x2={w - padR} y1={y(g)} y2={y(g)} stroke={D.border} strokeDasharray={i === 0 ? "0" : "3 4"} />
-                                <text x={padL - 6} y={y(g) + 3.5} textAnchor="end" fontSize="9.5" fontFamily={MONO} fill={D.muted}>{g.toFixed(0)}%</text>
+                                <text x={padL - 6} y={y(g) + 3.5} textAnchor="end" fontSize="9.5" fontFamily={MONO} fill={D.muted}>{fmtAxis(g)}</text>
                             </g>
                         ))}
                         {hi != null && <line x1={x(hi)} x2={x(hi)} y1={padT} y2={padT + plotH} stroke={D.muted} strokeDasharray="3 3" opacity=".6" />}
@@ -461,6 +473,18 @@ function SignalItem({ s, C, D }) {
                 <div style={{ fontSize: 12.5, color: D.subtext, lineHeight: 1.5, marginTop: 2 }}>{s.detail}</div>
             </div>
         </div>
+    );
+}
+
+// Strongest signals first; the rest open in place.
+function SignalList({ items, empty, C, D, limit = 3 }) {
+    const [open, setOpen] = useState(false);
+    if (!items.length) return <div style={{ padding: "14px 0", fontSize: 12.5, color: D.muted }}>{empty}</div>;
+    return (
+        <>
+            {items.slice(0, open ? 8 : limit).map(s => <SignalItem key={s.tag + s.title} s={s} C={C} D={D} />)}
+            {items.length > limit && <MoreButton open={open} onClick={() => setOpen(o => !o)} more={`${Math.min(items.length, 8) - limit} more`} D={D} style={{ marginTop: 6 }} />}
+        </>
     );
 }
 
@@ -666,20 +690,6 @@ function RatioCard({ card, C, D }) {
     );
 }
 
-// ─── HERO SCORE (ring + verdict; used for both fundamental and technical) ─────
-function HeroScore({ score, color, size, label, verdict, isPhone, children }) {
-    return (
-        <div style={{ display: "flex", alignItems: "center", gap: 16, flexDirection: isPhone ? "row" : "column", textAlign: isPhone ? "left" : "center", maxWidth: isPhone ? "none" : 168 }}>
-            <ScoreRing score={score} color={color} size={size} />
-            <div>
-                <div style={{ fontSize: 10.5, fontWeight: 600, letterSpacing: ".14em", textTransform: "uppercase", color: "rgba(255,255,255,0.5)" }}>{label}</div>
-                <div style={{ fontSize: 14.5, fontWeight: 600, color, marginTop: 4, lineHeight: 1.3 }}>{verdict}</div>
-                {children}
-            </div>
-        </div>
-    );
-}
-
 // ─── PRICE + 50/200-DMA CHART (inline SVG, hover tooltip, crossover markers) ──
 function PriceMAChart({ labels, price, s50, s200, crosses, D, C, height = 250 }) {
     const [ref, w] = useMeasure();
@@ -792,169 +802,276 @@ function FootprintRow({ group, hits, total, color, D }) {
     );
 }
 
-// ─── BUSINESS ANALYSIS (research) ─────────────────────────────────────────────
+// ─── FULL ANALYSIS READER ─────────────────────────────────────────────────────
+// Opens inside the About card. Each analysis field becomes a tab, its headings become an index, and one
+// topic is shown at a time.
 const ANALYSIS_TABS = [
-    { key: "business_overview", label: "Overview", desc: "Company profile & market position" },
-    { key: "financial_analysis", label: "Financials", desc: "P&L, balance sheet & cash flows" },
-    { key: "investment_thesis", label: "Thesis", desc: "Bull & bear case arguments" },
-    { key: "risks_and_outlook", label: "Risks", desc: "Key risks & 12–18M outlook" },
+    { key: "business_overview", label: "Overview" },
+    { key: "financial_analysis", label: "Financials" },
+    { key: "investment_thesis", label: "Thesis" },
+    { key: "risks_and_outlook", label: "Risks and outlook" },
 ];
-const TAB_COLORS = ["#3b82f6", "#10b981", "#f59e0b", "#ef4444"];
 
-function ResearchCard({ analysis, D, C }) {
-    const [active, setActive] = useState(0);
-    if (!analysis) return null;
-    const tab = ANALYSIS_TABS[active], tc = TAB_COLORS[active];
-    const content = analysis[tab.key] || "";
-    const date = analysis.analyzed_at ? new Date(analysis.analyzed_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : null;
+// "Quarterly Trend (₹ Crore)" → { title: "Quarterly Trend", note: "₹ Crore" }; table names never reach the reader.
+function topicHead(line) {
+    const t = line.replace(/^#+\s*/, "").replace(/\*\*/g, "").replace(/:\s*$/, "").trim();
+    const m = t.match(/^(.{3,}?)\s*\(([^()]+)\)$/);
+    const note = m ? m[2].split(/[,;]\s*/).filter(x => !/company_financials|stock_ratios|stored/i.test(x)).join(", ") : "";
+    const base = m ? m[1] : t;
+    const d = base.indexOf(" — ");
+    return { title: d > 3 ? base.slice(0, d) : base, note: [d > 3 ? base.slice(d + 3) : "", note].filter(Boolean).join(", ") };
+}
+
+function splitTopics(md) {
+    const lines = String(md || "").replace(/\r/g, "").trim().split("\n");
+    if (/^##?\s/.test(lines[0] || "")) lines.shift(); // "## Business Overview — Company": the tab already says this
+    const hash = l => /^\s*#{2,3}\s/.test(l), bold = l => /^\s*\*\*[^*]{3,90}\*\*:?\s*$/.test(l);
+    const isHead = lines.filter(hash).length >= 2 ? hash : l => hash(l) || bold(l);
+    const out = [{ title: "Summary", note: "", body: [] }];
+    lines.forEach(l => { if (isHead(l)) out.push({ ...topicHead(l), body: [] }); else out[out.length - 1].body.push(l); });
+    return out.map(t => ({ ...t, body: t.body.join("\n").replace(/^[\s-]*\n|\n\s*---\s*$/g, "").trim() })).filter(t => t.body);
+}
+
+function AnalysisReader({ analysis, D }) {
+    const tabs = useMemo(() => ANALYSIS_TABS.map(t => ({ ...t, topics: splitTopics(analysis[t.key]) })).filter(t => t.topics.length), [analysis]);
+    const [ti, setTi] = useState(0);
+    const [pi, setPi] = useState(0);
+    if (!tabs.length) return null;
+    const topics = tabs[ti].topics, topic = topics[pi] || topics[0];
     return (
-        <Card D={D} id="ptd-research" pad={0} style={{ overflow: "hidden" }}>
-            <div style={{ padding: "22px 24px 0", display: "flex", justifyContent: "space-between", gap: 16, flexWrap: "wrap", alignItems: "flex-start" }}>
-                <div>
-                    <div style={{ fontSize: 10.5, fontWeight: 600, letterSpacing: ".14em", textTransform: "uppercase", color: D.muted, marginBottom: 5 }}>Research & analysis</div>
-                    <div style={{ fontSize: 22, fontWeight: 600, letterSpacing: "-0.02em", color: D.text }}>Business analysis</div>
-                    <div style={{ fontSize: 12.5, color: D.subtext, marginTop: 5 }}>
-                        {[analysis.company_name, analysis.sector, date].filter(Boolean).join("  ·  ")}
-                    </div>
-                </div>
+        <>
+            <div className="ptd-rtabs" role="tablist" aria-label="Analysis">
+                {tabs.map((t, i) => <button key={t.key} role="tab" aria-selected={ti === i} onClick={() => { setTi(i); setPi(0); }}>{t.label}</button>)}
             </div>
-            <div style={{ display: "flex", gap: 4, padding: "18px 24px 0", overflowX: "auto", scrollbarWidth: "none", borderBottom: `1px solid ${D.border}` }}>
-                {ANALYSIS_TABS.map((t, i) => (
-                    <button key={t.key} onClick={() => setActive(i)} style={{
-                        border: "none", background: "transparent", cursor: "pointer", padding: "10px 14px 12px", fontFamily: SANS, fontSize: 13,
-                        fontWeight: active === i ? 600 : 500, color: active === i ? TAB_COLORS[i] : D.subtext, whiteSpace: "nowrap",
-                        borderBottom: `2px solid ${active === i ? TAB_COLORS[i] : "transparent"}`, marginBottom: -1, transition: "color .15s",
-                    }}>{t.label}</button>
-                ))}
+            <div className="ptd-reader" key={tabs[ti].key}>
+                <nav className="ptd-rindex" aria-label={`${tabs[ti].label} topics`}>
+                    {topics.map((t, i) => <button key={i} aria-current={topic === t} onClick={() => setPi(i)}>{t.title}</button>)}
+                </nav>
+                <article key={pi} style={{ minWidth: 0, animation: "ptdReveal .22s ease both" }}>
+                    <h3 style={{ margin: 0, fontSize: 16, fontWeight: 600, letterSpacing: "-0.015em", lineHeight: 1.3, color: D.text }}>{topic.title}</h3>
+                    {topic.note && <div style={{ fontSize: 13, color: D.muted, marginTop: 5 }}>{topic.note}</div>}
+                    <div style={{ marginTop: 14 }}><MarkdownLite text={topic.body} /></div>
+                </article>
             </div>
-            <div style={{ padding: "6px 24px 0", fontSize: 12, color: D.muted }}>{tab.desc}</div>
-            <div key={active} style={{ padding: "8px 24px 28px", maxHeight: 620, overflowY: "auto", animation: "ptdFadeIn .3s ease both" }}>
-                {content ? <MarkdownLite text={content} D={D} accentColor={tc} /> : <div style={{ padding: "28px 0", color: D.muted, fontSize: 13 }}>No content for this section yet.</div>}
-            </div>
-        </Card>
+        </>
     );
 }
 
-// ─── MARKDOWN-LITE RENDERER (Premium) ────────────────────────────────────────
-function MarkdownLite({ text, D, accentColor }) {
-    if (!text) return null;
-    const acc = accentColor || D.accent;
-    const lines = text.split("\n");
-    const elements = [];
+// ─── MARKDOWN-LITE RENDERER (styles: .ptd-md) ─────────────────────────────────
+const mdInline = str => str.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((s, i) => (
+    s.startsWith("**") && s.endsWith("**") && s.length > 4 ? <strong key={i} style={{ fontWeight: 600 }}>{s.slice(2, -2)}</strong>
+        : s.startsWith("`") && s.endsWith("`") && s.length > 2 ? <code key={i} style={{ fontFamily: MONO, fontSize: "0.9em" }}>{s.slice(1, -1)}</code> : s
+));
+const mdCells = row => row.trim().replace(/^\||\|$/g, "").split("|").map(c => c.trim());
+const mdNumeric = c => /^[~<>≈+\-–−₹$(]*\s*[₹$]?\s*[\d.,]+/.test(c.replace(/\*/g, "")) && c.replace(/\*/g, "").length <= 18;
+
+function MarkdownLite({ text }) {
+    const lines = String(text || "").replace(/\r/g, "").split("\n");
+    const out = [];
+    const isBullet = l => /^\s*[-*•]\s+/.test(l), isNum = l => /^\s*\d+[.)]\s+/.test(l);
     let i = 0;
-
-    const parseInline = (str) => {
-        const parts = str.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
-        return parts.map((p, idx) => {
-            if (p.startsWith("**") && p.endsWith("**")) return (
-                <strong key={idx} style={{ fontWeight: 700, color: D.text }}>{p.slice(2, -2)}</strong>
-            );
-            if (p.startsWith("`") && p.endsWith("`")) return (
-                <code key={idx} style={{ fontFamily: "'DM Mono', monospace", fontSize: "0.85em", background: withAlpha(acc, 0.10), padding: "2px 6px", borderRadius: 5, color: acc, border: `1px solid ${withAlpha(acc, 0.18)}` }}>{p.slice(1, -1)}</code>
-            );
-            return p;
-        });
-    };
-
     while (i < lines.length) {
-        const line = lines[i];
-
-        if (line.startsWith("# ")) {
-            elements.push(
-                <div key={i} style={{ margin: "28px 0 12px", paddingBottom: 12, borderBottom: `1px solid ${withAlpha(acc, 0.20)}` }}>
-                    <h1 style={{ fontSize: 20, fontWeight: 800, color: D.text, margin: 0, letterSpacing: "-0.04em", fontFamily: "'DM Sans', sans-serif", lineHeight: 1.2 }}>{line.slice(2)}</h1>
-                </div>
-            );
-        } else if (line.startsWith("## ")) {
-            elements.push(
-                <div key={i} style={{ display: "flex", alignItems: "center", gap: 10, margin: "22px 0 8px" }}>
-                    <div style={{ width: 3, height: 18, borderRadius: 2, background: acc, flexShrink: 0 }} />
-                    <h2 style={{ fontSize: 15, fontWeight: 700, color: D.text, margin: 0, letterSpacing: "-0.025em", fontFamily: "'DM Sans', sans-serif" }}>{line.slice(3)}</h2>
-                </div>
-            );
-        } else if (line.startsWith("### ")) {
-            elements.push(
-                <h3 key={i} style={{ fontSize: 11, fontWeight: 800, color: acc, margin: "16px 0 6px", textTransform: "uppercase", letterSpacing: ".12em", fontFamily: "'DM Sans', sans-serif" }}>{line.slice(4)}</h3>
-            );
-        } else if (line.trim().startsWith("|") && line.trim().endsWith("|")) {
-            const tableLines = [];
-            while (i < lines.length && lines[i].trim().startsWith("|")) {
-                tableLines.push(lines[i]);
-                i++;
-            }
-            const dataLines = tableLines.filter(l => !/^[\s|:-]+$/.test(l));
-            const headers = dataLines[0]?.split("|").slice(1, -1).map(h => h.trim()) || [];
-            const bodyRows = dataLines.slice(1);
-            elements.push(
-                <div key={`table-${i}`} style={{ overflowX: "auto", margin: "16px 0", borderRadius: 12, border: `1px solid ${D.panelBorder}`, boxShadow: `0 2px 12px ${withAlpha(D.text, 0.04)}` }}>
-                    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12, fontFamily: "'DM Sans', sans-serif" }}>
-                        <thead>
-                            <tr style={{ background: D.isDark ? withAlpha("#0f172a", 0.8) : withAlpha(acc, 0.05) }}>
-                                {headers.map((h, hi) => (
-                                    <th key={hi} style={{ padding: "10px 14px", textAlign: "left", color: acc, fontWeight: 700, fontSize: 10, textTransform: "uppercase", letterSpacing: ".1em", borderBottom: `1px solid ${D.panelBorder}`, whiteSpace: "nowrap" }}>{h}</th>
-                                ))}
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {bodyRows.map((row, ri) => {
-                                const cells = row.split("|").slice(1, -1).map(c => c.trim());
-                                return (
-                                    <tr key={ri} style={{ borderBottom: ri < bodyRows.length - 1 ? `1px solid ${D.panelBorder}` : "none", background: ri % 2 === 0 ? "transparent" : withAlpha(D.text, D.isDark ? 0.03 : 0.02) }}>
-                                        {cells.map((cell, ci) => (
-                                            <td key={ci} style={{ padding: "9px 14px", color: ci === 0 ? D.text : D.subtext, fontWeight: ci === 0 ? 600 : 400, verticalAlign: "top", lineHeight: 1.55, fontSize: 12 }}>{parseInline(cell)}</td>
-                                        ))}
-                                    </tr>
-                                );
-                            })}
-                        </tbody>
-                    </table>
-                </div>
+        const l = lines[i], t = l.trim(), key = i;
+        if (!t || /^-{3,}$/.test(t)) { i++; continue; }
+        if (t.startsWith("|")) {
+            const rows = [];
+            while (i < lines.length && lines[i].trim().startsWith("|")) { if (!/^[\s|:-]+$/.test(lines[i])) rows.push(mdCells(lines[i])); i++; }
+            const [head = [], ...body] = rows;
+            // A column is right-aligned when most of its filled cells are numbers.
+            const num = head.map((_, c) => { const v = body.map(r => r[c]).filter(x => x && !/^[—–-]$/.test(x)); return c > 0 && v.length > 0 && v.filter(mdNumeric).length >= v.length * 0.6; });
+            out.push(
+                <div className="tbl" key={key}><table>
+                    <thead><tr>{head.map((h, c) => <th key={c} className={num[c] ? "num" : undefined}>{mdInline(h)}</th>)}</tr></thead>
+                    <tbody>{body.map((r, ri) => <tr key={ri}>{r.map((c, ci) => <td key={ci} className={num[ci] ? "num" : undefined}>{mdInline(c)}</td>)}</tr>)}</tbody>
+                </table></div>
             );
             continue;
-        } else if (/^\d+\.\s/.test(line)) {
-            const listItems = [];
-            while (i < lines.length && /^\d+\.\s/.test(lines[i])) {
-                listItems.push(lines[i].replace(/^\d+\.\s/, ""));
-                i++;
-            }
-            elements.push(
-                <ol key={`ol-${i}`} style={{ paddingLeft: 0, marginBottom: 14, listStyle: "none", fontFamily: "'DM Sans', sans-serif" }}>
-                    {listItems.map((item, idx) => (
-                        <li key={idx} style={{ display: "flex", gap: 12, fontSize: 13.5, color: D.text, lineHeight: 1.7, marginBottom: 8, alignItems: "flex-start" }}>
-                            <span style={{ minWidth: 22, height: 22, borderRadius: 6, background: withAlpha(acc, 0.12), color: acc, fontSize: 11, fontWeight: 800, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, marginTop: 1, fontFamily: "'DM Mono', monospace" }}>{idx + 1}</span>
-                            <span style={{ flex: 1 }}>{parseInline(item)}</span>
-                        </li>
-                    ))}
-                </ol>
-            );
-            continue;
-        } else if (line.trim().startsWith("- ") || line.trim().startsWith("* ")) {
-            const listItems = [];
-            while (i < lines.length && (lines[i].trim().startsWith("- ") || lines[i].trim().startsWith("* "))) {
-                listItems.push(lines[i].trim().slice(2));
-                i++;
-            }
-            elements.push(
-                <ul key={`ul-${i}`} style={{ paddingLeft: 0, marginBottom: 12, listStyle: "none", fontFamily: "'DM Sans', sans-serif" }}>
-                    {listItems.map((item, idx) => (
-                        <li key={idx} style={{ display: "flex", gap: 10, fontSize: 13.5, color: D.text, lineHeight: 1.68, marginBottom: 5, alignItems: "flex-start" }}>
-                            <span style={{ width: 6, height: 6, borderRadius: "50%", background: acc, flexShrink: 0, marginTop: 8 }} />
-                            <span style={{ flex: 1 }}>{parseInline(item)}</span>
-                        </li>
-                    ))}
-                </ul>
-            );
-            continue;
-        } else if (line.trim() === "---") {
-            elements.push(<div key={i} style={{ height: 1, background: `linear-gradient(90deg, ${withAlpha(acc, 0.25)} 0%, transparent 100%)`, margin: "20px 0" }} />);
-        } else if (line.trim() === "") {
-            // skip
-        } else {
-            elements.push(<p key={i} style={{ fontSize: 13.5, color: D.isDark ? withAlpha(D.text, 0.82) : withAlpha(D.text, 0.78), lineHeight: 1.75, margin: "0 0 10px", fontFamily: "'DM Sans', sans-serif" }}>{parseInline(line)}</p>);
         }
+        if (isBullet(l) || isNum(l)) {
+            const test = isNum(l) ? isNum : isBullet, items = [];
+            const startAt = isNum(l) ? Number(t.match(/^\d+/)[0]) : 1;
+            while (i < lines.length && (test(lines[i]) || (!lines[i].trim() && test(lines[i + 1] || "")))) { if (lines[i].trim()) items.push(lines[i].trim().replace(/^(?:[-*•]|\d+[.)])\s+/, "")); i++; }
+            const kids = items.map((x, k) => <li key={k}>{mdInline(x)}</li>);
+            out.push(test === isNum ? <ol key={key} start={startAt}>{kids}</ol> : <ul key={key}>{kids}</ul>);
+            continue;
+        }
+        if (/^#{1,6}\s/.test(t) || /^\*\*[^*]+\*\*:?$/.test(t)) out.push(<h4 key={key}>{t.replace(/^#+\s*|\*\*/g, "").replace(/:$/, "")}</h4>);
+        else if (/^\*[^*\s]/.test(t)) out.push(<p key={key} className="note">{mdInline(t.replace(/^\*([^*]+)\*$/, "$1"))}</p>);
+        else out.push(<p key={key}>{mdInline(t)}</p>);
         i++;
     }
-    return <div>{elements}</div>;
+    return <div className="ptd-md">{out}</div>;
+}
+
+// ─── ABOUT THE COMPANY ────────────────────────────────────────────────────────
+// Condensed profile built from company_analyses.business_overview (markdown). Two layouts exist in the table:
+//   narrative  "What the Company Does" paragraph, then segments as a table or list
+//   snapshot   "Company Snapshot" Item/Detail table, then a segments table (no opening paragraph)
+// Dated results, peer tables and milestones are left to the Research section, which shows the full text.
+const ABOUT_SEG_RE = /segment|business mix|business structure|vertical|product|division|portfolio|revenue mix|revenue stream|format|loan mix|lending|group structure|assets|technolog|sales channel|distribution mix/i;
+const ABOUT_NOT_SEG_RE = /headline|peer|competitive|moat|milestone|snapshot|geograph|financial data|strategic|license/i;
+const ABOUT_FACT_SKIP = /market cap|m-?cap|\bshares\b|implied price|listing price|revenue|\bp\/e\b|^Q\d\b/i; // moves daily or shown live elsewhere on the page
+const ABOUT_INLINE_FACT = /^(geography|key (?:oem )?customers|key oem relationships|customers|manufacturing|capacity|key capacity|operations|ownership|promoter|scale|market position)\b/i;
+const aboutPlain = s => String(s || "").replace(/\*\*|`/g, "").replace(/\s+/g, " ").trim();
+const aboutHead = s => aboutPlain(s).replace(/^#+\s*/, "").replace(/:$/, "").trim();
+
+function parseAboutBlocks(md) {
+    const lines = String(md || "").replace(/\r/g, "").split("\n").map(l => l.trim());
+    const secs = [{ title: "", paras: [], rows: [], items: [], inline: [] }];
+    let after = null; // what the previous line was, so wrapped list text is not mistaken for a paragraph
+    lines.forEach(l => {
+        const cur = secs[secs.length - 1];
+        if (!l || l === "---") { after = null; return; }
+        if (/^#{1,6}\s/.test(l) || /^\*\*[^*]+\*\*:?$/.test(l)) {
+            secs.push({ title: aboutHead(l), paras: [], rows: [], items: [], inline: [] });
+            after = null;
+        } else if (l.startsWith("|")) {
+            if (after !== "table" && cur.rows.length) { // a second table under one heading: keep it apart from the first
+                secs.push({ title: "", paras: [], rows: [], items: [], inline: [] });
+                after = "table";
+                return;
+            }
+            if (!/^[\s|:-]+$/.test(l)) cur.rows.push(l.replace(/^\||\|$/g, "").split("|").map(aboutPlain));
+            after = "table";
+        } else if (/^(?:[-*•]|\d+[.)])\s+/.test(l)) {
+            cur.items.push(l.replace(/^(?:[-*•]|\d+[.)])\s+/, ""));
+            after = "list";
+        } else {
+            const m = l.match(/^\*\*([^*]{2,60}?):?\*\*:?\s+(.+)$/);
+            if (m && /:\*\*|\*\*:/.test(l.slice(0, m[1].length + 6))) cur.inline.push([aboutPlain(m[1]), aboutPlain(m[2])]);
+            else if (after !== "list") cur.paras.push(aboutPlain(l));
+            after = "para";
+        }
+    });
+    return secs;
+}
+
+// "**Name (30%):** detail" / "Name: detail" / "**Name** — detail" → { name, desc }
+function aboutItem(raw) {
+    const m = raw.match(/^\*\*(.+?)\*\*\s*(.*)$/) || raw.match(/^([^:]{2,70}):\s+(.+)$/);
+    if (!m) {
+        const t = aboutPlain(raw), sp = t.length > 45 ? t.match(/^(.{4,60}?)(?:\s+—\s+|\s+(?=\())(.+)$/) : null;
+        return sp ? { name: sp[1], desc: sp[2].replace(/^\(([^()]*)\)$/, "$1") } : { name: t, desc: "" };
+    }
+    let name = aboutPlain(m[1]).replace(/:$/, ""), desc = aboutPlain(m[2]);
+    const par = desc.match(/^(\([^)]*\)):\s*(.*)$/); // "**Name** (~80% revenue): detail"
+    if (par) { name += ` ${par[1]}`; desc = par[2]; }
+    return { name, desc: desc.replace(/^[:—–-]\s*/, "") };
+}
+
+function aboutSegments(sec) {
+    if (sec.rows.length >= 3) { // header + at least two rows
+        const [head, ...body] = sec.rows;
+        const cut = body.findIndex((r, i) => i > 1 && r.slice(1).every(c => !c)); // a label-only row starts a second table (e.g. "Geography")
+        const rows = (cut > 0 ? body.slice(0, cut) : body).filter(r => r[0] && !/^(?:total\b|Q\d\b)/i.test(r[0]));
+        const cells = i => rows.map(r => r[i] || "");
+        const wordy = i => cells(i).filter(c => (c.match(/[A-Za-z]{3,}/g) || []).length >= 1 && !/^[~₹$+\-–\d]/.test(c)).length >= rows.length * 0.6;
+        const dated = h => /\bQ\d\b|growth|margin|ebitda|yoy|result|trend|outlook|ebit\b/i.test(h);
+        const idx = head.map((_, i) => i).slice(1);
+        const di = idx.find(i => !dated(head[i]) && wordy(i));
+        const si = idx.find(i => i !== di && /share|mix|%|contribution|weight/i.test(head[i]) && !/growth|margin|ebitda|market share/i.test(head[i]) && cells(i).filter(c => /\d.*%/.test(c) && c.length <= 16).length >= rows.length * 0.6);
+        return rows.map(r => ({ name: r[0], desc: di ? r[di] || "" : "", stat: si && /\d.*%/.test(r[si] || "") && r[si].length <= 16 ? r[si] : "", statLabel: si ? head[si] : "" }));
+    }
+    return sec.items.length >= 2 ? sec.items.filter(t => !/^no\s/i.test(t)).map(aboutItem) : [];
+}
+
+function buildAbout(analysis) {
+    if (!analysis || !analysis.business_overview) return null;
+    const secs = parseAboutBlocks(analysis.business_overview);
+    const does = secs.find(s => /what the company/i.test(s.title));
+    const snap = secs.find(s => /company snapshot/i.test(s.title));
+
+    let lead = does ? does.paras[0] || "" : "";
+    if (!lead && !snap) lead = (secs.find(s => !/^note\b/i.test(s.title) && s.paras.some(p => p.length > 90)) || { paras: [] }).paras.find(p => p.length > 90) || "";
+    lead = lead.replace(/:$/, ".");
+
+    const facts = [];
+    const pushFact = (k, v) => { if (k && v && !ABOUT_FACT_SKIP.test(k) && !/\bstored\b|company_financials/i.test(v) && !facts.some(f => f[0].toLowerCase() === k.toLowerCase())) facts.push([k, v]); };
+    if (snap) snap.rows.slice(1).forEach(r => pushFact(r[0], r[1]));
+    secs.forEach(s => s.inline.forEach(([k, v]) => { if (ABOUT_INLINE_FACT.test(k)) pushFact(k, v); }));
+
+    // Named segment sections first, then a list inside "What the Company Does", then bare revenue splits.
+    const named = secs.filter(s => s !== does && ABOUT_SEG_RE.test(s.title) && !ABOUT_NOT_SEG_RE.test(s.title));
+    const isMix = s => /^(?:post-\S+ )?(?:revenue|loan) mix/i.test(s.title);
+    const cands = [...named.filter(s => !isMix(s)), ...(does ? [does] : []), ...named.filter(isMix)];
+    let segments = [], segTitle = "";
+    for (const s of cands) {
+        const list = aboutSegments(s);
+        if (list.length >= 2) { segments = list; segTitle = s === does ? "What it offers" : s.title; break; }
+    }
+
+    const pos = secs.find(s => /^competitive position|^market position/i.test(s.title) && (s.paras.length || s.items.length));
+    const position = pos ? { title: pos.title, text: pos.paras[0] || "", items: pos.paras.length ? [] : pos.items.slice(0, 4).map(aboutPlain) } : null;
+    if (!lead && !facts.length && !segments.length) return null;
+    return { lead, facts: facts.slice(0, 7), segments, segTitle, position };
+}
+
+// Opening line: whole sentences up to ~300 characters, so the card stays a quick read.
+function aboutIntro(text) {
+    const parts = String(text || "").match(/[^.!?]+(?:[.!?](?!\s|$)[^.!?]*)*[.!?]*\s*/g) || [];
+    let out = "";
+    for (const s of parts) { if (out && (out + s).length > 300 && !/\b(?:Ltd|Inc|Co|Dr|Mr|vs|No|approx|[A-Z])\.\s*$/.test(out)) break; out += s; }
+    return out.trim();
+}
+const ABOUT_FACT_ORDER = [/^(?:headquarters|hq\b)/i, /^(?:ownership|promoter|parent|group|major shareholders|key shareholder)/i, /^(?:md|ceo|country md|founder|executive chairman|chairman|management)/i, /^(?:founded|formed|listed|in india since|origin)/i];
+function aboutFacts(about) {
+    const picked = [];
+    ABOUT_FACT_ORDER.forEach(re => { const f = about.facts.find(x => re.test(x[0]) && !picked.includes(x)); if (f) picked.push(f); });
+    about.facts.forEach(f => { if (picked.length < 4 && !picked.includes(f)) picked.push(f); });
+    return picked.slice(0, 4);
+}
+
+function AboutCard({ analysis, raw, symbol, D }) {
+    const about = useMemo(() => buildAbout(analysis), [analysis]);
+    const name = analysis?.company_name || shortName(raw?.name) || symbol;
+    const sector = String(analysis?.sector || raw?.sector || "").trim();
+    const wrap = { padding: "clamp(16px, 1.6vw, 20px)" };
+    const intro = { margin: 0, fontSize: 14, lineHeight: 1.65, color: D.text, maxWidth: "110ch" };
+    const cutAt = sector.indexOf(" — ");
+    const area = cutAt > 0 ? sector.slice(0, cutAt) : sector;
+
+    if (!about) {
+        return (
+            <Card D={D} id="ptd-about" pad={0}>
+                <div style={wrap}>
+                    <CardTitle D={D} title={`About ${name}`} sub={sector || null} />
+                    <p style={{ ...intro, fontSize: 13, color: D.muted }}>A written profile isn't available for this company yet.</p>
+                </div>
+            </Card>
+        );
+    }
+
+    const lead = cap1(aboutIntro(about.lead) || (cutAt > 0 ? sector.slice(cutAt + 3) : sector));
+    const facts = aboutFacts(about);
+    const segNames = about.segments.map(s => s.name.replace(/\s*\([^)]*\)\s*$/, ""));
+    const segText = segNames.slice(0, 5).join(", ") + (segNames.length > 5 ? ` and ${segNames.length - 5} more` : "");
+    const date = analysis.analyzed_at ? parseIst(String(analysis.analyzed_at).replace(/([+-]\d{2})$/, "$1:00")) : null;
+    const asOf = date ? `${date.d} ${MONTHS[date.mo]} ${date.y}` : null;
+    const fact = (k, v, wide) => (
+        <div key={k} className={wide ? "wide" : undefined} style={{ minWidth: 0 }}>
+            <dt style={{ fontSize: 12, color: D.muted }}>{k}</dt>
+            <dd className="ptd-clamp" title={v} style={{ margin: "4px 0 0", fontSize: 13, fontWeight: 500, lineHeight: 1.5, color: D.text }}>{v}</dd>
+        </div>
+    );
+    return (
+        <Card D={D} id="ptd-about" pad={0}>
+            <div style={wrap}>
+                <CardTitle D={D} title={`About ${name}`} sub={lead === sector ? null : area}
+                    right={asOf && <span style={{ fontSize: 12.5, color: D.muted }}>Updated {asOf}</span>} />
+                <p style={intro}>{lead}</p>
+                <dl className="ptd-facts" style={{ "--n": Math.max(1, facts.length + (segText ? 2 : 0)) }}>
+                    {segText && fact("Businesses", segText, true)}
+                    {facts.map(([k, v]) => fact(k, v))}
+                </dl>
+            </div>
+            <AnalysisReader analysis={analysis} D={D} />
+        </Card>
+    );
+}
+// One-sentence version for the overview
+function aboutLead(analysis) {
+    const about = buildAbout(analysis);
+    return about ? cap1(aboutIntro(about.lead)) || null : null;
 }
 
 // ─── SHAREHOLDING / PRICE PARSERS ─────────────────────────────────────────────
@@ -1037,6 +1154,7 @@ const SCREEN_DEFS = [
 // search_vector, isin, created_at and the pipeline flags (priority/processed/status) never leave the server.
 // Paging is keyset-based on (announcement_datetime, seq_id) so each page is a single index range scan.
 const ANN_PAGE = 100;
+const ANN_PREVIEW = 6; // rows shown before "Show all"
 const ANN_COLS = "seq_id,category,announcement_text,announcement_datetime,attachment_url,attachment_size,tags";
 const ANN_TTL = 5 * 60 * 1000;
 const ANN_CACHE = new Map(); // symbol -> { rows, hasMore, ts }  (revisits within 5 min are instant)
@@ -1291,6 +1409,7 @@ function AnnouncementsSection({ symbol, company, D, C }) {
     const [q, setQ] = useState("");
     const [material, setMaterial] = useState(false);
     const [showRoutine, setShowRoutine] = useState(false);
+    const [allRows, setAllRows] = useState(false);
 
     const start = useCallback(() => {
         if (abortRef.current) abortRef.current.abort();
@@ -1399,6 +1518,15 @@ function AnnouncementsSection({ symbol, company, D, C }) {
         return { rows, groups };
     }, [st.rows, bucket, q, material, showRoutine]);
 
+    const shown = useMemo(() => {
+        if (allRows) return list.groups;
+        let left = ANN_PREVIEW;
+        const out = [];
+        for (const g of list.groups) { if (left <= 0) break; out.push({ ...g, items: g.items.slice(0, left) }); left -= g.items.length; }
+        return out;
+    }, [list, allRows]);
+    const foldedN = allRows ? 0 : Math.max(0, list.rows.length - ANN_PREVIEW);
+
     const routineN = view.counts.routine || 0;
     const hiddenRoutine = bucket === "all" && !showRoutine ? routineN : 0;
     const filtersOn = bucket !== "all" || q.trim() !== "" || material;
@@ -1421,9 +1549,9 @@ function AnnouncementsSection({ symbol, company, D, C }) {
     const maxBar = Math.max(1, ...view.months.map(m => m.total));
 
     return (
-        <div ref={rootRef} id="ptd-announcements" style={{ scrollMarginTop: 64 }}>
+        <div ref={rootRef} id="ptd-announcements" style={{ scrollMarginTop: 72 }}>
             <Card D={D}>
-                <CardTitle D={D} kicker="Exchange filings" title="Corporate announcements"
+                <CardTitle D={D} title="Corporate announcements"
                     sub={`Every NSE disclosure by ${company || sym}, newest first, grouped by what it means for the stock. Open any row's file for the original filing.`}
                     right={<Chip color={D.accent}>NSE feed</Chip>} />
 
@@ -1520,7 +1648,7 @@ function AnnouncementsSection({ symbol, company, D, C }) {
                             </div>
                         ) : (
                             <div style={{ borderTop: `1px solid ${D.border}` }}>
-                                {list.groups.map(g => (
+                                {shown.map(g => (
                                     <div key={g.key}>
                                         <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "14px 8px 4px" }}>
                                             <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: ".12em", textTransform: "uppercase", color: D.muted, whiteSpace: "nowrap" }}>{g.label}</span>
@@ -1533,7 +1661,11 @@ function AnnouncementsSection({ symbol, company, D, C }) {
                             </div>
                         )}
 
-                        {hiddenRoutine > 0 && list.groups.length > 0 && (
+                        {(foldedN > 0 || (allRows && list.rows.length > ANN_PREVIEW)) && (
+                            <MoreButton open={allRows} onClick={() => setAllRows(v => !v)} more={`Show all ${list.rows.length} filings`} less="Show latest only" D={D} style={{ margin: "14px 0 0 8px" }} />
+                        )}
+
+                        {foldedN === 0 && hiddenRoutine > 0 && list.groups.length > 0 && (
                             <div style={{ marginTop: 10, padding: "10px 12px", borderRadius: 10, background: D.soft, fontSize: 12, color: D.subtext, display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
                                 <span>{hiddenRoutine} routine filings hidden (trading-window notices, newspaper copies, letters to shareholders).</span>
                                 <button onClick={() => setShowRoutine(true)} style={{ border: "none", background: "none", cursor: "pointer", color: D.accent, fontWeight: 600, fontSize: 12, padding: 0 }}>Show them</button>
@@ -1542,7 +1674,7 @@ function AnnouncementsSection({ symbol, company, D, C }) {
 
                         <div style={{ marginTop: 14, display: "flex", flexDirection: "column", alignItems: "center", gap: 8 }}>
                             {st.error && <div style={{ fontSize: 12, color: C.rose }}>{st.error}</div>}
-                            {st.hasMore ? (
+                            {foldedN > 0 ? null : st.hasMore ? (
                                 <button onClick={loadMore} disabled={paging} style={{ ...pill(false, D.accent), padding: "9px 18px", opacity: paging ? 0.6 : 1 }}>
                                     {paging ? "Loading…" : "Load older filings"}
                                 </button>
@@ -2020,7 +2152,7 @@ function PeerPositioning({ model, D, C }) {
     const others = rows.filter(r => !r.is_target && r.dq_ok);
     return (
         <Card D={D}>
-            <CardTitle D={D} kicker="Peer positioning" title={`Standing in ${bench.industry || model.group}`}
+            <CardTitle D={D} title={`Standing in ${bench.industry || model.group}`}
                 sub="Each pillar is the stock's average percentile in its industry: 0 is the weakest company, 100 the strongest. The line marks the median." />
             {!T.dq_ok ? <DqNotice D={D} C={C} /> : (
                 <>
@@ -2060,13 +2192,13 @@ function PeerPositioning({ model, D, C }) {
     );
 }
 
-function PeerTakeaways({ strengths, watch, paused, D, C, kicker = "Peer signals", title = "What the comparison says",
+function PeerTakeaways({ strengths, watch, paused, D, C, title = "What the comparison says",
     sub = "Rule-based reads against the industry median and the companies compared here.",
     posHead = "Edge over peers", negHead = "Behind peers",
     emptyPos = "No clear edge over the industry median.", emptyNeg = "Not trailing the industry on the metrics checked." }) {
     return (
         <Card D={D}>
-            <CardTitle D={D} kicker={kicker} title={title} sub={sub} />
+            <CardTitle D={D} title={title} sub={sub} />
             {paused ? <div style={{ fontSize: 12.5, color: D.muted }}>{paused}</div> : (
                 <div className="ptd-signals">
                     <div>
@@ -2140,7 +2272,7 @@ function PeerStrip({ model, D, C }) {
     const { rows, bench, T } = model;
     return (
         <Card D={D}>
-            <CardTitle D={D} kicker="Percentile map" title="Where it ranks on each metric"
+            <CardTitle D={D} title="Where it ranks on each metric"
                 sub={`Position among all ${bench.companies ?? ""} companies in ${bench.industry || model.group}. Right is always better, so low valuations and low debt sit on the right. Hover a dot for the peer.`}
                 right={<span style={{ display: "inline-flex", alignItems: "center", gap: 7, fontSize: 11.5, color: D.subtext }}>
                     <span style={{ width: 12, height: 12, borderRadius: "50%", background: C.blue, boxShadow: `0 0 0 2px ${withAlpha(C.blue, 0.35)}` }} />{T.nse_code || T.ticker}
@@ -2166,7 +2298,7 @@ function PeerStrip({ model, D, C }) {
 
 // ── Scatter: two metrics against each other, bubble = market cap, cross-hair = industry medians ──
 function PeerScatter({ model, D, C, presets = PEER_SCATTERS, reg = PM, val = (r, k) => r[k],
-    kicker = "Relative value", title = "How it stacks up", sub = "Bubble size is market cap. Dashed lines are the industry medians." }) {
+    title = "How it stacks up", sub = "Bubble size is market cap. Dashed lines are the industry medians." }) {
     const [pid, setPid] = useState(presets[0].id);
     const [ref, w] = useMeasure();
     const [hov, setHov] = useState(null);
@@ -2276,7 +2408,7 @@ function PeerScatter({ model, D, C, presets = PEER_SCATTERS, reg = PM, val = (r,
     }
     return (
         <Card D={D}>
-            <CardTitle D={D} kicker={kicker} title={title} sub={sub} />
+            <CardTitle D={D} title={title} sub={sub} />
             <div style={{ display: presets.length > 1 ? "flex" : "none", gap: 6, flexWrap: "wrap", marginBottom: 12 }}>
                 {presets.map(s => (
                     <button key={s.id} onClick={() => { setPid(s.id); setHov(null); }} className="ptd-peer-pill" data-on={pid === s.id ? "1" : "0"}>{s.label}</button>
@@ -2397,7 +2529,7 @@ function PeerTrends({ model, trends, D, C }) {
     const tPos = lastVals.findIndex(x => x.s.bold);
     return (
         <Card D={D}>
-            <CardTitle D={D} kicker="Trajectory" title="Growth and margin paths" sub={`${M.sub}. Financial years. Tap a company to add or remove it (up to 6).`} />
+            <CardTitle D={D} title="Growth and margin paths" sub={`${M.sub}. Financial years. Tap a company to add or remove it (up to 6).`} />
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
                 {PEER_TREND_METRICS.map(m => (
                     <button key={m.id} onClick={() => setMid(m.id)} className="ptd-peer-pill" data-on={mid === m.id ? "1" : "0"}>{m.label}</button>
@@ -2433,7 +2565,7 @@ function PeerTrends({ model, trends, D, C }) {
 //    Shared by the fundamental view (PM registry) and the technical view (TM registry).
 function PeerTable({ rows, reg = PM, views = PEER_VIEWS, stat, val = (r, k) => r[k], median, medianLabel = "Industry median",
     isOk = r => r.dq_ok, rowNote = r => (!r.dq_ok ? "data under review" : null), defaultSort = { k: "market_cap_cr", dir: -1 },
-    kicker = "Side by side", title = "Peer comparison table",
+    title = "Peer comparison table",
     sub = "Shading ranks each column within this peer set: greener is better, redder is weaker. Click a column to sort.",
     D, C, onSelectTicker }) {
     const [view, setView] = useState(views[0].id);
@@ -2461,7 +2593,7 @@ function PeerTable({ rows, reg = PM, views = PEER_VIEWS, stat, val = (r, k) => r
     const td = { padding: "11px 14px", borderBottom: `1px solid ${D.border}`, whiteSpace: "nowrap" };
     return (
         <Card D={D}>
-            <CardTitle D={D} kicker={kicker} title={title} sub={sub}
+            <CardTitle D={D} title={title} sub={sub}
                 right={<span style={{ fontFamily: MONO, fontSize: 11.5, color: D.muted }}>{ordered.length} companies</span>} />
             <div style={{ display: "flex", gap: 6, overflowX: "auto", scrollbarWidth: "none", paddingBottom: 12 }}>
                 {views.map(v => <button key={v.id} onClick={() => setView(v.id)} className="ptd-peer-pill" data-on={view === v.id ? "1" : "0"}>{v.label}</button>)}
@@ -2673,7 +2805,7 @@ function TechPositioning({ tm, D, C }) {
     const b = tm.breadth;
     return (
         <Card D={D}>
-            <CardTitle D={D} kicker="Technical positioning" title="Standing in this peer group"
+            <CardTitle D={D} title="Standing in this peer group"
                 sub="The same five-pillar model as the Technicals tab, applied to every peer. Rank is within the companies compared here." />
             {!t ? <div style={{ fontSize: 12.5, color: D.muted, padding: "6px 0 10px" }}>Price history isn't available for this stock, so it can't be ranked technically. Peer readings are shown for reference.</div> : (() => {
                 const sc = t.ins.overall, col = statusColor(C, t.ins.oStatus);
@@ -2757,7 +2889,7 @@ function TechRelPerf({ tm, D, C }) {
     const tPos = ranked.findIndex(p => p.r.is_target);
     return (
         <Card D={D}>
-            <CardTitle D={D} kicker="Relative performance" title="Price return vs peers"
+            <CardTitle D={D} title="Price return vs peers"
                 sub="Cumulative return from the start of the window, end-of-day closes. Tap a company in the leaderboard to add or remove it from the chart (up to 6)."
                 right={<div className="ptd-peer-seg small">{REL_RANGES.map(([k]) => <button key={k} data-on={range === k ? "1" : "0"} onClick={() => setRange(k)}>{k}</button>)}</div>} />
             <div className="ptd-relperf">
@@ -2801,7 +2933,7 @@ function TechTemplateMatrix({ tm, D, C }) {
     const th = { padding: "0 3px 8px", fontSize: 9.5, fontWeight: 600, letterSpacing: ".05em", textTransform: "uppercase", color: D.muted, textAlign: "center", lineHeight: 1.25, verticalAlign: "bottom" };
     return (
         <Card D={D}>
-            <CardTitle D={D} kicker="Trend template" title="Who is in a confirmed uptrend?" sub="The eight Stage 2 conditions from the Technicals tab, checked for every peer. Hover a cell for the numbers." />
+            <CardTitle D={D} title="Who is in a confirmed uptrend?" sub="The eight Stage 2 conditions from the Technicals tab, checked for every peer. Hover a cell for the numbers." />
             <div style={{ overflowX: "auto" }}>
                 <table style={{ width: "100%", borderCollapse: "separate", borderSpacing: "0 4px", minWidth: 600 }}>
                     <thead>
@@ -2853,7 +2985,7 @@ function TechScreensMatrix({ tm, D, C }) {
     const th = { padding: "0 3px 8px", fontSize: 9.5, fontWeight: 600, letterSpacing: ".05em", textTransform: "uppercase", color: D.muted, textAlign: "center", verticalAlign: "bottom" };
     return (
         <Card D={D}>
-            <CardTitle D={D} kicker="TechLens screens" title="Screen footprint across peers" sub="Live screen matches today, by group. Hover a cell to see which screens." />
+            <CardTitle D={D} title="Screen footprint across peers" sub="Live screen matches today, by group. Hover a cell to see which screens." />
             <div style={{ overflowX: "auto" }}>
                 <table style={{ width: "100%", borderCollapse: "separate", borderSpacing: "0 4px", minWidth: 480 }}>
                     <thead>
@@ -2897,7 +3029,7 @@ function TechView({ model, tm, D, C, onSelectTicker }) {
     if (tm.have.length < 2) {
         return (
             <Card D={D}>
-                <CardTitle D={D} kicker="Technical view" title="Not enough price data" />
+                <CardTitle D={D} title="Not enough price data" />
                 <div style={{ fontSize: 13, color: D.muted, padding: "4px 0 8px" }}>
                     Price history is available for {tm.have.length} of {tm.rows.length} companies in this peer set, which isn't enough for a technical comparison.
                 </div>
@@ -2911,22 +3043,24 @@ function TechView({ model, tm, D, C, onSelectTicker }) {
                 <TechPositioning tm={tm} D={D} C={C} />
                 <PeerTakeaways strengths={tm.strengths} watch={tm.watch} D={D} C={C}
                     paused={!tm.T._t ? "Technical signals need this stock's price history, which isn't available yet." : null}
-                    kicker="Technical peer signals" title="What the charts say" sub="Rule-based reads on trend, momentum and relative strength against the peer group."
+                    title="What the charts say" sub="Rule-based reads on trend, momentum and relative strength against the peer group."
                     posHead="Ahead of peers" negHead="Behind peers" emptyPos="No clear technical edge over this peer group." emptyNeg="Not trailing the group on the checks run." />
             </div>
             <TechRelPerf tm={tm} D={D} C={C} />
+            <PeerTable rows={tm.rows} reg={TM} views={TECH_VIEWS} stat={tm.stat} val={tm.val} median={k => (k === "stage" ? null : tm.med(k))} medianLabel="Peer median"
+                isOk={r => !!r._t} rowNote={r => (!r._t ? "no price data" : null)} defaultSort={{ k: "tech_score", dir: -1 }}
+                title="Technical comparison table"
+                sub="Shading ranks each column within this peer set: greener is better. RSI, volume and distance from the 50-DMA aren't ranked, since higher isn't simply better."
+                D={D} C={C} onSelectTicker={onSelectTicker} />
+            <Fold D={D} title="Explore the charts" hint="Fundamentals against technicals, screen matches and trend-template checks">
             <div className="ptd-peer-pair">
                 <PeerScatter model={{ rows: tm.rows, bench: model.bench }} presets={PEER_SCATTERS_FT} reg={REG_ALL} val={techVal} D={D} C={C}
-                    kicker="Two lenses" title="Fundamentals vs technicals"
+                    title="Fundamentals vs technicals"
                     sub="Fundamental peer score (industry percentile) against technical score. Bubble size is market cap; lines mark 50." />
                 <TechScreensMatrix tm={tm} D={D} C={C} />
             </div>
             <TechTemplateMatrix tm={tm} D={D} C={C} />
-            <PeerTable rows={tm.rows} reg={TM} views={TECH_VIEWS} stat={tm.stat} val={tm.val} median={k => (k === "stage" ? null : tm.med(k))} medianLabel="Peer median"
-                isOk={r => !!r._t} rowNote={r => (!r._t ? "no price data" : null)} defaultSort={{ k: "tech_score", dir: -1 }}
-                kicker="Side by side" title="Technical comparison table"
-                sub="Shading ranks each column within this peer set: greener is better. RSI, volume and distance from the 50-DMA aren't ranked, since higher isn't simply better."
-                D={D} C={C} onSelectTicker={onSelectTicker} />
+            </Fold>
             <div style={{ fontSize: 11.5, color: D.muted, lineHeight: 1.6, padding: "0 4px" }}>
                 Technical readings use end-of-day, split-adjusted prices and the same scoring as the Technicals tab. RS Rating compares each stock with the whole market; every other rank is within this peer set.
                 {missing > 0 ? ` ${missing} compan${missing === 1 ? "y has" : "ies have"} no price history and ${missing === 1 ? "is" : "are"} left out of the technical ranks.` : ""}
@@ -3023,7 +3157,7 @@ function PeerSection({ symbol, D, C, onSelectTicker }) {
     const tm = useMemo(() => buildTechModel(model, techSt.data), [model, techSt.data]);
 
     return (
-        <div ref={rootRef} id="ptd-peers" style={{ scrollMarginTop: 64, display: "flex", flexDirection: "column", gap: 16 }}>
+        <div ref={rootRef} id="ptd-peers" style={{ scrollMarginTop: 72, display: "flex", flexDirection: "column", gap: 16 }}>
             {(st.status === "idle" || st.status === "loading") && (
                 <Card D={D}>
                     <div style={{ ...kickerCss(D), marginBottom: 6 }}>P2P analysis</div>
@@ -3035,7 +3169,7 @@ function PeerSection({ symbol, D, C, onSelectTicker }) {
             )}
             {st.status === "error" && (
                 <Card D={D}>
-                    <CardTitle D={D} kicker="P2P analysis" title="Peer comparison" />
+                    <CardTitle D={D} title="Peer comparison" />
                     <div style={{ padding: "22px 16px", textAlign: "center", borderRadius: 12, border: `1px solid ${withAlpha(C.rose, 0.25)}`, background: withAlpha(C.rose, 0.07) }}>
                         <div style={{ fontSize: 13.5, color: D.text, fontWeight: 600 }}>Could not load peer data</div>
                         <div style={{ fontSize: 12, color: D.subtext, margin: "4px 0 12px" }}>{st.error}</div>
@@ -3045,7 +3179,7 @@ function PeerSection({ symbol, D, C, onSelectTicker }) {
             )}
             {st.status === "empty" && (
                 <Card D={D}>
-                    <CardTitle D={D} kicker="P2P analysis" title="Peer comparison" />
+                    <CardTitle D={D} title="Peer comparison" />
                     <div style={{ padding: "26px 12px", textAlign: "center", color: D.muted, fontSize: 13 }}>
                         Peer data isn't available for {sym} yet. It appears once the company has an industry classification and reported financials.
                     </div>
@@ -3061,12 +3195,14 @@ function PeerSection({ symbol, D, C, onSelectTicker }) {
                                 <PeerTakeaways strengths={model.strengths} watch={model.watch} D={D} C={C}
                                     paused={!model.T.dq_ok ? "Signals are paused while this stock's data is under review." : null} />
                             </div>
-                            <PeerStrip model={model} D={D} C={C} />
-                            <div className="ptd-peer-pair">
-                                <PeerScatter model={model} D={D} C={C} />
-                                <PeerTrends key={model.T.ticker} model={model} trends={st.trends} D={D} C={C} />
-                            </div>
                             <PeerTable rows={model.rows} stat={model.stat} median={k => (PM[k].med ? model.bench[PM[k].med] : null)} D={D} C={C} onSelectTicker={onSelectTicker} />
+                            <Fold D={D} title="Explore the comparison" hint="Industry percentiles, valuation maps, and growth and margin paths">
+                                <PeerStrip model={model} D={D} C={C} />
+                                <div className="ptd-peer-pair">
+                                    <PeerScatter model={model} D={D} C={C} />
+                                    <PeerTrends key={model.T.ticker} model={model} trends={st.trends} D={D} C={C} />
+                                </div>
+                            </Fold>
                             <div style={{ fontSize: 11.5, color: D.muted, lineHeight: 1.6, padding: "0 4px" }}>
                                 Peers are companies in the same industry, closest in market cap. Percentiles and medians use every company in the industry whose data passes a consistency check
                                 {n(model.bench.flagged_companies) > 0 ? ` (${model.bench.flagged_companies} excluded while under review)` : ""}.
@@ -3101,19 +3237,28 @@ function PeerSection({ symbol, D, C, onSelectTicker }) {
     );
 }
 
-const SECTIONS = [
-    { id: "ptd-snapshot", label: "Snapshot" },
-    { id: "ptd-technicals", label: "Technicals" },
-    { id: "ptd-trends", label: "Trends" },
-    { id: "ptd-valuation", label: "Valuation & ownership" },
-    { id: "ptd-peers", label: "P2P Analysis" },
-    { id: "ptd-ratios", label: "Ratios" },
-    { id: "ptd-research", label: "Research" },
-    { id: "ptd-announcements", label: "Announcements" },
-];
+// Compact score for the masthead: ring, label and verdict on one line
+function MiniScore({ score, color, label, verdict, href, onClick }) {
+    const r = 21, circ = 2 * Math.PI * r;
+    return (
+        <a className="stk-score" href={href} onClick={onClick}>
+            <svg width="50" height="50" viewBox="0 0 50 50" aria-hidden="true">
+                <circle cx="25" cy="25" r={r} fill="none" stroke="rgba(255,255,255,0.13)" strokeWidth="4" />
+                <circle cx="25" cy="25" r={r} fill="none" stroke={color} strokeWidth="4" strokeLinecap="round" strokeDasharray={`${Math.min(Math.max(score / 100, 0), 1) * circ} ${circ}`} transform="rotate(-90 25 25)" />
+                <text x="25" y="30.5" textAnchor="middle" fontFamily={MONO} fontSize="16" fontWeight="600" fill="#fff">{Math.round(score)}</text>
+            </svg>
+            <span><span className="stk-score-label">{label}</span><span style={{ color }}>{verdict}</span></span>
+        </a>
+    );
+}
 
 // ─── MAIN COMPONENT ───────────────────────────────────────────────────────────
-export default function PremiumTickerDashboard({ symbol, T, onSelectTicker }) {
+// page / sub come from the URL (see stockPages.js); onNavigate(page, sub) changes it.
+export default function PremiumTickerDashboard({ symbol, page: pageProp, sub: subProp, T, onNavigate, onSelectTicker, onSetAlert }) {
+    const { page, sub } = resolveStockPage(pageProp, subProp);
+    const rootRef = useRef(null), mastRef = useRef(null), tabsRef = useRef(null);
+    const [stuck, setStuck] = useState(false); // masthead scrolled away: tabs carry the name and price
+    const [ids, setIds] = useState({});        // { bse, website, divYld, basis }
     const [raw, setRaw] = useState(null);
     const [fin, setFin] = useState(null);
     const [analysis, setAnalysis] = useState(null);
@@ -3125,7 +3270,8 @@ export default function PremiumTickerDashboard({ symbol, T, onSelectTicker }) {
     const [foot, setFoot] = useState(null); // TechLens screen footprint: { ids, done, checked }
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
-    const [activeGroupIdx, setActiveGroupIdx] = useState(0);
+    const [ratioView, setRatioViewRaw] = useState(() => { try { return localStorage.getItem("ptd-ratio-view") === "table" ? "table" : "charts"; } catch { return "charts"; } });
+    const setRatioView = v => { setRatioViewRaw(v); try { localStorage.setItem("ptd-ratio-view", v); } catch { /* storage unavailable */ } };
 
     const { isPhone } = useViewportFlags();
     const D = useMemo(() => buildDashboardTheme(T || {}), [T]);
@@ -3167,7 +3313,7 @@ export default function PremiumTickerDashboard({ symbol, T, onSelectTicker }) {
                 setTechStatus("ready");
             });
         (async () => {
-            setLoading(true); setError(""); setTech(null); setHolding(null); setNseCode(null); setTechStatus("loading"); setTa(null); setFoot(null);
+            setLoading(true); setError(""); setIds({}); setTech(null); setHolding(null); setNseCode(null); setTechStatus("loading"); setTa(null); setFoot(null);
             try {
                 const finCols = "inc_annual,bs_annual,cf_annual,inc_quarterly,bs_quarterly";
                 const [ratioRows, finRowsA, analysisRows] = await Promise.all([
@@ -3193,6 +3339,17 @@ export default function PremiumTickerDashboard({ symbol, T, onSelectTicker }) {
                 // ── secondary, non-blocking: shareholding (technicals load via the RPC above) ──
                 const nse = String(finRows?.[0]?.nse_code || "").trim() || null;
                 setNseCode(nse);
+                // Listing details. Asked for separately because some of these columns may not exist everywhere.
+                const put = o => { if (!cancelled) setIds(p => ({ ...p, ...o })); };
+                get(`company_financials?ticker=eq.${enc}&select=bse_code,div_yld&limit=1`, true).then(r => r?.[0] && put({ divYld: n(r[0].div_yld), ...(r[0].bse_code ? { bse: String(r[0].bse_code).trim() } : {}) }));
+                get(`company_financials?ticker=eq.${enc}&select=stmt_type&limit=1`, true).then(r => r?.[0]?.stmt_type && put({ basis: r[0].stmt_type === "s" ? "Standalone" : "Consolidated" }));
+                get(`bse_tickers?or=(nse_symbol.eq.${enc},ticker.eq.${enc})&select=bse_code&limit=1`, true).then(async r => {
+                    const code = r?.[0]?.bse_code;
+                    if (!code) return;
+                    put({ bse: String(code) });
+                    const w = await get(`bse_tickers?bse_code=eq.${encodeURIComponent(code)}&select=website&limit=1`, true);
+                    if (w?.[0]?.website) put({ website: w[0].website });
+                });
                 get(`company_shareholding?ticker=eq.${enc}&select=quarterly&limit=1`, true).then(rows => {
                     if (!cancelled) setHolding(parseHolding(rows?.[0]?.quarterly));
                 });
@@ -3216,7 +3373,7 @@ export default function PremiumTickerDashboard({ symbol, T, onSelectTicker }) {
         const q = incQtr.slice(0, 4);
         if (!q.length) return null;
         const out = {};
-        ["Revenue","COGS","GrossProfit","EBIT","Depreciation","InterestExpense","NetIncome"].forEach(k => {
+        ["Revenue","COGS","GrossProfit","EBIT","Depreciation","InterestExpense","PBT","Tax","NetIncome"].forEach(k => {
             const vals = q.map(r => r[k]).filter(v => v != null && !isNaN(Number(v)));
             out[k] = vals.length ? vals.reduce((a, b) => a + Number(b), 0) : null;
         });
@@ -3775,7 +3932,40 @@ export default function PremiumTickerDashboard({ symbol, T, onSelectTicker }) {
         return { m, pillars, overall, oStatus, verdict, strengths, watch, kpis, vs };
     }, [raw, incAnn, cfAnn, bsAnn, forensicRows, returnBreakdownRows, cashConversionRows, sharedTtm, ttmDebtEq, ttmCurrentRatio, ttmCfoPat, ttmCfoEbitda, trend, quarter, own, price]);
 
-    const activeGroup = premiumTabs[activeGroupIdx] || premiumTabs[0];
+    const activeGroup = premiumTabs.find(g => g.id.replace("_", "-") === sub) || premiumTabs[0];
+
+    const valuation = useValuationHistory({ symbol: page === "valuation" ? String(symbol || "").trim().toUpperCase() : null, fin, raw });
+    const holdings = useHoldingHistory(page === "ownership" ? String(symbol || "").trim().toUpperCase() : null);
+
+    // ─── Page navigation ────────────────────────────────────────
+    const nav = (p, s2 = null) => e => {
+        // Leave modified clicks to the browser, so a page can be opened in a new tab
+        if (e && (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button > 0)) return;
+        if (e) e.preventDefault();
+        if (onNavigate) onNavigate(p, s2);
+    };
+    const hrefOf = (p, s2) => stockPath(symbol, p, s2);
+    // A new page starts at its top. If the masthead was already scrolled away it stays away.
+    const shownPage = useRef(page);
+    useLayoutEffect(() => {
+        if (shownPage.current === page) return;
+        shownPage.current = page;
+        const root = rootRef.current, mast = mastRef.current;
+        if (root && mast && root.scrollTop > mast.offsetHeight) root.scrollTop = mast.offsetHeight;
+    }, [page]);
+    useEffect(() => { if (rootRef.current) rootRef.current.scrollTop = 0; }, [symbol]);
+    useEffect(() => {
+        const root = rootRef.current, mast = mastRef.current;
+        if (loading || !root || !mast || typeof IntersectionObserver === "undefined") return undefined;
+        const io = new IntersectionObserver(es => setStuck(!es[es.length - 1].isIntersecting), { root });
+        io.observe(mast);
+        return () => io.disconnect();
+    }, [loading, symbol]);
+    // Keep the active tab in view when the tab strip scrolls sideways
+    useEffect(() => {
+        const bar = tabsRef.current, on = bar && bar.querySelector('[aria-current="page"]');
+        if (on) bar.scrollLeft = on.offsetLeft - (bar.clientWidth - on.offsetWidth) / 2;
+    }, [page, loading, stuck]);
 
     // ─── Styles shared by every return path ─────────────────────
     const css = `
@@ -3785,20 +3975,59 @@ export default function PremiumTickerDashboard({ symbol, T, onSelectTicker }) {
         .ptd-root ::-webkit-scrollbar { height: 8px; width: 8px; }
         .ptd-root ::-webkit-scrollbar-thumb { background: ${withAlpha(D.muted, 0.30)}; border-radius: 999px; }
         .ptd-root ::-webkit-scrollbar-track { background: transparent; }
-        .ptd-hero-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 28px; align-items: center; }
-        .ptd-hero-lower { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 14px; margin-top: 26px; }
+        .ptd-hero-lower { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 14px; }
         .ptd-hero-lower.single { grid-template-columns: minmax(0, 1fr); }
         .ptd-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
         .ptd-kpis.wide { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+        .ptd-more { display: inline-flex; align-items: center; gap: 5px; border: none; background: none; padding: 4px 0; cursor: pointer; font-size: 13px; font-weight: 600; text-align: left; border-radius: 6px; }
+        .ptd-fold { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 14px clamp(16px, 1.6vw, 20px); border: 1px solid ${D.border}; border-radius: 16px; background: ${D.card}; color: ${D.subtext}; cursor: pointer; text-align: left; transition: background .15s; }
+        .ptd-fold:hover { background: ${D.hover}; }
+        .ptd-facts { display: grid; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); gap: 14px 28px; margin: 16px 0 0; padding-top: 14px; border-top: 1px solid ${D.border}; }
+        .ptd-facts .wide { grid-column: span 2; }
+        .ptd-clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+        .ptd-reader { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 32px; padding: 20px clamp(16px, 1.6vw, 20px) 24px; animation: ptdReveal .28s ease both; }
+        .ptd-rtabs { display: flex; gap: 28px; overflow-x: auto; scrollbar-width: none; padding: 0 clamp(16px, 1.6vw, 20px); border-top: 1px solid ${D.border}; border-bottom: 1px solid ${D.border}; }
+        .ptd-rtabs::-webkit-scrollbar, .ptd-rindex::-webkit-scrollbar { display: none; }
+        .ptd-rtabs button { border: none; background: none; cursor: pointer; padding: 13px 0 11px; font-size: 13px; font-weight: 500; color: ${D.subtext}; white-space: nowrap; border-bottom: 2px solid transparent; transition: color .15s; }
+        .ptd-rtabs button:hover { color: ${D.text}; }
+        .ptd-rtabs button[aria-selected="true"] { color: ${D.text}; font-weight: 600; border-bottom-color: ${D.text}; }
+        .ptd-rindex { display: flex; flex-direction: column; gap: 2px; align-self: start; position: sticky; top: 76px; }
+        .ptd-rindex button { border: none; background: none; cursor: pointer; text-align: left; padding: 8px 12px; border-radius: 9px; font-size: 13.5px; line-height: 1.4; color: ${D.subtext}; transition: color .15s, background .15s; }
+        .ptd-rindex button:hover { color: ${D.text}; }
+        .ptd-rindex button[aria-current="true"] { color: ${D.text}; font-weight: 600; background: ${D.soft}; }
+        .ptd-md { font-size: 14px; line-height: 1.65; color: ${D.text}; }
+        .ptd-md p, .ptd-md li { max-width: 84ch; }
+        .ptd-md p { margin: 0 0 16px; }
+        .ptd-md ul, .ptd-md ol { margin: 0 0 18px; padding-left: 20px; }
+        .ptd-md li { margin-bottom: 10px; padding-left: 4px; }
+        .ptd-md li::marker { color: ${D.muted}; }
+        .ptd-md h4 { margin: 28px 0 10px; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+        .ptd-md > :first-child { margin-top: 0; }
+        .ptd-md .note { font-size: 12.5px; color: ${D.subtext}; line-height: 1.6; }
+        .ptd-md .tbl { overflow-x: auto; margin: 0 0 24px; }
+        .ptd-md table { width: 100%; border-collapse: collapse; font-size: 13.5px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+        .ptd-md th { padding: 0 20px 10px 0; text-align: left; font-size: 12.5px; font-weight: 500; color: ${D.muted}; border-bottom: 1px solid ${D.border}; white-space: nowrap; }
+        .ptd-md td { padding: 10px 20px 10px 0; vertical-align: top; color: ${D.subtext}; border-bottom: 1px solid ${D.border}; min-width: 72px; }
+        .ptd-md td:first-child { color: ${D.text}; font-weight: 500; }
+        .ptd-md .num { text-align: right; white-space: nowrap; }
+        .ptd-md th:last-child, .ptd-md td:last-child { padding-right: 0; }
+        .ptd-md tr:last-child td { border-bottom: none; }
+        @keyframes ptdReveal { from { opacity: 0; } to { opacity: 1; } }
+        @media (max-width: 760px) {
+            .ptd-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .ptd-reader { grid-template-columns: minmax(0, 1fr); gap: 22px; padding-top: 18px; padding-bottom: 28px; }
+            .ptd-rindex { position: static; flex-direction: row; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+            .ptd-rindex button { margin-left: 0; white-space: nowrap; }
+        }
+        @media (prefers-reduced-motion: reduce) { .ptd-root * { animation: none !important; transition: none !important; } }
         .ptd-snap { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 16px; }
         .ptd-signals { display: grid; grid-template-columns: 1fr 1fr; gap: 0 24px; }
         .ptd-qstrip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-        .ptd-charts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+        .ptd-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
         .ptd-valown { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 16px; }
         .ptd-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
         .ptd-ratio-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; }
         @media (max-width: 1100px) {
-            .ptd-charts { grid-template-columns: 1fr 1fr; }
             .ptd-kpis.wide { grid-template-columns: repeat(3, minmax(0, 1fr)); }
         }
         @media (max-width: 900px) {
@@ -3807,7 +4036,6 @@ export default function PremiumTickerDashboard({ symbol, T, onSelectTicker }) {
             .ptd-qstrip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         }
         @media (max-width: 680px) {
-            .ptd-hero-top { grid-template-columns: minmax(0, 1fr); }
             .ptd-signals { grid-template-columns: 1fr; }
             .ptd-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
             .ptd-maladder { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -3861,6 +4089,131 @@ export default function PremiumTickerDashboard({ symbol, T, onSelectTicker }) {
             .ptd-pt-namebox { max-width: 140px; }
             .ptd-pt-link { max-width: 104px; }
         }
+
+        /* ── Masthead and page tabs ── */
+        .stk-in { max-width: 1280px; margin: 0 auto; padding-left: 28px; padding-right: 28px; }
+        .stk-dark { background: #0c1628; color: #fff; }
+        .stk-mast { background: linear-gradient(100deg, #0a1120 0%, #0f1b31 62%, #0d2433 100%); color: #fff; }
+        .stk-mast-row { display: flex; align-items: center; justify-content: space-between; gap: 24px 40px; padding-top: 26px; padding-bottom: 22px; }
+        .stk-mast h1 { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: -0.025em; line-height: 1.15; text-wrap: balance; }
+        .stk-ids { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; font-size: 12.5px; color: rgba(255,255,255,0.62); }
+        .stk-ids b { font-family: ${MONO}; font-weight: 500; color: rgba(255,255,255,0.9); }
+        .stk-quote { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 14px; margin-top: 16px; font-family: ${MONO}; font-size: 14px; font-weight: 600; }
+        .stk-quote strong { font-size: 34px; font-weight: 600; letter-spacing: -0.035em; line-height: 1; }
+        .stk-quote span span { color: rgba(255,255,255,0.55); font-family: ${SANS}; font-size: 13px; font-weight: 400; }
+        .stk-mast-side { display: flex; flex-direction: column; align-items: flex-end; gap: 16px; flex-shrink: 0; }
+        .stk-scores { display: flex; gap: 10px; }
+        .stk-score { display: flex; align-items: center; gap: 12px; padding: 9px 18px 9px 10px; border-radius: 14px; border: 1px solid rgba(255,255,255,0.10); background: rgba(255,255,255,0.04); color: #fff; text-decoration: none; font-size: 13px; font-weight: 600; line-height: 1.35; transition: background .15s, border-color .15s; }
+        .stk-score:hover { background: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.2); }
+        .stk-score > span > span { display: block; }
+        .stk-score-label { font-size: 12px; font-weight: 400; color: rgba(255,255,255,0.6); }
+        .stk-alert { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 15px; border: 0; border-radius: 10px; background: #34d399; color: #04261a; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; transition: background .15s; }
+        .stk-alert:hover { background: #5be0b0; }
+        .stk-bar { position: sticky; top: 0; z-index: 20; background: #0c1628; border-top: 1px solid rgba(255,255,255,0.08); }
+        .stk-bar .stk-in { display: flex; align-items: center; }
+        .stk-mini { display: none; align-items: baseline; gap: 10px; flex-shrink: 0; margin-right: 22px; padding-right: 22px; border-right: 1px solid rgba(255,255,255,0.14); font-family: ${MONO}; font-size: 13px; font-weight: 600; color: #fff; }
+        .stk-bar[data-stuck="1"] .stk-mini { display: flex; animation: ptdReveal .2s ease both; }
+        .stk-bar[data-stuck="1"] { box-shadow: 0 10px 24px -16px rgba(2,8,20,0.8); }
+        .stk-mini i { font-style: normal; font-weight: 500; color: rgba(255,255,255,0.75); }
+        .stk-tabs { display: flex; gap: 26px; overflow-x: auto; scrollbar-width: none; min-width: 0; flex: 1; position: relative; }
+        .stk-tabs::-webkit-scrollbar, .stk-subs::-webkit-scrollbar { display: none; }
+        .stk-tabs a { flex-shrink: 0; padding: 15px 0 13px; border-bottom: 2px solid transparent; font-size: 13.5px; font-weight: 500; color: rgba(255,255,255,0.62); text-decoration: none; transition: color .12s; }
+        .stk-tabs a:hover { color: #fff; }
+        .stk-tabs a[aria-current="page"] { color: #fff; font-weight: 600; border-bottom-color: #34d399; }
+        .ptd-root a:focus-visible, .ptd-root button:focus-visible, .stmt-wrap:focus-visible { outline: 2px solid ${D.isDark ? "#60a5fa" : D.accent}; outline-offset: 2px; }
+        .stk-dark a:focus-visible, .stk-mast a:focus-visible, .stk-mast button:focus-visible, .stk-bar a:focus-visible { outline-color: #34d399; outline-offset: -2px; }
+
+        /* ── Page body ── */
+        .stk-body { padding-top: 30px; padding-bottom: 48px; }
+        .stk-page { display: flex; flex-direction: column; gap: 16px; animation: ptdReveal .22s ease both; }
+        .stk-title { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 14px 32px; margin-bottom: 6px; }
+        .stk-title h2 { margin: 0; font-size: 25px; font-weight: 600; letter-spacing: -0.025em; line-height: 1.2; }
+        .stk-title p { margin: 6px 0 0; max-width: 74ch; font-size: 14px; line-height: 1.55; color: ${D.subtext}; text-wrap: pretty; }
+        .stk-subs { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; max-width: 100%; }
+        .stk-subs a { flex-shrink: 0; padding: 8px 14px; border-radius: 10px; font-size: 13px; font-weight: 500; color: ${D.subtext}; text-decoration: none; transition: background .12s, color .12s; }
+        .stk-subs a:hover { background: ${D.hover}; color: ${D.text}; }
+        .stk-subs a[aria-current="true"] { background: ${D.isDark ? "rgba(148,163,184,0.18)" : "#12203a"}; color: #fff; font-weight: 600; }
+        .stk-link { color: ${D.accent}; font-size: 13px; font-weight: 600; text-decoration: none; white-space: nowrap; }
+        .stk-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+        .stk-lead { display: flex; align-items: baseline; justify-content: space-between; gap: 12px 40px; padding: 0 2px 10px; }
+        .stk-lead p { margin: 0; max-width: 88ch; font-size: 15px; line-height: 1.6; text-wrap: pretty; }
+        .stk-next { display: grid; grid-template-columns: 1fr 1fr; margin-top: 16px; border-top: 1px solid ${D.border}; }
+        .stk-next a { padding: 18px 2px; font-size: 12.5px; color: ${D.muted}; text-decoration: none; }
+        .stk-next a b { display: block; margin-top: 2px; font-size: 15px; font-weight: 600; color: ${D.text}; }
+        .stk-next a:hover b { color: ${D.accent}; }
+        .stk-next a:last-child { grid-column: 2; text-align: right; }
+
+        /* ── Cards that hold tables ── */
+        .stk-card { background: ${D.card}; border: 1px solid ${D.border}; border-radius: 16px; box-shadow: ${D.shadow}; min-width: 0; overflow: hidden; }
+        .stk-card-head { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 12px 24px; padding: 18px 20px 14px; }
+        .stk-card-head h3 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.015em; line-height: 1.25; }
+        .stk-card-head p { margin: 4px 0 0; font-size: 12.5px; line-height: 1.5; color: ${D.subtext}; }
+        .stk-controls { display: flex; flex-wrap: wrap; gap: 8px; }
+        .stk-seg button { font-family: ${SANS} !important; }
+        .stk-empty { margin: 0; padding: 14px 20px 26px; font-size: 13px; color: ${D.muted}; }
+        .stk-skel { margin: 0 20px 20px; border-radius: 12px; background: ${D.soft}; animation: ptdPulse 1.4s ease-in-out infinite; }
+        .stk-keys { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 0; border-top: 1px solid ${D.border}; }
+        .stk-keys > div { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 0 20px; padding: 12px 0; box-shadow: 0 1px 0 ${D.border}; }
+        .stk-keys dt { font-size: 13px; color: ${D.subtext}; }
+        .stk-keys dd { margin: 0; font-family: ${MONO}; font-size: 13.5px; font-weight: 600; white-space: nowrap; }
+        .stk-picker { display: grid; gap: 14px; padding: 4px 20px 20px; }
+        .stk-picker fieldset { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; border: 0; min-width: 0; }
+        .stk-picker legend { padding: 0; margin-bottom: 8px; font-size: 12.5px; font-weight: 600; color: ${D.subtext}; }
+        .stk-details { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px 28px; margin: 0; }
+        .stk-details dt { font-size: 12px; color: ${D.muted}; }
+        .stk-details dd { margin: 4px 0 0; font-size: 13.5px; font-weight: 500; overflow-wrap: anywhere; }
+
+        /* ── Statement table ── */
+        .stmt-wrap { overflow-x: auto; border-top: 1px solid ${D.border}; }
+        .stmt { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; font-variant-numeric: tabular-nums; }
+        .stmt th, .stmt td { padding: 10px 14px; text-align: right; white-space: nowrap; border-bottom: 1px solid ${D.isDark ? "rgba(148,163,184,0.10)" : "#efede7"}; font-weight: 400; }
+        .stmt thead th { padding-top: 11px; padding-bottom: 11px; font-size: 12.5px; font-weight: 600; letter-spacing: 0; text-transform: none; color: ${D.subtext}; background: ${D.tableHead || D.soft}; border-bottom-color: ${D.border}; }
+        .stmt .stmt-name { position: sticky; left: 0; z-index: 2; width: 270px; min-width: 230px; padding-left: 20px; text-align: left; background: ${D.card}; }
+        .stmt thead .stmt-name { background: ${D.isDark ? "#142033" : "#f7f7f4"}; }
+        .stmt .stmt-trend { width: 80px; text-align: center; padding-left: 8px; padding-right: 8px; }
+        .stmt td:last-child, .stmt th:last-child { padding-right: 20px; }
+        .stmt.is-wide th, .stmt.is-wide td { padding-left: 9px; padding-right: 9px; }
+        .stmt.is-wide td:last-child, .stmt.is-wide th:last-child { padding-right: 20px; }
+        .stmt.is-wide .stmt-name { width: 190px; min-width: 190px; padding-left: 20px; }
+        .stmt.is-wide .is-sub .stmt-name { padding-left: 36px; }
+        .stmt-name button { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+        .stmt-name svg { flex-shrink: 0; color: ${D.muted}; opacity: 0; transition: opacity .12s; }
+        .stmt-row:hover .stmt-name svg, .stmt-row.is-open .stmt-name svg, .stmt-name button:focus-visible svg { opacity: 1; }
+        .stmt-row:hover td, .stmt-row:hover .stmt-name { background: ${D.isDark ? "#142033" : "#f7f6f2"}; }
+        .stmt-row.is-total th, .stmt-row.is-total td { font-weight: 600; }
+        .stmt-row.is-sub .stmt-name { padding-left: 36px; }
+        .stmt-row.is-sub th, .stmt-row.is-sub td { color: ${D.subtext}; }
+        .stmt .is-latest { background: ${withAlpha(isDark ? "#34d399" : "#0f9d75", isDark ? 0.08 : 0.06)}; border-left: 1px solid ${D.border}; }
+        .stmt-row td.is-latest { font-weight: 600; color: ${D.text}; }
+        .stmt-section th, .stmt-section td { padding-top: 20px; padding-bottom: 7px; }
+        .stmt-section .stmt-name { font-size: 12.5px; font-weight: 600; color: ${isDark ? "#34d399" : "#0d7a5f"}; }
+        .stmt-bars td, .stmt-bars th { padding-top: 14px; padding-bottom: 14px; }
+        @media (hover: none) { .stmt-name svg { opacity: .5; } }
+        @media (max-width: 1000px) {
+            .stk-mast-row { flex-direction: column; align-items: flex-start; }
+            .stk-mast-side { flex-direction: row; align-items: center; flex-wrap: wrap; }
+            .stk-keys, .stk-details { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        }
+        @media (max-width: 680px) {
+            .stk-in { padding-left: 16px; padding-right: 16px; }
+            .stk-mast-row { padding-top: 20px; padding-bottom: 18px; }
+            .stk-mast h1 { font-size: 23px; }
+            .stk-mast-side, .stk-scores { width: 100%; }
+            .stk-score { flex: 1; min-width: 0; padding: 8px 10px 8px 8px; gap: 9px; font-size: 12px; }
+            .stk-alert { width: 100%; justify-content: center; height: 42px; }
+            .stk-tabs { gap: 22px; }
+            .stk-mini { margin-right: 14px; padding-right: 14px; }
+            .stk-mini i, .stk-mini em { display: none; }
+            .stk-body { padding-top: 22px; padding-bottom: 36px; }
+            .stk-lead { flex-direction: column; }
+            .stk-card-head { padding-left: 16px; padding-right: 16px; }
+            .stk-keys { grid-template-columns: minmax(0, 1fr); }
+            .stk-keys > div { margin: 0 16px; }
+            .stmt .stmt-name { width: 150px; min-width: 150px; max-width: 150px; padding-left: 16px; padding-right: 8px; white-space: normal; }
+            .stmt.is-wide .stmt-name { width: 150px; min-width: 150px; padding-left: 16px; }
+            .stmt .stmt-row.is-sub .stmt-name { padding-left: 24px; }
+            .stmt-name svg, .stmt .stmt-trend { display: none; }
+        }
         @keyframes ptdSpin { to { transform: rotate(360deg); } }
         @keyframes ptdPulse { 0%, 100% { opacity: .5; } 50% { opacity: .2; } }
         @keyframes ptdFadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
@@ -3907,7 +4260,6 @@ export default function PremiumTickerDashboard({ symbol, T, onSelectTicker }) {
     const HP = "#34d399", HN = "#fb7185", HA = "#fbbf24";
     const heroCol = s => (s === "good" ? HP : s === "ok" ? HA : s === "weak" ? HN : "rgba(255,255,255,0.35)");
     const chgCol = v => (v == null ? "rgba(255,255,255,0.6)" : v >= 0 ? HP : HN);
-    const go = id => { const el = typeof document !== "undefined" ? document.getElementById(id) : null; if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); };
     const m = insight?.m || {};
     const stand = insight ? [
         ...insight.strengths.slice(0, 2).map(s => ({ tag: s.tag, tone: "pos" })),
@@ -3940,8 +4292,6 @@ export default function PremiumTickerDashboard({ symbol, T, onSelectTicker }) {
         { label: "Net margin", value: fmt(quarter.patM, "pct", 1), d: quarter.patM != null && quarter.patMPrev != null ? quarter.patM - quarter.patMPrev : null, txt: quarter.patM != null && quarter.patMPrev != null ? `${sgn(quarter.patM - quarter.patMPrev, 1, "pp")} YoY` : null },
     ] : [];
 
-    const navItems = SECTIONS.filter(s => s.id !== "ptd-research" || analysis);
-    const resScore = n(analysis?.score);
     const footIds = new Set(foot?.ids || []);
     const techTiles = techInsight ? (() => {
         const tx = techInsight, t = tx.ti;
@@ -3980,68 +4330,110 @@ export default function PremiumTickerDashboard({ symbol, T, onSelectTicker }) {
         ];
     })() : [];
 
+    // ─── Per-page data ──────────────────────────────────────────
+    const at = STOCK_PAGES.findIndex(p => p.id === page), def = STOCK_PAGES[at];
+    const prevPage = STOCK_PAGES[at - 1], nextPage = STOCK_PAGES[at + 1];
+    const cr = (rows, get) => rows.slice(-5).map(r => toCr(get(r)));
+    const bsLabels = bsAnn.slice(-5).map(r => monthYear(r._period));
+    const lastBs = bsAnn.at(-1);
+    const keyValues = {
+        lt_debt_eq: ttmLtDebtEq, st_debt_eq: ttmStDebtEq, current_ratio: ttmCurrentRatio, quick_ratio: ttmQuickRatio, asset_turnover: ttmAssetTurns, inv_turnover: ttmInvTurn,
+        gpm: marginSeries.gpm.at(-1), ebitda_margin: marginSeries.ebitda.at(-1), ebit_margin: marginSeries.ebit.at(-1), pat_margin: marginSeries.pat.at(-1), roa: ttmRoa, eps: sharedTtm?.EPS,
+        promoter_pct: own?.promoter, fii_pct: own?.fii, dii_pct: own?.dii,
+        ...Object.fromEntries(Object.entries(raw || {}).filter(([, v]) => v != null)),
+        sales_growth: growthRows.sales.at(-1), ebitda_growth: growthRows.ebitda.at(-1), ebit_growth: growthRows.ebit.at(-1), eps_growth: growthRows.eps.at(-1),
+        face_value: ratio(lastBs?.EquityCapital, lastBs?.SharesOutstanding, 0),
+        div_yld: ids.divYld != null ? ids.divYld / 100 : null, // stored in basis points
+    };
+    const move = v => (v == null ? "" : Math.abs(v) < 0.05 ? "unchanged" : `${v > 0 ? "up" : "down"} ${Math.abs(v).toFixed(1)} points`);
+    const list = parts => parts.filter(Boolean).join(", ");
+    // One line under each page title that answers "so what?"
+    const takeaway = {
+        about: "What the company does, how its businesses fit together, and the full research note.",
+        financials: list([
+            trend.revCagr != null && `Sales have ${trend.revCagr >= 0 ? "grown" : "shrunk"} ${Math.abs(trend.revCagr).toFixed(1)}% a year over ${trend.k} years`,
+            trend.patCagr != null && `net profit ${trend.patCagr >= 0 ? "up" : "down"} ${Math.abs(trend.patCagr).toFixed(1)}% a year`,
+        ]).replace(/(.)$/, "$1.") || "Reported statements by year and quarter.",
+        ratios: activeGroup.subtitle,
+        valuation: peN != null && peN > 0
+            ? `The stock trades at ${peN.toFixed(1)} times earnings${valuation.avgPe != null ? `, against a ${valuation.years}-year average of ${valuation.avgPe.toFixed(1)}` : ""}.`
+            : "What the market is paying for each rupee of earnings, sales, assets and cash flow.",
+        ownership: own?.promoter != null ? `Promoters hold ${own.promoter.toFixed(1)}%${own.delta?.promoter != null ? `, ${move(own.delta.promoter)} ${own.window}` : ""}.` : "Who owns the company and how that is changing.",
+        technicals: techInsight?.verdict ? `${techInsight.verdict}. ${techInsight.evaluated >= 5 ? `It meets ${techInsight.met} of ${techInsight.evaluated} conditions for a confirmed uptrend.` : ""}` : "Trend, momentum, relative strength and volume.",
+        peers: "The closest listed companies in the same industry, side by side on fundamentals and price strength.",
+        announcements: "Exchange filings, sorted so the ones that matter stand out.",
+    }[page];
+    const site = ids.website ? (/^https?:/i.test(ids.website) ? ids.website : `https://${ids.website}`) : null;
+    const nseSym = nseCode || symbol;
+    const details = [
+        ["NSE symbol", nseSym], ["BSE code", ids.bse], ["Sector", raw?.sector], ["Industry", raw?.industry],
+        ["Website", site && <a className="stk-link" href={site} target="_blank" rel="noopener noreferrer">{site.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/.*$/, "")}</a>],
+        ["Statements", ids.basis],
+        ["NSE filings", <a className="stk-link" href={`https://www.nseindia.com/companies-listing/corporate-filings-announcements?symbol=${encodeURIComponent(nseSym)}`} target="_blank" rel="noopener noreferrer">Open on nseindia.com</a>],
+        ["BSE filings", ids.bse && <a className="stk-link" href={`https://www.bseindia.com/stock-share-price/${String(raw?.name || symbol).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}/${encodeURIComponent(nseSym)}/${ids.bse}/`} target="_blank" rel="noopener noreferrer">Open on bseindia.com</a>],
+    ].filter(([, v]) => v);
+    const resScore = n(analysis?.score);
+    const lead = page === "overview" ? aboutLead(analysis) : null;
+    const holdCols = page === "ownership" ? holdingView(holdings.rows, "quarterly") : [];
+    const xFmt = v => `${v.toFixed(1)}x`;
+
     return (
-        <div className="ptd-root" style={{ flex: 1, minHeight: 0, overflowY: "auto", background: D.bg, fontFamily: SANS, color: D.text }}>
+        <div className="ptd-root" ref={rootRef} style={{ flex: 1, minHeight: 0, minWidth: 0, overflowY: "auto", background: D.bg, fontFamily: SANS, color: D.text }}>
             <style>{css}</style>
 
-            {/* ══ HERO — always dark, even in light mode ═══════════════════════ */}
-            <div style={{ background: "linear-gradient(135deg, #0a1120 0%, #101c33 55%, #0d2433 100%)", color: "#fff" }}>
-                <div style={{ maxWidth: 1280, margin: "0 auto", padding: isPhone ? "26px 16px 26px" : "36px 28px 32px" }}>
-                    <div className="ptd-hero-top">
-                        <div style={{ minWidth: 0 }}>
-                            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
-                                <span style={{ fontFamily: MONO, fontSize: 11.5, fontWeight: 600, letterSpacing: ".06em", padding: "4px 10px", borderRadius: 6, background: "rgba(255,255,255,0.10)" }}>NSE · {nseCode || symbol}</span>
-                                {raw?.sector && <span style={{ fontSize: 12, color: "rgba(255,255,255,0.70)" }}>{raw.sector}</span>}
-                            </div>
-                            <h1 style={{ margin: 0, fontSize: isPhone ? 26 : 36, fontWeight: 600, letterSpacing: "-0.03em", lineHeight: 1.12 }}>{raw?.name || symbol}</h1>
-                            <div style={{ display: "flex", alignItems: "baseline", gap: 14, flexWrap: "wrap", marginTop: 16 }}>
-                                <span style={{ fontFamily: MONO, fontSize: isPhone ? 32 : 42, fontWeight: 600, letterSpacing: "-0.03em", lineHeight: 1 }}>{inr(price?.cur)}</span>
-                                {price?.dayChg != null && <span style={{ fontFamily: MONO, fontSize: 15, fontWeight: 600, color: chgCol(price.dayChg) }}>{price.dayChg >= 0 ? "▲" : "▼"} {Math.abs(price.dayChg).toFixed(2)}% today</span>}
-                                {price?.ret1y != null && <span style={{ fontFamily: MONO, fontSize: 13, color: chgCol(price.ret1y) }}>{sgn(price.ret1y)} <span style={{ color: "rgba(255,255,255,0.5)" }}>1Y</span></span>}
-                            </div>
-                            <div style={{ fontSize: 12.5, color: "rgba(255,255,255,0.6)", marginTop: 8 }}>
-                                {n(raw?.market_cap_cr) != null && <>Market cap <span style={{ fontFamily: MONO, color: "rgba(255,255,255,0.9)" }}>₹{Math.round(raw.market_cap_cr).toLocaleString("en-IN")} Cr</span></>}
-                            </div>
-                            {stand.length > 0 && (
-                                <div style={{ marginTop: 18 }}>
-                                    <div style={{ fontSize: 10.5, fontWeight: 600, letterSpacing: ".14em", textTransform: "uppercase", color: "rgba(255,255,255,0.5)", marginBottom: 8 }}>What stands out</div>
-                                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                                        {stand.map(s => (
-                                            <span key={s.tag} style={{
-                                                display: "inline-flex", alignItems: "center", gap: 6, padding: "5px 11px", borderRadius: 999, fontSize: 12, fontWeight: 600,
-                                                color: s.tone === "pos" ? HP : HN, background: withAlpha(s.tone === "pos" ? HP : HN, 0.13), border: `1px solid ${withAlpha(s.tone === "pos" ? HP : HN, 0.3)}`,
-                                            }}>{s.tone === "pos" ? "✓" : "!"} {s.tag}</span>
-                                        ))}
-                                    </div>
-                                </div>
-                            )}
+            {/* ══ MASTHEAD — the same on every page, always dark ═══════════════ */}
+            <header className="stk-mast" ref={mastRef}>
+                <div className="stk-in stk-mast-row">
+                    <div style={{ minWidth: 0 }}>
+                        <h1>{raw?.name || symbol}</h1>
+                        <div className="stk-ids">
+                            <span>NSE <b>{nseSym}</b></span>
+                            {ids.bse && <span>BSE <b>{ids.bse}</b></span>}
+                            {raw?.sector && <span>{raw.sector}</span>}
+                            {n(raw?.market_cap_cr) != null && <span>Market cap <b>₹{Math.round(raw.market_cap_cr).toLocaleString("en-IN")} Cr</b></span>}
                         </div>
-
+                        <div className="stk-quote">
+                            <strong>{inr(price?.cur)}</strong>
+                            {price?.dayChg != null && <span style={{ color: chgCol(price.dayChg) }}>{sgn(price.dayChg, 2)} <span>today</span></span>}
+                            {price?.ret1y != null && <span style={{ color: chgCol(price.ret1y) }}>{sgn(price.ret1y)} <span>1 year</span></span>}
+                        </div>
+                    </div>
+                    <div className="stk-mast-side">
                         {(insight?.overall != null || techInsight?.overall != null) && (
-                            <div style={{ display: "flex", gap: isPhone ? 20 : 30, flexDirection: isPhone ? "column" : "row", alignItems: isPhone ? "stretch" : "flex-start" }}>
-                                {insight?.overall != null && (
-                                    <HeroScore score={insight.overall} color={heroCol(insight.oStatus)} size={isPhone ? 96 : 116} label="Fundamental score" verdict={insight.verdict} isPhone={isPhone}>
-                                        {resScore != null && (
-                                            <button onClick={() => go("ptd-research")} style={{ marginTop: 8, cursor: "pointer", border: "1px solid rgba(255,255,255,0.18)", background: "transparent", color: "rgba(255,255,255,0.8)", fontSize: 11.5, padding: "4px 10px", borderRadius: 999 }}>
-                                                Research score <span style={{ fontFamily: MONO, fontWeight: 600, color: "#fff" }}>{resScore.toFixed(1)}/10</span>
-                                            </button>
-                                        )}
-                                    </HeroScore>
-                                )}
-                                {techInsight?.overall != null && (
-                                    <HeroScore score={techInsight.overall} color={heroCol(techInsight.oStatus)} size={isPhone ? 96 : 116} label="Technical score" verdict={techInsight.verdict} isPhone={isPhone}>
-                                        {techInsight.evaluated >= 5 && (
-                                            <button onClick={() => go("ptd-technicals")} style={{ marginTop: 8, cursor: "pointer", border: "1px solid rgba(255,255,255,0.18)", background: "transparent", color: "rgba(255,255,255,0.8)", fontSize: 11.5, padding: "4px 10px", borderRadius: 999 }}>
-                                                Trend template <span style={{ fontFamily: MONO, fontWeight: 600, color: "#fff" }}>{techInsight.met}/{techInsight.evaluated}</span>
-                                            </button>
-                                        )}
-                                    </HeroScore>
-                                )}
+                            <div className="stk-scores">
+                                {insight?.overall != null && <MiniScore score={insight.overall} color={heroCol(insight.oStatus)} label="Fundamentals" verdict={insight.verdict} href={hrefOf("overview")} onClick={nav("overview")} />}
+                                {techInsight?.overall != null && <MiniScore score={techInsight.overall} color={heroCol(techInsight.oStatus)} label="Technicals" verdict={techInsight.verdict} href={hrefOf("technicals")} onClick={nav("technicals")} />}
                             </div>
                         )}
+                        {onSetAlert && (
+                            <button type="button" className="stk-alert" onClick={() => onSetAlert(symbol)}>
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.73 21a2 2 0 0 1-3.46 0" /></svg>
+                                Set alert
+                            </button>
+                        )}
                     </div>
+                </div>
+            </header>
 
-                    {/* price context + KPI tiles */}
+            {/* ══ PAGE TABS ════════════════════════════════════════════════════ */}
+            <div className="stk-bar" data-stuck={stuck ? "1" : "0"}>
+                <div className="stk-in">
+                    <div className="stk-mini" aria-hidden="true">{nseSym} <i>{inr(price?.cur)}</i>{price?.dayChg != null && <em style={{ fontStyle: "normal", color: chgCol(price.dayChg) }}>{sgn(price.dayChg, 2)}</em>}</div>
+                    <nav className="stk-tabs" ref={tabsRef} aria-label={`${symbol} pages`}>
+                        {STOCK_PAGES.map(p => <a key={p.id} href={hrefOf(p.id)} onClick={nav(p.id)} aria-current={p.id === page ? "page" : undefined}>{p.label}</a>)}
+                    </nav>
+                </div>
+            </div>
+
+            {/* The overview opens with price and headline numbers on the same dark surface */}
+            {page === "overview" && (
+                <div className="stk-dark">
+                    <div className="stk-in" style={{ paddingTop: 22, paddingBottom: 28 }}>
+                        {stand.length > 0 && (
+                            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 16 }}>
+                                {stand.map(s => <Chip key={s.tag} color={s.tone === "pos" ? HP : HN}>{s.tag}</Chip>)}
+                            </div>
+                        )}
                     <div className={`ptd-hero-lower${price?.hasHistory ? "" : " single"}`}>
                         {price?.hasHistory && (
                             <div style={{ ...heroCard, padding: "16px 18px 16px" }}>
@@ -4088,36 +4480,47 @@ export default function PremiumTickerDashboard({ symbol, T, onSelectTicker }) {
                             </div>
                         )}
                     </div>
-                </div>
-            </div>
-
-            {/* ══ STICKY SECTION NAV ═══════════════════════════════════════════ */}
-            <div style={{ position: "sticky", top: 0, zIndex: 20, background: D.bg, borderBottom: `1px solid ${D.border}` }}>
-                <div style={{ maxWidth: 1280, margin: "0 auto", padding: isPhone ? "8px 12px" : "10px 24px", display: "flex", gap: 6, overflowX: "auto", scrollbarWidth: "none" }}>
-                    {navItems.map(s => (
-                        <button key={s.id} onClick={() => go(s.id)}
-                            style={{ border: "none", cursor: "pointer", background: "transparent", color: D.subtext, fontSize: 13, fontWeight: 500, padding: "7px 14px", borderRadius: 999, whiteSpace: "nowrap", transition: "background .12s, color .12s" }}
-                            onMouseEnter={e => { e.currentTarget.style.background = D.hover; e.currentTarget.style.color = D.text; }}
-                            onMouseLeave={e => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.color = D.subtext; }}>
-                            {s.label}
-                        </button>
-                    ))}
-                </div>
-            </div>
-
-            <div style={{ maxWidth: 1280, margin: "0 auto", padding: isPhone ? "16px 12px 40px" : "22px 24px 56px", display: "flex", flexDirection: "column", gap: 16 }}>
-
-                {error && raw && (
-                    <div style={{ padding: "11px 14px", borderRadius: 12, border: `1px solid ${withAlpha(C.rose, 0.25)}`, background: withAlpha(C.rose, 0.08), color: D.subtext, fontSize: 12.5 }}>
-                        Partial data: {error}
                     </div>
-                )}
+                </div>
+            )}
 
-                {/* ── SNAPSHOT: scorecard + signals ── */}
-                {insight && (
-                    <div className="ptd-snap" id="ptd-snapshot" style={{ scrollMarginTop: 64 }}>
+            <main className="stk-in stk-body">
+                <div className="stk-page" key={page}>
+                    {error && raw && (
+                        <div style={{ padding: "11px 14px", borderRadius: 12, border: `1px solid ${withAlpha(C.rose, 0.25)}`, background: withAlpha(C.rose, 0.08), color: D.subtext, fontSize: 12.5 }}>
+                            Partial data: {error}
+                        </div>
+                    )}
+
+                    {page !== "overview" && (
+                        <div className="stk-title">
+                            <div><h2>{def.label}</h2>{takeaway && <p>{takeaway}</p>}</div>
+                            {page === "about" && resScore != null && <Chip color={C.green}>Research score {resScore.toFixed(1)} / 10</Chip>}
+                            {page === "ratios" && (
+                                <div className="ptd-peer-seg small stk-seg" role="group" aria-label="View">
+                                    {[["charts", "Charts"], ["table", "Table"]].map(([id, l]) => <button key={id} type="button" data-on={ratioView === id ? "1" : "0"} aria-pressed={ratioView === id} onClick={() => setRatioView(id)}>{l}</button>)}
+                                </div>
+                            )}
+                            {def.subs && (
+                                <nav className="stk-subs" aria-label={`${def.label} sections`}>
+                                    {def.subs.map(x => <a key={x.id} href={hrefOf(page, x.id)} onClick={nav(page, x.id)} aria-current={x.id === sub ? "true" : undefined}>{x.label}</a>)}
+                                </nav>
+                            )}
+                        </div>
+                    )}
+
+                    {page === "overview" && (
+                        <>
+                            {lead && (
+                                <div className="stk-lead">
+                                    <p>{lead}</p>
+                                    <a className="stk-link" href={hrefOf("about")} onClick={nav("about")}>Read the full profile</a>
+                                </div>
+                            )}
+                            {insight && (
+                                <div className="ptd-snap">
                         <Card D={D}>
-                            <CardTitle D={D} kicker="Scorecard" title="How the business scores"
+                            <CardTitle D={D} title="How the business scores"
                                 sub="Five pillars, each scored 0–100 from reported numbers. Markers show the 45 and 70 cut-offs."
                                 right={insight.overall != null && <span style={{ fontFamily: MONO, fontSize: 22, fontWeight: 600, color: statusColor(C, insight.oStatus) }}>{Math.round(insight.overall)}</span>} />
                             <div style={{ borderTop: `1px solid ${D.border}` }}>
@@ -4125,27 +4528,179 @@ export default function PremiumTickerDashboard({ symbol, T, onSelectTicker }) {
                             </div>
                         </Card>
                         <Card D={D}>
-                            <CardTitle D={D} kicker="Signals" title="What the numbers are saying" sub="Rule-based checks on growth, returns, debt, cash flow, valuation and ownership." />
+                            <CardTitle D={D} title="What the numbers are saying" sub="Rule-based checks on growth, returns, debt, cash flow, valuation and ownership." />
                             <div className="ptd-signals">
                                 <div>
                                     <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: ".12em", textTransform: "uppercase", color: C.green, paddingBottom: 6, borderBottom: `1px solid ${D.border}` }}>Working in its favour</div>
-                                    {insight.strengths.length
-                                        ? insight.strengths.slice(0, 5).map(s => <SignalItem key={s.tag + s.title} s={s} C={C} D={D} />)
-                                        : <div style={{ padding: "14px 0", fontSize: 12.5, color: D.muted }}>No standout strengths flagged.</div>}
+                                    <SignalList items={insight.strengths} empty="No standout strengths flagged." C={C} D={D} />
                                 </div>
                                 <div>
                                     <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: ".12em", textTransform: "uppercase", color: C.rose, paddingBottom: 6, borderBottom: `1px solid ${D.border}` }}>Worth watching</div>
-                                    {insight.watch.length
-                                        ? insight.watch.slice(0, 5).map(s => <SignalItem key={s.tag + s.title} s={s} C={C} D={D} />)
-                                        : <div style={{ padding: "14px 0", fontSize: 12.5, color: D.muted }}>No red flags raised by the automated checks.</div>}
+                                    <SignalList items={insight.watch} empty="No red flags raised by the automated checks." C={C} D={D} />
                                 </div>
                             </div>
                         </Card>
-                    </div>
-                )}
+                                </div>
+                            )}
+                    {quarter && qItems.length > 0 && (
+                        <Card D={D}>
+                            <CardTitle D={D} title={`Results for ${quarter.label}`}
+                                sub={quarter.prevLabel ? `Compared with the same quarter a year ago (${quarter.prevLabel}).` : "No year-ago quarter available for comparison."}
+                                right={<a className="stk-link" href={hrefOf("financials")} onClick={nav("financials")}>All financials</a>} />
+                            <div className="ptd-qstrip">
+                                {qItems.map(q => (
+                                    <div key={q.label} style={{ padding: "14px 16px", borderRadius: 12, background: D.soft, border: `1px solid ${D.border}`, minWidth: 0 }}>
+                                        <div style={{ fontSize: 10.5, fontWeight: 600, letterSpacing: ".12em", textTransform: "uppercase", color: D.muted }}>{q.label}</div>
+                                        <div style={{ fontFamily: MONO, fontSize: 21, fontWeight: 600, margin: "6px 0 4px", letterSpacing: "-0.02em" }}>{q.value}</div>
+                                        <div style={{ fontFamily: MONO, fontSize: 12, fontWeight: 600, color: q.d == null ? D.muted : q.d >= 0 ? C.green : C.rose }}>{q.txt || "—"}</div>
+                                    </div>
+                                ))}
+                            </div>
+                        </Card>
+                    )}
+                            <KeyRatios values={keyValues} />
+                        </>
+                    )}
 
-                {/* ── TECHNICALS ── */}
-                <div id="ptd-technicals" style={{ scrollMarginTop: 64, display: "flex", flexDirection: "column", gap: 16 }}>
+                    {page === "about" && (
+                        <>
+                            <AboutCard key={symbol} analysis={analysis} raw={raw} symbol={symbol} D={D} />
+                            <Card D={D}>
+                                <CardTitle D={D} title="Listing details" />
+                                <dl className="stk-details">{details.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+                            </Card>
+                        </>
+                    )}
+
+                    {page === "financials" && (
+                        <>
+                            {sub === "profit-loss" && incAnn.length >= 2 && (
+                                <div className="ptd-charts">
+                            <Card D={D}>
+                                <CardTitle D={D} title="Revenue & net profit" sub="₹ Cr, financial years"
+                                    right={trend.revCagr != null && <Chip color={trend.revCagr >= 0 ? C.green : C.rose}>Sales {sgn(trend.revCagr)} CAGR</Chip>} />
+                                <GroupedBars labels={trend.labels} D={D} series={[{ name: "Revenue", color: C.blue, values: trend.rev }, { name: "Net profit", color: C.green, values: trend.pat }]} />
+                                {trend.patCagr != null && <div style={{ fontSize: 12.5, color: D.subtext, marginTop: 10 }}>Net profit {trend.k}Y CAGR <span style={{ fontFamily: MONO, fontWeight: 600, color: trend.patCagr >= 0 ? C.green : C.rose }}>{sgn(trend.patCagr)}</span></div>}
+                            </Card>
+                            <Card D={D}>
+                                <CardTitle D={D} title="Margin trend" sub="% of revenue"
+                                    right={trend.ebitdaDelta != null && <Chip color={trend.ebitdaDelta >= 0 ? C.green : C.rose}>EBITDA {sgn(trend.ebitdaDelta, 1, "pp")}</Chip>} />
+                                <MultiLine labels={trend.mLabels} D={D} series={[
+                                    { name: "Gross", color: C.green, values: trend.gpm },
+                                    { name: "EBITDA", color: C.blue, values: trend.ebitdaM },
+                                    { name: "Net", color: C.rose, values: trend.patM },
+                                ].filter(s => s.values.some(v => v != null))} />
+                                {trend.ebitdaDelta != null && <div style={{ fontSize: 12.5, color: D.subtext, marginTop: 10 }}>EBITDA margin change over {trend.mk}Y</div>}
+                            </Card>
+                                </div>
+                            )}
+                            {sub === "balance-sheet" && bsAnn.length >= 2 && (
+                                <div className="ptd-charts">
+                                    <Card D={D}>
+                                        <CardTitle D={D} title="How it is funded" sub="₹ Cr, at each year-end"
+                                            right={m.debtEq != null && <Chip color={statusColor(C, statusOf(scoreBand(m.debtEq, 1.5, 0.5, 0.1)))}>Debt / equity {m.debtEq.toFixed(2)}x</Chip>} />
+                                        <GroupedBars labels={bsLabels} D={D} series={[
+                                            { name: "Equity", color: C.blue, values: cr(bsAnn, r => r.TotalEquity ?? r.StockholderEquity) },
+                                            { name: "Debt", color: C.rose, values: cr(bsAnn, r => r.TotalDebt ?? ((r.LongTermDebt ?? 0) + (r.BorrowingsCurrent ?? 0))) },
+                                        ]} />
+                                    </Card>
+                                    <Card D={D}>
+                                        <CardTitle D={D} title="Where the money sits" sub="₹ Cr, at each year-end" />
+                                        <GroupedBars labels={bsLabels} D={D} series={[
+                                            { name: "Fixed assets", color: C.indigo, values: cr(bsAnn, r => r.FixedAssets) },
+                                            { name: "Long-term investments", color: C.cyan, values: cr(bsAnn, r => r.LongTermInvestments) },
+                                            { name: "Current assets", color: C.green, values: cr(bsAnn, r => r.TotalCurrentAssets) },
+                                        ].filter(x => x.values.some(v => v != null))} />
+                                    </Card>
+                                </div>
+                            )}
+                            {sub === "cash-flow" && cfAnn.length >= 2 && (
+                                <div className="ptd-charts">
+                            <Card D={D}>
+                                <CardTitle D={D} title="Cash flow vs profit" sub="₹ Cr, financial years"
+                                    right={trend.cfoPatAvg != null && <Chip color={trend.cfoPatAvg >= 0.9 ? C.green : trend.cfoPatAvg >= 0.7 ? C.amber : C.rose}>CFO/PAT {trend.cfoPatAvg.toFixed(2)}x</Chip>} />
+                                {trend.cfLabels.length ? (
+                                    <GroupedBars labels={trend.cfLabels} D={D} series={[
+                                        { name: "Operating CF", color: C.green, values: trend.cfo },
+                                        { name: "Net profit", color: C.blue, values: trend.cpat },
+                                        { name: "Free CF", color: C.amber, values: trend.fcf },
+                                    ]} />
+                                ) : <div style={{ height: 190, display: "flex", alignItems: "center", justifyContent: "center", color: D.muted, fontSize: 12 }}>No cash flow data</div>}
+                                {trend.cfoPatAvg != null && <div style={{ fontSize: 12.5, color: D.subtext, marginTop: 10 }}>Operating cash flow covered net profit {trend.cfoPatAvg.toFixed(2)}x on average over {trend.cfN} year{trend.cfN > 1 ? "s" : ""}.</div>}
+                            </Card>
+                                    <Card D={D}>
+                                        <CardTitle D={D} title="Where cash came from and went" sub="₹ Cr, financial years. Bars below the line are cash going out." />
+                                        <GroupedBars labels={trend.cfLabels} D={D} series={[
+                                            { name: "Operations", color: C.green, values: trend.cfo },
+                                            { name: "Investing", color: C.indigo, values: cr(cfAnn, r => r.InvestingCF) },
+                                            { name: "Financing", color: C.amber, values: cr(cfAnn, r => r.FinancingCF) },
+                                        ]} />
+                                    </Card>
+                                </div>
+                            )}
+                            <StatementCard key={`${symbol}-${sub}`} kind={sub} fin={fin} ttm={incQtr.length >= 4 ? sharedTtm : null} D={D} C={C} />
+                        </>
+                    )}
+
+                    {page === "ratios" && (ratioView === "table" ? (
+                        <section className="stk-card" aria-label={activeGroup.title}><div style={{ marginTop: -1 }}><RatioTable cards={activeGroup.cards} lowerBetter={LOWER_BETTER} neutral={NEUTRAL} D={D} C={C} /></div></section>
+                    ) : (
+                        <>
+                            <div key={activeGroup.id} className="ptd-ratio-grid">
+                                {activeGroup.cards.map(card => <RatioCard key={card.title} card={card} C={C} D={D} />)}
+                            </div>
+                            <div style={{ fontSize: 12.5, color: D.muted, lineHeight: 1.6 }}>Dashed lines mark benchmarks. Arrows show the change from the previous period; green means improving.</div>
+                        </>
+                    ))}
+
+                    {page === "valuation" && (
+                        <>
+                            <div className="ptd-valown">
+                                <Card D={D}>
+                                    <CardTitle D={D} title="What you're paying" sub="Bands are absolute, not sector-adjusted."
+                                        right={<a className="stk-link" href={hrefOf("peers")} onClick={nav("peers")}>Compare with peers</a>} />
+                                    <div className="ptd-tiles">
+                                        {tiles.map(t => <Tile key={t.label} label={t.label} value={t.value} band={t.band} status={t.status} C={C} D={D} />)}
+                                    </div>
+                                </Card>
+                                <Card D={D}>
+                                    <CardTitle D={D} title="Multiples over time" sub="At each financial year-end, and now" />
+                                    {valuation.status === "loading" ? <div style={{ height: 260, borderRadius: 12, background: D.soft, animation: "ptdPulse 1.4s ease-in-out infinite" }} />
+                                        : valuation.status === "ready" ? <MultiLine height={280} labels={valuation.labels} D={D} fmtVal={xFmt} fmtAxis={v => `${v.toFixed(0)}x`}
+                                            series={[{ name: "P/E", color: C.blue, values: valuation.pe }, { name: "EV / EBITDA", color: C.green, values: valuation.ev }].filter(x => x.values.some(v => v != null))} />
+                                        : <div style={{ padding: "24px 0", color: D.muted, fontSize: 13 }}>Year-end prices aren't available for this stock yet.</div>}
+                                </Card>
+                            </div>
+                            {valuation.status === "ready" && (
+                                <section className="stk-card" aria-label="Valuation history">
+                                    <div className="stk-card-head"><div><h3>Valuation history</h3><p>Year-end price against that year's results. Past market caps use today's share count.</p></div></div>
+                                    <StatementTable label="Valuation history" unit="Multiple" columns={valuation.columns} rows={valuation.rows} D={D} C={C} />
+                                </section>
+                            )}
+                        </>
+                    )}
+
+                    {page === "ownership" && (
+                        <>
+                            <div className="ptd-valown">
+                                <Card D={D}>
+                                    <CardTitle D={D} title="How holdings have moved" sub="% of shares, by quarter" />
+                                    {holdings.status === "loading" ? <div style={{ height: 240, borderRadius: 12, background: D.soft, animation: "ptdPulse 1.4s ease-in-out infinite" }} />
+                                        : <MultiLine height={250} labels={(isPhone ? holdCols.slice(-6) : holdCols).map(r => r.label)} D={D} series={[
+                                            { name: "Promoters", color: C.blue, key: "promoter" }, { name: "FIIs", color: C.purple, key: "fii" }, { name: "DIIs", color: C.green, key: "dii" }, { name: "Public", color: "#94a3b8", key: "public_retail" },
+                                        ].map(x => ({ ...x, values: (isPhone ? holdCols.slice(-6) : holdCols).map(r => r[x.key]) })).filter(x => x.values.some(v => v != null))} />}
+                                </Card>
+                                <Card D={D}>
+                                    <CardTitle D={D} title="Who holds the stock" sub="Latest filing and the change over the past year." />
+                                    {own ? <OwnershipBlock own={own} C={C} D={D} /> : <div style={{ padding: "24px 0", color: D.muted, fontSize: 13 }}>Shareholding data isn't available yet.</div>}
+                                </Card>
+                            </div>
+                            <HoldingCard st={holdings} D={D} C={C} />
+                        </>
+                    )}
+
+                    {page === "technicals" && (
+                        <>
                     {!techInsight && techStatus === "loading" && (
                         <div className="ptd-snap">
                             <Card D={D}><div style={{ height: 300, borderRadius: 12, background: D.soft, animation: "ptdPulse 1.4s ease-in-out infinite" }} /></Card>
@@ -4154,7 +4709,7 @@ export default function PremiumTickerDashboard({ symbol, T, onSelectTicker }) {
                     )}
                     {!techInsight && techStatus !== "loading" && (
                         <Card D={D}>
-                            <CardTitle D={D} kicker="Technicals" title="Technical overview" sub="Trend, momentum, relative strength and volume from daily price history." />
+                            <CardTitle D={D} title="Technical overview" sub="Trend, momentum, relative strength and volume from daily price history." />
                             <div style={{ padding: "14px 0 6px", color: D.muted, fontSize: 13 }}>{techStatus === "error" ? "Technical data couldn't be loaded right now. Please try again shortly." : "Technical data isn't available for this stock yet."}</div>
                         </Card>
                     )}
@@ -4162,7 +4717,7 @@ export default function PremiumTickerDashboard({ symbol, T, onSelectTicker }) {
                         <>
                             <div className="ptd-snap">
                                 <Card D={D}>
-                                    <CardTitle D={D} kicker="Technical scorecard" title="How the chart scores"
+                                    <CardTitle D={D} title="How the chart scores"
                                         sub="Five pillars, each scored 0–100 from price, volume and relative strength. Markers show the 45 and 70 cut-offs."
                                         right={techInsight.overall != null && <span style={{ fontFamily: MONO, fontSize: 22, fontWeight: 600, color: statusColor(C, techInsight.oStatus) }}>{Math.round(techInsight.overall)}</span>} />
                                     <div style={{ borderTop: `1px solid ${D.border}` }}>
@@ -4170,19 +4725,15 @@ export default function PremiumTickerDashboard({ symbol, T, onSelectTicker }) {
                                     </div>
                                 </Card>
                                 <Card D={D}>
-                                    <CardTitle D={D} kicker="Technical signals" title="What the chart is saying" sub="Rule-based checks on trend, momentum, relative strength, volume and live TechLens screens." />
+                                    <CardTitle D={D} title="What the chart is saying" sub="Rule-based checks on trend, momentum, relative strength, volume and live TechLens screens." />
                                     <div className="ptd-signals">
                                         <div>
                                             <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: ".12em", textTransform: "uppercase", color: C.green, paddingBottom: 6, borderBottom: `1px solid ${D.border}` }}>Working in its favour</div>
-                                            {techInsight.strengths.length
-                                                ? techInsight.strengths.slice(0, 5).map(s => <SignalItem key={s.tag + s.title} s={s} C={C} D={D} />)
-                                                : <div style={{ padding: "14px 0", fontSize: 12.5, color: D.muted }}>No standout technical strengths flagged.</div>}
+                                            <SignalList items={techInsight.strengths} empty="No standout technical strengths flagged." C={C} D={D} />
                                         </div>
                                         <div>
                                             <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: ".12em", textTransform: "uppercase", color: C.rose, paddingBottom: 6, borderBottom: `1px solid ${D.border}` }}>Worth watching</div>
-                                            {techInsight.watch.length
-                                                ? techInsight.watch.slice(0, 5).map(s => <SignalItem key={s.tag + s.title} s={s} C={C} D={D} />)
-                                                : <div style={{ padding: "14px 0", fontSize: 12.5, color: D.muted }}>No technical red flags raised by the automated checks.</div>}
+                                            <SignalList items={techInsight.watch} empty="No technical red flags raised by the automated checks." C={C} D={D} />
                                         </div>
                                     </div>
                                 </Card>
@@ -4190,7 +4741,7 @@ export default function PremiumTickerDashboard({ symbol, T, onSelectTicker }) {
 
                             <div className="ptd-valown">
                                 <Card D={D}>
-                                    <CardTitle D={D} kicker="Trend" title="Price vs moving averages" sub="Last 12 months, split-adjusted closes. Circles mark 50/200-DMA crossovers."
+                                    <CardTitle D={D} title="Price vs moving averages" sub="Last 12 months, split-adjusted closes. Circles mark 50/200-DMA crossovers."
                                         right={techInsight.vs200 != null && <Chip color={techInsight.vs200 >= 0 ? C.green : C.rose}>{sgn(techInsight.vs200, 1)} vs 200-DMA</Chip>} />
                                     {maChart
                                         ? <PriceMAChart key={symbol} labels={maChart.labels} price={maChart.price} s50={maChart.s50} s200={maChart.s200} crosses={maChart.crosses} D={D} C={C} />
@@ -4210,7 +4761,7 @@ export default function PremiumTickerDashboard({ symbol, T, onSelectTicker }) {
                                     </div>
                                 </Card>
                                 <Card D={D}>
-                                    <CardTitle D={D} kicker="Trend template" title="Is it in a confirmed uptrend?" sub="Eight conditions that together describe a healthy Stage 2 advance."
+                                    <CardTitle D={D} title="Is it in a confirmed uptrend?" sub="Eight conditions that together describe a healthy Stage 2 advance."
                                         right={techInsight.evaluated >= 5 && <Chip color={techInsight.met >= techInsight.evaluated - 1 ? C.green : techInsight.met >= 5 ? C.amber : C.rose}>{techInsight.met} of {techInsight.evaluated}</Chip>} />
                                     <div style={{ borderTop: `1px solid ${D.border}` }}>
                                         {techInsight.tmpl.map(t => <TemplateRow key={t.key} item={t} C={C} D={D} />)}
@@ -4229,8 +4780,9 @@ export default function PremiumTickerDashboard({ symbol, T, onSelectTicker }) {
                                 </Card>
                             </div>
 
+                            <Fold D={D} title="More technical detail" hint={foot?.done ? `Momentum and volume readings, and ${foot.ids.length} active TechLens screen${foot.ids.length === 1 ? "" : "s"}` : "Momentum and volume readings, and TechLens screens"}>
                             <Card D={D}>
-                                <CardTitle D={D} kicker="Momentum, strength and volume" title="Latest technical readings"
+                                <CardTitle D={D} title="Latest technical readings"
                                     sub="Bands are general rules of thumb and are not adjusted for the stock's sector or volatility." />
                                 <div className="ptd-tiles">
                                     {techTiles.map(t => <Tile key={t.label} label={t.label} value={t.value} band={t.band} status={t.status} C={C} D={D} />)}
@@ -4238,7 +4790,7 @@ export default function PremiumTickerDashboard({ symbol, T, onSelectTicker }) {
                             </Card>
 
                             <Card D={D}>
-                                <CardTitle D={D} kicker="TechLens screens" title="Where it shows up"
+                                <CardTitle D={D} title="Where it shows up"
                                     sub={`Live matches across the ${SCREEN_DEFS.length} technical screens in TechLens, Screens. Groups mirror that tab.`}
                                     right={foot && <Chip color={foot.done && foot.ids.length ? C.blue : D.muted}>{foot.done ? `${foot.ids.length} active` : `Checking ${foot.checked}/${SCREEN_DEFS.length}`}</Chip>} />
                                 <div style={{ borderTop: `1px solid ${D.border}` }}>
@@ -4251,111 +4803,25 @@ export default function PremiumTickerDashboard({ symbol, T, onSelectTicker }) {
                                     <div style={{ fontSize: 12.5, color: D.muted, marginTop: 12, lineHeight: 1.5 }}>Not flagged by any screen today. That is common, since most stocks don't meet any one set of criteria on a given day.</div>
                                 )}
                             </Card>
+                            </Fold>
                         </>
                     )}
-                </div>
-
-                {/* ── TRENDS ── */}
-                <div id="ptd-trends" style={{ scrollMarginTop: 64, display: "flex", flexDirection: "column", gap: 16 }}>
-                    {quarter && qItems.length > 0 && (
-                        <Card D={D}>
-                            <CardTitle D={D} kicker="Latest quarter" title={`Results for ${quarter.label}`}
-                                sub={quarter.prevLabel ? `Compared with the same quarter a year ago (${quarter.prevLabel}).` : "No year-ago quarter available for comparison."} />
-                            <div className="ptd-qstrip">
-                                {qItems.map(q => (
-                                    <div key={q.label} style={{ padding: "14px 16px", borderRadius: 12, background: D.soft, border: `1px solid ${D.border}`, minWidth: 0 }}>
-                                        <div style={{ fontSize: 10.5, fontWeight: 600, letterSpacing: ".12em", textTransform: "uppercase", color: D.muted }}>{q.label}</div>
-                                        <div style={{ fontFamily: MONO, fontSize: 21, fontWeight: 600, margin: "6px 0 4px", letterSpacing: "-0.02em" }}>{q.value}</div>
-                                        <div style={{ fontFamily: MONO, fontSize: 12, fontWeight: 600, color: q.d == null ? D.muted : q.d >= 0 ? C.green : C.rose }}>{q.txt || "—"}</div>
-                                    </div>
-                                ))}
-                            </div>
-                        </Card>
+                        </>
                     )}
-                    {incAnn.length >= 2 ? (
-                        <div className="ptd-charts">
-                            <Card D={D}>
-                                <CardTitle D={D} kicker="Growth" title="Revenue & net profit" sub="₹ Cr, financial years"
-                                    right={trend.revCagr != null && <Chip color={trend.revCagr >= 0 ? C.green : C.rose}>Sales {sgn(trend.revCagr)} CAGR</Chip>} />
-                                <GroupedBars labels={trend.labels} D={D} series={[{ name: "Revenue", color: C.blue, values: trend.rev }, { name: "Net profit", color: C.green, values: trend.pat }]} />
-                                {trend.patCagr != null && <div style={{ fontSize: 12.5, color: D.subtext, marginTop: 10 }}>Net profit {trend.k}Y CAGR <span style={{ fontFamily: MONO, fontWeight: 600, color: trend.patCagr >= 0 ? C.green : C.rose }}>{sgn(trend.patCagr)}</span></div>}
-                            </Card>
-                            <Card D={D}>
-                                <CardTitle D={D} kicker="Profitability" title="Margin trend" sub="% of revenue"
-                                    right={trend.ebitdaDelta != null && <Chip color={trend.ebitdaDelta >= 0 ? C.green : C.rose}>EBITDA {sgn(trend.ebitdaDelta, 1, "pp")}</Chip>} />
-                                <MultiLine labels={trend.mLabels} D={D} series={[
-                                    { name: "Gross", color: C.green, values: trend.gpm },
-                                    { name: "EBITDA", color: C.blue, values: trend.ebitdaM },
-                                    { name: "Net", color: C.rose, values: trend.patM },
-                                ].filter(s => s.values.some(v => v != null))} />
-                                {trend.ebitdaDelta != null && <div style={{ fontSize: 12.5, color: D.subtext, marginTop: 10 }}>EBITDA margin change over {trend.mk}Y</div>}
-                            </Card>
-                            <Card D={D}>
-                                <CardTitle D={D} kicker="Cash quality" title="Cash flow vs profit" sub="₹ Cr, financial years"
-                                    right={trend.cfoPatAvg != null && <Chip color={trend.cfoPatAvg >= 0.9 ? C.green : trend.cfoPatAvg >= 0.7 ? C.amber : C.rose}>CFO/PAT {trend.cfoPatAvg.toFixed(2)}x</Chip>} />
-                                {trend.cfLabels.length ? (
-                                    <GroupedBars labels={trend.cfLabels} D={D} series={[
-                                        { name: "Operating CF", color: C.green, values: trend.cfo },
-                                        { name: "Net profit", color: C.blue, values: trend.cpat },
-                                        { name: "Free CF", color: C.amber, values: trend.fcf },
-                                    ]} />
-                                ) : <div style={{ height: 190, display: "flex", alignItems: "center", justifyContent: "center", color: D.muted, fontSize: 12 }}>No cash flow data</div>}
-                                {trend.cfoPatAvg != null && <div style={{ fontSize: 12.5, color: D.subtext, marginTop: 10 }}>Operating cash flow covered net profit {trend.cfoPatAvg.toFixed(2)}x on average over {trend.cfN} year{trend.cfN > 1 ? "s" : ""}.</div>}
-                            </Card>
-                        </div>
-                    ) : (
-                        <Card D={D}><div style={{ padding: 20, textAlign: "center", color: D.muted, fontSize: 13 }}>Annual financial history isn't available for this stock yet.</div></Card>
-                    )}
-                </div>
 
-                {/* ── VALUATION + OWNERSHIP ── */}
-                <div className="ptd-valown" id="ptd-valuation" style={{ scrollMarginTop: 64 }}>
-                    <Card D={D}>
-                        <CardTitle D={D} kicker="Valuation" title="What you're paying" sub="Bands are absolute, not sector-adjusted. Always compare with peers in the same industry."
-                            right={<button onClick={() => go("ptd-peers")} className="ptd-peer-pill" data-on="1">Compare with peers →</button>} />
-                        <div className="ptd-tiles">
-                            {tiles.map(t => <Tile key={t.label} label={t.label} value={t.value} band={t.band} status={t.status} C={C} D={D} />)}
-                        </div>
-                    </Card>
-                    <Card D={D}>
-                        <CardTitle D={D} kicker="Ownership" title="Who holds the stock" sub="Latest shareholding pattern and change over the past year." />
-                        {own ? <OwnershipBlock own={own} C={C} D={D} /> : <div style={{ padding: "24px 0", color: D.muted, fontSize: 13 }}>Shareholding data isn't available yet.</div>}
-                    </Card>
-                </div>
+                    {page === "peers" && <PeerSection key={symbol} symbol={symbol} D={D} C={C} onSelectTicker={onSelectTicker} />}
 
-                {/* ── P2P ANALYSIS (lazy: fetched when scrolled near) ── */}
-                <PeerSection key={`peers-${symbol}`} symbol={symbol} D={D} C={C} onSelectTicker={onSelectTicker} />
+                    {page === "announcements" && <AnnouncementsSection key={nseSym} symbol={nseSym} company={raw?.name} D={D} C={C} />}
 
-                {/* ── RATIO DEEP-DIVE ── */}
-                <Card D={D} id="ptd-ratios">
-                    <CardTitle D={D} kicker="Deep dive" title="All ratios" sub="Financial-year history plus the latest TTM reading, each shown in the chart that suits it. Dashed lines mark benchmarks; arrows show change vs the previous period (green = improving)." />
-                    <div style={{ display: "flex", gap: 6, overflowX: "auto", scrollbarWidth: "none", paddingBottom: 12, marginBottom: 4 }}>
-                        {premiumTabs.map((g, i) => {
-                            const on = i === activeGroupIdx;
-                            return (
-                                <button key={g.id} onClick={() => setActiveGroupIdx(i)} style={{
-                                    flexShrink: 0, cursor: "pointer", padding: "7px 14px", borderRadius: 999, fontSize: 12.5, fontWeight: on ? 600 : 500, whiteSpace: "nowrap",
-                                    border: `1px solid ${on ? withAlpha(D.accent, 0.45) : D.border}`, background: on ? withAlpha(D.accent, 0.12) : "transparent", color: on ? D.accent : D.subtext, transition: "all .12s",
-                                }}>{g.shortTitle || g.title}</button>
-                            );
-                        })}
-                    </div>
-                    <div style={{ fontSize: 12.5, color: D.subtext, margin: "4px 0 14px" }}>{activeGroup.subtitle}</div>
-                    <div key={activeGroup.id} className="ptd-ratio-grid" style={{ animation: "ptdFadeIn .25s ease both" }}>
-                        {activeGroup.cards.map(card => <RatioCard key={card.title} card={card} C={C} D={D} />)}
-                    </div>
-                </Card>
-
-                {/* ── RESEARCH ── */}
-                <ResearchCard analysis={analysis} D={D} C={C} />
-
-                {/* ── ANNOUNCEMENTS (lazy: fetched when scrolled near) ── */}
-                <AnnouncementsSection key={nseCode || symbol} symbol={nseCode || symbol} company={raw?.name} D={D} C={C} />
-
+                    <nav className="stk-next" aria-label="Continue reading">
+                        {prevPage && <a href={hrefOf(prevPage.id)} onClick={nav(prevPage.id)}>Previous<b>{prevPage.label}</b></a>}
+                        {nextPage && <a href={hrefOf(nextPage.id)} onClick={nav(nextPage.id)}>Next<b>{nextPage.label}</b></a>}
+                    </nav>
                 <div style={{ fontSize: 11.5, color: D.muted, lineHeight: 1.6, padding: "4px 4px 0" }}>
                     Scores and signals are generated automatically from reported financials and end-of-day, split-adjusted prices using fixed thresholds that are not adjusted for sector or business model. Technical readings describe past price behaviour and do not predict future moves. They are for information only and are not investment advice. TradeEdge is not SEBI registered.
                 </div>
-            </div>
+                </div>
+            </main>
         </div>
     );
 }

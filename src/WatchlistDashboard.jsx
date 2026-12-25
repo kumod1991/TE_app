@@ -976,6 +976,63 @@ async function searchCompanies(q, token) {
     }
 }
 
+// ─── Bulk add: "RELIANCE, TCS, INFY" ───────────────────────────
+const isTickerList = v => /[,;]/.test(v || "");
+
+// Uppercases, dedupes, and drops an exchange prefix ("NSE:TCS" → "TCS").
+function parseTickerList(v) {
+    const seen = new Set();
+    for (const part of (v || "").split(/[,;]+/)) {
+        const t = part.replace(/["'\\]/g, "").trim().toUpperCase().replace(/^(NSE|BSE):\s*/, "");
+        if (t) seen.add(t);
+    }
+    return [...seen];
+}
+
+const BULK_CHUNK = 100; // keeps `in.(…)` URLs and insert bodies small
+
+// Returns { added, existing, unknown, failed } — arrays of tickers.
+// One bad ticker never blocks the rest of the list.
+async function bulkAddTickers(watchlistId, tickers, token) {
+    const out = { added: [], existing: [], unknown: [], failed: [] };
+    for (let i = 0; i < tickers.length; i += BULK_CHUNK) {
+        const chunk = tickers.slice(i, i + BULK_CHUNK);
+        const tickerIn = `(${chunk.map(t => `"${encodeURIComponent(t)}"`).join(",")})`;
+        const lookup = path => GET(path, token).then(d => (d || []).map(r => r.ticker)).catch(() => null);
+        const [inList, companies, priced] = await Promise.all([
+            lookup(`watchlist_items?watchlist_id=eq.${watchlistId}&ticker=in.${tickerIn}&select=ticker`),
+            lookup(`company_financials?ticker=in.${tickerIn}&select=ticker`),
+            lookup(`stock_52w?ticker=in.${tickerIn}&select=ticker`),
+        ]);
+        const existing = new Set(inList || []);
+        // Only call a ticker unknown when both lookups actually answered.
+        const known = companies && priced ? new Set([...companies, ...priced]) : null;
+        const toAdd = [];
+        for (const t of chunk) {
+            if (existing.has(t)) out.existing.push(t);
+            else if (known && !known.has(t)) out.unknown.push(t);
+            else toAdd.push(t);
+        }
+        if (!toAdd.length) continue;
+        try {
+            await POST("watchlist_items", toAdd.map(ticker => ({ watchlist_id: watchlistId, ticker })), token);
+            out.added.push(...toAdd);
+        } catch (e) {
+            // fetch() itself failed (offline) — retrying one by one won't help.
+            if (e instanceof TypeError) { out.failed.push(...toAdd); continue; }
+            // The insert is all-or-nothing, so retry individually to save the good ones.
+            for (let j = 0; j < toAdd.length; j += 10) {
+                await Promise.all(toAdd.slice(j, j + 10).map(ticker =>
+                    POST("watchlist_items", { watchlist_id: watchlistId, ticker }, token)
+                        .then(() => { out.added.push(ticker); })
+                        .catch(err => { (/23505|duplicate key/.test(err?.message || "") ? out.existing : out.failed).push(ticker); })
+                ));
+            }
+        }
+    }
+    return out;
+}
+
 // ─── Default-Watchlist Seeding ────────────────────────────────
 // When a brand-new user has zero watchlists we clone kumodiit@gmail.com's
 // watchlists (names + tickers) into their account as a starting point.
@@ -1784,6 +1841,8 @@ function TickerSearch({ value, onChange, onSelect, onSubmit, addError, T, compac
     }, []);
     const search = useCallback(async q => {
         if (!q || q.length < 1) { setSugg([]); setOpen(false); return; }
+        // A comma-separated list isn't a search term; also discard any response still in flight.
+        if (isTickerList(q)) { reqId.current++; setSugg([]); setOpen(false); setHi(-1); setBusy(false); return; }
         const myReq = ++reqId.current;
         setBusy(true);
         try {
@@ -2659,6 +2718,7 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
     const [addCompanyName, setAddCompanyName] = useState("");
     const [addError, setAddError] = useState("");
     const [addLoading, setAddLoading] = useState(false);
+    const [addNotice, setAddNotice] = useState(""); // bulk-add progress / result
     // ticker → company name, sourced directly from stock_analytics (already
     // fetched into `rows`) — no separate network call needed anymore.
     const companyNames = useMemo(() => {
@@ -2725,6 +2785,8 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
     const filterRef = useRef(null);
     const addStocksRef = useRef(null);
     const prevActiveWlRef = useRef(null);
+
+    useEffect(() => { setAddNotice(""); }, [activeWl, addStocksOpen]);
 
     // ── Scroll refs for keyboard navigation per panel ────────────
     const sidebarScrollRef = useRef(null);
@@ -3360,7 +3422,39 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
         try { if (userId) localStorage.setItem(`wl_list_${userId}`, JSON.stringify({ ts: Date.now(), data: updated })); } catch { };
     }, [renameVal, token, userId, watchlists]);
 
+    const addStocksBulk = useCallback(async () => {
+        const raw = addTicker;
+        const targetWl = activeWl;
+        const tickers = parseTickerList(raw);
+        if (!tickers.length || !targetWl || addLoading) return;
+        setAddError(""); setAddLoading(true);
+        setAddNotice(`Adding ${tickers.length} ${tickers.length === 1 ? "ticker" : "tickers"}…`);
+
+        const { added, existing, unknown, failed } = await bulkAddTickers(targetWl, tickers, token);
+
+        if (added.length) {
+            clearWatchlistCaches(targetWl);
+            // Drop the saved analytics snapshot too, so the reload shows the new stocks straight away.
+            try { localStorage.removeItem(getAnalyticsCacheKey(userId, targetWl)); } catch { }
+            setTimeout(() => { setRefreshKey(k => k + 1); }, 50);
+        }
+        setAddNotice([
+            added.length ? `Added ${added.length} ${added.length === 1 ? "stock" : "stocks"}.` : "",
+            existing.length ? `${existing.length} already in this list.` : "",
+        ].filter(Boolean).join(" "));
+        setAddError([
+            unknown.length ? `Not found: ${unknown.join(", ")}.` : "",
+            failed.length ? `Couldn't add: ${failed.join(", ")}.` : "",
+        ].filter(Boolean).join(" "));
+        // Leave only the rejected tickers in the box, ready to correct — unless it was edited meanwhile.
+        const left = [...unknown, ...failed].join(", ");
+        setAddTicker(cur => (cur === raw ? left : cur));
+        setAddCompanyName("");
+        setAddLoading(false);
+    }, [addTicker, activeWl, addLoading, token, userId]);
+
     const addStock = useCallback(async () => {
+        if (isTickerList(addTicker)) return addStocksBulk();
         const ticker = addTicker.trim().toUpperCase();
         if (!ticker || !activeWl) return;
         setAddError(""); setAddLoading(true);
@@ -3396,7 +3490,7 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
             setRows(prev => prev.filter(r => !(r.ticker === ticker && r._optimistic)));
         }
         setAddLoading(false);
-    }, [addTicker, addCompanyName, activeWl, token]);
+    }, [addTicker, addCompanyName, activeWl, token, addStocksBulk]);
 
     const removeStock = useCallback(async (ticker) => {
         if (!activeWl) return;
@@ -3849,7 +3943,7 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                         {isMobile && (
                             <TickerSearch
                                 value={addTicker}
-                                onChange={v => { setAddTicker(v); setAddCompanyName(""); setAddError(""); }}
+                                onChange={v => { setAddTicker(v); setAddCompanyName(""); setAddError(""); setAddNotice(""); }}
                                 onSelect={(t, name) => { setAddTicker(t); setAddCompanyName(name || ""); setAddError(""); }}
                                 onSubmit={addStock}
                                 addError={addError}
@@ -3859,6 +3953,13 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                 token={token}
                                 chromeMode
                             />
+                        )}
+                        {isMobile && (
+                            <div aria-live="polite" style={{ marginTop: 7, fontSize: 11, lineHeight: 1.45, fontFamily: FS, overflowWrap: "anywhere", maxHeight: 96, overflowY: "auto" }}>
+                                {addNotice && <div style={{ color: sc.text }}>{addNotice}</div>}
+                                {addError && <div style={{ color: "#fb7185" }}>{addError}</div>}
+                                {!addNotice && !addError && <div style={{ color: sc.textMuted }}>Add several at once: RELIANCE, TCS, INFY</div>}
+                            </div>
                         )}
                     </div>
 
@@ -4466,7 +4567,7 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                                 </div>
                                                 <TickerSearch
                                                     value={addTicker}
-                                                    onChange={v => { setAddTicker(v); setAddCompanyName(""); setAddError(""); }}
+                                                    onChange={v => { setAddTicker(v); setAddCompanyName(""); setAddError(""); setAddNotice(""); }}
                                                     onSelect={(t, name) => { setAddTicker(t); setAddCompanyName(name || ""); setAddError(""); }}
                                                     onSubmit={addStock}
                                                     addError={addError}
@@ -4474,9 +4575,11 @@ export default function WatchlistDashboard({ T, session, getToken, darkMode: dar
                                                     compact
                                                     token={token}
                                                 />
-                                                {addError && (
-                                                    <div style={{ fontSize: 11, color: "#dc2626", marginTop: 6 }}>{addError}</div>
-                                                )}
+                                                <div aria-live="polite" style={{ marginTop: 8, fontSize: 11.5, lineHeight: 1.45, fontFamily: FS, overflowWrap: "anywhere", maxHeight: 140, overflowY: "auto" }}>
+                                                    {addNotice && <div style={{ color: T.text }}>{addNotice}</div>}
+                                                    {addError && <div style={{ color: "#dc2626" }}>{addError}</div>}
+                                                    {!addNotice && !addError && <div style={{ color: T.subtext }}>Add several at once: RELIANCE, TCS, INFY, then Enter</div>}
+                                                </div>
                                             </div>
                                         )}
                                     </div>

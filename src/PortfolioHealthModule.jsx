@@ -58,7 +58,7 @@ async function sbFetch(path, token, opts = {}) {
 }
 
 // Last result per user, so the page opens instantly and refreshes in the background.
-const CACHE_VER = "te_ph_cache_v1_";
+const CACHE_VER = "te_ph_cache_v2_";
 const memCache = {};
 function readCache(key) {
     if (memCache[key]) return memCache[key];
@@ -77,6 +77,26 @@ function writeCache(key, c) {
 }
 const fetchHealth = (tickers) =>
     sbFetch("rpc/get_holdings_health", null, { method: "POST", body: JSON.stringify({ p_tickers: tickers }) });
+
+// Industry status and rank come from the Industry Rotation module, so both pages always show the same label.
+// (get_holdings_health returns industry_rotation_mv.quadrant, which compares industries with a cap-weighted
+// index and marks nearly all of them Lagging.) Loaded on demand; shares that page's 10-minute cache.
+const fetchRotation = () => Promise.race([
+    import("./IndustryRotationModule").then(m => m.prefetchIndustryRotation()).then(d => d?.industries || null),
+    new Promise(resolve => setTimeout(() => resolve(null), 10000)),
+]).catch(() => null);
+export function applyIndustryStatus(health, industries) {
+    if (!health || !Array.isArray(health.holdings)) return health;
+    const by = new Map((industries || []).map(i => [String(i.industry).trim(), i]));
+    return {
+        ...health,
+        holdings: health.holdings.map(h => {
+            const i = by.get(String(h.industry || "").trim());
+            // No match (or rotation unavailable): show "No data" rather than the unreliable stored label.
+            return { ...h, ind_quadrant: i?.quadrant || null, ind_rank: i ? i.rank : h.ind_rank, ind_total: i ? industries.length : h.ind_total };
+        }),
+    };
+}
 const sameTickers = (a, b) => a.length === b.length && [...a].sort().join(",") === [...b].sort().join(",");
 
 function openPositionsFromTrades(trades) {
@@ -209,7 +229,8 @@ export function analyse(positions, health) {
         if (r.w > 20) add(3, "Oversized position", `${pct(r.w)} of the portfolio`);
         else if (r.w > 12) add(1, "Large position", `${pct(r.w)} of the portfolio`);
         if (r.quad === "LAGGING") add(r.indRank && r.indTotal && r.indRank > r.indTotal * 0.66 ? 2 : 1, "Lagging industry", `${r.industry} · rank ${r.indRank ?? "—"}${r.indTotal ? ` of ${r.indTotal}` : ""}`);
-        else if (r.quad === "WEAKENING") add(1, "Weakening industry", `${r.industry} · rank ${r.indRank ?? "—"}${r.indTotal ? ` of ${r.indTotal}` : ""}`);
+        // Weakening = still a stronger industry, losing pace. Only worth a flag once it ranks in the lower half.
+        else if (r.quad === "WEAKENING" && r.indRank && r.indTotal && r.indRank > r.indTotal / 2) add(1, "Weakening industry", `${r.industry} · rank ${r.indRank ?? "—"}${r.indTotal ? ` of ${r.indTotal}` : ""}`);
         if (r.rs !== null && r.rs < 30) add(2, "Weak relative strength", `RS rating ${r.rs}`);
         if (r.pnlPct !== null && r.pnlPct <= -20) add(2, "Deep drawdown from cost", `${signed(r.pnlPct)} on cost`);
         if (!r.fin && r.de !== null && r.de > 1.5) add(1, "High debt", `Debt/equity ${r.de.toFixed(2)}`);
@@ -288,6 +309,7 @@ export default function PortfolioHealth({ T, session, isDemo, trades, getToken, 
         setError("");
         // Start the market-data call with last time's tickers while holdings load.
         const prevTickers = prev?.positions?.map(p => p.ticker) || null;
+        const rotation = fetchRotation();
         const early = prevTickers && prevTickers.length ? fetchHealth(prevTickers).catch(() => null) : null;
         try {
             let pos = [], src = "";
@@ -312,6 +334,7 @@ export default function PortfolioHealth({ T, session, isDemo, trades, getToken, 
             if (pos.length) {
                 const tickers = pos.map(p => p.ticker);
                 data = (early && sameTickers(prevTickers, tickers) ? await early : null) || await fetchHealth(tickers);
+                data = applyIndustryStatus(data, await rotation);
             }
             setPositions(pos); setSource(src); setHealth(data);
             const now = new Date();
@@ -675,7 +698,7 @@ export default function PortfolioHealth({ T, session, isDemo, trades, getToken, 
 
             {/* Industry + trend */}
             <div className="ph-grid ph-g-2">
-                <Section title="Industry rotation" sub="Where your holdings sit in TradeEdge's industry rotation ranking.">
+                <Section title="Industry rotation" sub="How your holdings' industries compare with the others. Leading means ahead of most industries, not necessarily rising.">
                     <div className="ph-stack">
                         {["LEADING", "IMPROVING", "WEAKENING", "LAGGING", "NA"].map(k => quad[k] > 0 && <i key={k} style={{ width: `${quad[k]}%`, background: QC[k] }} title={`${QUAD[k] || "No data"} ${pct(quad[k])}`} />)}
                     </div>

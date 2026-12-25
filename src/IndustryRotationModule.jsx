@@ -21,7 +21,7 @@ const HDR = { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_
 //  Data layer
 // ═════════════════════════════════════════════════════════════════════════════
 
-const LS_KEY = "te_industry_rot_v1";
+const LS_KEY = "te_industry_rot_v2";
 const FRESH_MS = 10 * 60 * 1000;
 const SHOW_STALE_MS = 7 * 24 * 3600 * 1000;
 const RPC_MISSING_KEY = "te_industry_rot_rpc_missing";
@@ -96,6 +96,37 @@ function percentRank(rows, key) { // SQL percent_rank() ... nulls first
 }
 const round = (v, d = 1) => (v === null || !isFinite(v) ? null : +(+v).toFixed(d));
 
+// ── Rotation status ──────────────────────────────────────────────────────────
+// Every industry is compared with the median industry, never with a cap-weighted index: when a few large
+// caps carry the index, the median stock trails it almost everywhere and nearly every industry reads "Lagging".
+//   strength  average percentile of median RS rating and median 6-month return
+//   momentum  last 3 months' return minus the 3 months before that
+// Applied to server and local data alike, so it replaces the quadrant stored in industry_rotation_mv.
+function withStatus(list) {
+    const rows = list.map(d => {
+        const r3 = num(d.ret_3m), r6 = num(d.ret_6m);
+        const prior = r3 === null || r6 === null || r3 <= -100 ? null : ((1 + r6 / 100) / (1 + r3 / 100) - 1) * 100;
+        return { ...d, median_rs: num(d.median_rs), ret_6m: r6, momentum: prior === null ? null : round(r3 - prior, 2) };
+    });
+    const pct = key => {
+        const have = rows.filter(d => d[key] !== null);
+        const p = percentRank(have, key);
+        return new Map(have.map((d, i) => [d.industry, p[i]]));
+    };
+    const pRs = pct("median_rs"), pR6 = pct("ret_6m");
+    rows.forEach(d => {
+        const p = [pRs.get(d.industry), pR6.get(d.industry)].filter(v => v !== undefined);
+        d.strength = p.length ? round((100 * p.reduce((a, b) => a + b, 0)) / p.length, 1) : null;
+    });
+    const midS = median(rows.map(d => d.strength)), midM = median(rows.map(d => d.momentum));
+    rows.forEach(d => {
+        if (d.strength === null || d.momentum === null) { d.quadrant = null; return; }
+        const strong = d.strength >= midS, gaining = d.momentum >= midM;
+        d.quadrant = strong ? (gaining ? "LEADING" : "WEAKENING") : gaining ? "IMPROVING" : "LAGGING";
+    });
+    return rows;
+}
+
 async function computeLocally() {
     const cfP = fetchAllRows("company_financials", "ticker,name,sector,industry", "&industry=not.is.null");
     const saP = fetchAllRows("stock_analytics", "ticker,name,close,ret_3m,ret_6m,ret_12m,rs_rating,rs_3m,rs_6m,sma50,sma200,pct_from_high,market_cap_cr,rel_vol,trend");
@@ -161,9 +192,6 @@ async function computeLocally() {
     const [prs, pst, p50, pr3, pr6, phi, psq, ppq] = ["median_rs", "pct_stage2", "pct_above_50", "ret_3m", "ret_6m", "pct_near_high", "sales_q", "pat_q"].map(P);
     aggs.forEach((a, i) => {
         a.score = round(100 * (0.30 * prs[i] + 0.15 * pst[i] + 0.10 * p50[i] + 0.15 * pr3[i] + 0.10 * pr6[i] + 0.10 * phi[i] + 0.10 * (psq[i] + ppq[i]) / 2), 1);
-        a.strength = a.rs_6m;
-        a.accel = a.rs_3m === null || a.rs_6m === null ? null : 2 * a.rs_3m - a.rs_6m;
-        a.quadrant = a.strength > 0 && a.accel > 0 ? "LEADING" : a.strength > 0 ? "WEAKENING" : a.accel > 0 ? "IMPROVING" : "LAGGING";
         ["median_rs", "capw_rs", "pct_stage2", "pct_stage4", "pct_above_50", "pct_above_200", "pct_near_high", "sales_q", "pat_q", "roce", "pe", "overall"].forEach(k => { a[k] = round(a[k], 1); });
         ["ret_3m", "ret_6m", "ret_12m", "capw_ret_3m"].forEach(k => { a[k] = round(a[k], 2); });
         a.rank_chg_1w = null; a.rank_chg_1m = null;
@@ -190,7 +218,7 @@ export function prefetchIndustryRotation({ force = false } = {}) {
     if (_inflight) return _inflight;
     _inflight = fetchIndustryRotation()
         .then(d => {
-            _cache = { ...d, loadedAt: Date.now() };
+            _cache = { ...d, industries: withStatus(d.industries), loadedAt: Date.now() };
             if (force) _members.forEach((_, k) => { if (d.source === "rpc") _members.delete(k); });
             try { localStorage.setItem(LS_KEY, JSON.stringify(_cache)); } catch { /* ignore */ }
             return _cache;
@@ -257,10 +285,10 @@ const scoreHue = s => Math.max(0, Math.min(140, (s ?? 0) * 1.4));
 const scoreColor = (tk, s, a = 1) => `hsla(${scoreHue(s)}, ${tk.dark ? 62 : 58}%, ${tk.dark ? 58 : 36}%, ${a})`;
 
 const QUAD = {
-    LEADING: { label: "Leading", desc: "Outperforming and accelerating" },
-    IMPROVING: { label: "Improving", desc: "Underperforming, but catching up" },
-    WEAKENING: { label: "Weakening", desc: "Outperforming, but losing pace" },
-    LAGGING: { label: "Lagging", desc: "Underperforming and slowing" },
+    LEADING: { label: "Leading", desc: "Stronger than most industries, and gaining pace" },
+    IMPROVING: { label: "Improving", desc: "Weaker than most industries, but gaining pace" },
+    WEAKENING: { label: "Weakening", desc: "Stronger than most industries, but losing pace" },
+    LAGGING: { label: "Lagging", desc: "Weaker than most industries, and losing pace" },
 };
 const QUADS = ["LEADING", "IMPROVING", "WEAKENING", "LAGGING"];
 const STAGE = {
@@ -547,7 +575,12 @@ function Podium({ tk, industries, selected, onSelect, onTicker, onQuad }) {
     const counts = QUADS.map(q => [q, industries.filter(i => i.quadrant === q).length]);
     const total = industries.length || 1;
     const climbers = industries.filter(i => i.rank_chg_1w > 0).sort((a, b) => b.rank_chg_1w - a.rank_chg_1w).slice(0, 3);
-    const st2 = median(industries.map(i => i.pct_stage2));
+    // Market health is stated on its own: status only says who is ahead of whom.
+    const withSt2 = industries.filter(i => num(i.pct_stage2) !== null && i.n);
+    const nStocks = withSt2.reduce((x, i) => x + i.n, 0);
+    const st2 = nStocks ? withSt2.reduce((x, i) => x + i.pct_stage2 * i.n, 0) / nStocks : null;
+    const up3 = industries.filter(i => i.ret_3m > 0).length;
+    const mood = st2 === null ? null : st2 < 25 ? ["Weak market", tk.neg] : st2 < 40 ? ["Mixed market", tk.q.IMPROVING] : ["Healthy market", tk.pos];
     return (
         <div className="ir-top">
             {top.map((d, i) => (
@@ -594,7 +627,7 @@ function Podium({ tk, industries, selected, onSelect, onTicker, onQuad }) {
                     ))}
                 </div>
                 <div className="ir-snap-f">
-                    Median industry has <b>{fmtNum(st2)}%</b> of its stocks in Stage 2.
+                    {mood && <><b style={{ color: mood[1] }}>{mood[0]}:</b> <b>{fmtNum(st2)}%</b> of stocks are in Stage 2 and <b>{up3} of {industries.length}</b> industries rose over 3 months. Status shows who is ahead of the others, not whether prices are rising.</>}
                     {climbers.length > 0 && <> Climbing this week: {climbers.map((c, i) => <span key={c.industry}>{i ? ", " : " "}<b>{c.industry}</b> <span style={{ color: tk.pos }}>{"\u25B2"}{c.rank_chg_1w}</span></span>)}.</>}
                 </div>
             </div>
@@ -701,7 +734,7 @@ const Heatmap = memo(function Heatmap({ tk, rows, selected, onSelect }) {
                             const c = scoreColor(tk, d.score);
                             return (
                                 <button key={d.industry} type="button" className={`ir-tile${selected === d.industry ? " on" : ""}`}
-                                    title={`${d.industry} · score ${fmtNum(d.score, 1)} · ${QUAD[d.quadrant]?.label}`}
+                                    title={`${d.industry} · score ${fmtNum(d.score, 1)} · ${QUAD[d.quadrant]?.label || "no status"}`}
                                     style={{ background: scoreColor(tk, d.score, tk.dark ? 0.16 : 0.11), borderColor: scoreColor(tk, d.score, tk.dark ? 0.32 : 0.24) }}
                                     onClick={() => onSelect(d.industry)}>
                                     <span className="r">#{d.rank}</span>
@@ -967,7 +1000,7 @@ export default function IndustryRotationModule({ T }) {
                 <p className="ir-foot">
                     Score (0–100) ranks each industry against the others: median RS rating 30%, share of stocks in Stage 2 15%, median 3-month return 15%,
                     6-month return 10%, share above the 50-day average 10%, share near 52-week highs 10%, and quarterly sales and profit growth 10%.
-                    Status compares the industry’s 3-month and 6-month performance against the market. Only industries with at least three listed stocks above ₹100 Cr are ranked.
+                    Status compares each industry with the median industry: strength is its median RS rating and 6-month return, and momentum is the last 3 months’ return against the 3 months before. Only industries with at least three listed stocks above ₹100 Cr are ranked.
                 </p>
             </div>
 
