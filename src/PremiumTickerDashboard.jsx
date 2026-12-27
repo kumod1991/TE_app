@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { STOCK_PAGES, resolveStockPage, stockPath } from "./stockPages";
 import { StatementCard, StatementTable, RatioTable, HoldingCard, KeyRatios, useValuationHistory, useHoldingHistory, holdingView } from "./StockStatements";
 import StockDocuments from "./StockDocuments";
+const StockSegments = React.lazy(() => import("./StockSegments")); // fetched only when the Segments page is opened
 
 // ─── SUPABASE CONFIG ──────────────────────────────────────────────────────────
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
@@ -4355,6 +4356,7 @@ export default function PremiumTickerDashboard({ symbol, page: pageProp, sub: su
             trend.revCagr != null && `Sales have ${trend.revCagr >= 0 ? "grown" : "shrunk"} ${Math.abs(trend.revCagr).toFixed(1)}% a year over ${trend.k} years`,
             trend.patCagr != null && `net profit ${trend.patCagr >= 0 ? "up" : "down"} ${Math.abs(trend.patCagr).toFixed(1)}% a year`,
         ]).replace(/(.)$/, "$1.") || "Reported statements by year and quarter.",
+        segments: "Which businesses bring in the money, which ones earn it, and how that is changing.",
         ratios: activeGroup.subtitle,
         valuation: peN != null && peN > 0
             ? `The stock trades at ${peN.toFixed(1)} times earnings${valuation.avgPe != null ? `, against a ${valuation.years}-year average of ${valuation.avgPe.toFixed(1)}` : ""}.`
@@ -4642,6 +4644,12 @@ export default function PremiumTickerDashboard({ symbol, page: pageProp, sub: su
                             )}
                             <StatementCard key={`${symbol}-${sub}`} kind={sub} fin={fin} ttm={incQtr.length >= 4 ? sharedTtm : null} D={D} C={C} />
                         </>
+                    )}
+
+                    {page === "segments" && (
+                        <React.Suspense fallback={<div className="stk-skel" style={{ height: 420, margin: 0, borderRadius: 16 }} />}>
+                            <StockSegments key={nseSym} symbol={nseSym} company={raw?.name} sector={raw?.sector} D={D} C={C} incQtr={fin?.incQtr} incAnn={fin?.incAnn} isPhone={isPhone} />
+                        </React.Suspense>
                     )}
 
                     {page === "ratios" && (ratioView === "table" ? (

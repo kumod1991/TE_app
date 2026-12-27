@@ -14,6 +14,7 @@ export const STOCK_PAGES = [
             { id: "cash-flow", label: "Cash flow", seo: "Cash Flow" },
         ],
     },
+    { id: "segments", label: "Segments" },
     {
         id: "ratios", label: "Ratios", seo: "Financial Ratios", desc: "margin, return, liquidity, leverage, growth and cash ratios over time",
         subs: [

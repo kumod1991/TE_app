@@ -10,17 +10,31 @@ const SANS = "'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sa
 const MONO = "'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace";
 
 const COLS = "id,doc_type,period,title,announced_at,source_url,external_url,pages";
+const USE_VIDEOS = false; // third-party YouTube recordings (table concall_videos), switched off
 const TTL = 10 * 60 * 1000;
-const CACHE = new Map(); // symbol -> { rows, ts }
+const CACHE = new Map(); // symbol -> { rows, videos, notes, ts }
+const NOTES = new Map(); // document id -> full AI summary (table concall_summaries, filled by concall_ai.py)
 const CALLS_SHOWN = 8, REPORTS_SHOWN = 7;
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const SPEEDS = [1, 1.25, 1.5, 2];
+
+const getJson = (path, signal) => fetch(`${SUPABASE_URL}/rest/v1/${path}`, { signal, headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}` } })
+    .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); });
 
 const web = u => (/^https?:\/\/\S+$/i.test(u || "") ? u : null);
 const pathOf = u => String(u || "").split(/[?#]/)[0];
 const isZip = u => /\.zip$/i.test(pathOf(u));
 // Only secure, direct audio files can play inside the app; anything else opens in a new tab.
-const isPlayable = u => /^https:/i.test(u || "") && /\.(mp3|m4a|wav|ogg|aac)$/i.test(pathOf(u));
+// "#audio" is added by the fetcher to links it confirmed are audio although they have no .mp3 ending.
+const isAudio = u => /^https:/i.test(u || "") && (/\.(mp3|m4a|wav|ogg|aac|mp4|mpeg|mpga)$/i.test(pathOf(u)) || /#audio/.test(u));
+// YouTube and Google Drive recordings play through their own embedded player.
+function embedOf(u) {
+    let m = String(u || "").match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:\S*&)?v=|embed\/|live\/|shorts\/))([\w-]{11})/i);
+    if (m) return `https://www.youtube-nocookie.com/embed/${m[1]}?autoplay=1&rel=0`;
+    m = String(u || "").match(/drive\.google\.com\/(?:file\/d\/|open\?id=)([\w-]{20,})/i);
+    return m ? `https://drive.google.com/file/d/${m[1]}/preview` : null;
+}
+const isPlayable = u => isAudio(u) || !!embedOf(u);
 // Links read from a PDF can be cut at a line break, e.g. ".../PCL-Audio-recording-"
 const isCut = u => /[-_=&%]$/.test(u || "");
 
@@ -44,7 +58,13 @@ function seasonOf(p, fyEnd) {
     return { key: y * 100 + end, q: off === 0 ? 4 : off / 3, fy, months: `${MON[end - 3]}–${MON[end - 1]} ${y}` };
 }
 
-function buildDocs(rows, fyEnd) {
+// The quarter a video title names, on the company's own calendar.
+function seasonOfVideo(v, fyEnd) {
+    const n = fyEnd + v.quarter * 3, end = ((n - 1) % 12) + 1, y = v.fy - 1 + Math.floor((n - 1) / 12);
+    return { key: y * 100 + end, q: v.quarter, fy: v.fy, months: `${MON[(end + 9) % 12]}–${MON[end - 1]} ${y}`, over: Date.UTC(y, end, 1) };
+}
+
+function buildDocs(rows, videos, fyEnd) {
     const calls = new Map(), years = new Map();
     rows.forEach(r => {
         const url = web(r.source_url), at = ist(r.announced_at);
@@ -61,13 +81,31 @@ function buildDocs(rows, fyEnd) {
         const special = /investor'?s?[\s_-]*day/i.test(`${r.title || ""} ${pathOf(url)}`);
         const s = seasonOf(at, fyEnd);
         const key = `${s.key}${special ? "-day" : ""}`;
-        if (!calls.has(key)) calls.set(key, { ...s, id: key, special, transcripts: [], recordings: [], latest: at });
+        if (!calls.has(key)) calls.set(key, { ...s, id: key, special, transcripts: [], recordings: [], decks: [], latest: at });
         const c = calls.get(key);
-        if (at.ms > c.latest.ms) c.latest = at;
         const item = { id: r.id, url, link, at, pages: Number(r.pages) || null };
-        if (r.doc_type === "concall_audio") c.recordings.push(item); else c.transcripts.push(item);
+        if (r.doc_type === "concall_audio") c.recordings.push(item); else if (r.doc_type === "investor_presentation") c.decks.push(item); else c.transcripts.push(item);
     });
-    const newest = (a, b) => (b.at ? b.at.ms : 0) - (a.at ? a.at.ms : 0) || b.id - a.id;
+    // YouTube fills in only where the company's own recording can't play here.
+    videos.forEach(v => {
+        const s = seasonOfVideo(v, fyEnd), at = ist(v.published_at);
+        if (!at || at.ms < s.over || !/^[\w-]{11}$/.test(v.video_id || "")) return; // posted before the quarter ended: wrong label
+        const key = String(s.key);
+        if (!calls.has(key)) calls.set(key, { ...s, id: key, special: false, transcripts: [], recordings: [], decks: [], latest: at, posted: true });
+        const c = calls.get(key);
+        if (!c.recordings.some(r => isPlayable(r.link))) c.recordings.push({ id: `yt-${v.video_id}`, url: null, link: `https://www.youtube.com/watch?v=${v.video_id}`, at, pages: null, channel: v.channel || "YouTube" });
+    });
+    const newest = (a, b) => (b.at ? b.at.ms : 0) - (a.at ? a.at.ms : 0) || (b.id > a.id ? 1 : -1);
+    calls.forEach(c => {
+        // The deck used on the call: the last one filed up to two days after it. Later ones are for roadshows.
+        const filings = [...c.transcripts, ...c.recordings].map(x => x.at);
+        const first = filings.length ? Math.min(...filings.map(x => x.ms)) : null;
+        c.decks.sort(newest);
+        const deck = (first != null && c.decks.find(d => d.at.ms <= first + 2 * 864e5)) || c.decks[c.decks.length - 1];
+        if (deck) c.decks = [deck, ...c.decks.filter(d => d !== deck)];
+        c.held = filings.length > 0;
+        c.latest = c.held ? filings.reduce((a, b) => (b.ms > a.ms ? b : a)) : deck.at;
+    });
     const callList = [...calls.values()].sort((a, b) => b.key - a.key || b.latest.ms - a.latest.ms);
     callList.forEach(c => {
         c.transcripts.sort(newest);
@@ -79,6 +117,7 @@ function buildDocs(rows, fyEnd) {
 }
 
 const callName = c => (c.special ? "Investor day" : `Q${c.q} FY${String(c.fy).slice(2)}`);
+const filed = c => `${c.posted ? "Posted" : "Filed"} ${dayText(c.latest)}`;
 const fyRange = fy => `${fy - 1}–${String(fy).slice(2)}`;
 
 // A transcript of 1-4 pages with a link is a covering letter: the link is the transcript.
@@ -87,7 +126,7 @@ function transcriptTarget(t) {
     return letter ? { href: t.link, note: "on company site", letter: t.url } : { href: t.url, note: t.pages ? `${t.pages} pages` : "PDF", letter: null };
 }
 function recordingTarget(r) {
-    if (isPlayable(r.link)) return { play: r.link, label: "Listen", letter: r.url };
+    if (isPlayable(r.link)) return { play: r.link, label: "Listen", letter: r.url, channel: r.channel };
     if (r.link) return { href: r.link, label: "Open recording", letter: r.url };
     return { href: r.url, label: "Recording details", letter: null };
 }
@@ -96,6 +135,8 @@ function recordingTarget(r) {
 function Icon({ name, size = 16 }) {
     const p = { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true };
     if (name === "text") return <svg {...p}><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5M9 13h6M9 17h4" /></svg>;
+    if (name === "note") return <svg {...p}><path d="M4 6h16M4 11h16M4 16h9" /></svg>;
+    if (name === "deck") return <svg {...p}><path d="M3 4h18M5 4v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V4M12 16v3M8 21l4-2 4 2M9 12v-2M12 12V8M15 12v-3" /></svg>;
     if (name === "play") return <svg {...p} fill="currentColor" stroke="none"><path d="M8 5.2v13.6a.8.8 0 0 0 1.2.7l11-6.8a.8.8 0 0 0 0-1.4l-11-6.8A.8.8 0 0 0 8 5.2z" /></svg>;
     if (name === "pause") return <svg {...p} fill="currentColor" stroke="none"><rect x="6" y="5" width="4.2" height="14" rx="1.2" /><rect x="13.8" y="5" width="4.2" height="14" rx="1.2" /></svg>;
     if (name === "out") return <svg {...p}><path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4" /></svg>;
@@ -105,16 +146,19 @@ function Icon({ name, size = 16 }) {
 }
 const Out = ({ href, children, ...rest }) => <a href={href} target="_blank" rel="noopener noreferrer" {...rest}>{children}</a>;
 
-function CallActions({ call, playing, onPlay, big = false }) {
+function CallActions({ call, playing, onPlay, note, onNote, big = false }) {
     const t = call.transcripts[0], r = call.recordings[0];
+    const deck = call.decks[0];
     const T = t && transcriptTarget(t), R = r && recordingTarget(r);
     const on = R && R.play && playing && playing.src === R.play;
     const what = callName(call), cls = `sd-btn${big ? " big" : ""}`;
     return (
         <div className="sd-actions">
             {T && <Out className={`${cls}${big ? " solid" : ""}`} href={T.href} aria-label={`Read the ${what} transcript, ${T.note}`}><Icon name="text" /><span>{big ? "Read transcript" : "Transcript"}</span><small>{T.note}</small></Out>}
+            {note && <button type="button" className={cls} aria-haspopup="dialog" aria-label={`Read the ${what} AI summary`} onClick={() => onNote(note)}><Icon name="note" /><span>AI summary</span></button>}
+            {deck && <Out className={cls} href={deck.url} aria-label={`Open the ${what} investor presentation`}><Icon name="deck" /><span>Presentation</span></Out>}
             {R && (R.play
-                ? <button type="button" className={cls} data-on={on ? "1" : "0"} aria-label={`Listen to the ${what} recording`} onClick={() => onPlay({ src: R.play, name: call.special ? `Investor day, ${dayText(call.latest)}` : `${what} earnings call` })}><Icon name="play" /><span>{on ? "In player" : R.label}</span></button>
+                ? <button type="button" className={cls} data-on={on ? "1" : "0"} aria-label={`Listen to the ${what} recording`} onClick={() => onPlay({ src: R.play, name: call.special ? `Investor day, ${dayText(call.latest)}` : `${what} earnings call`, channel: R.channel })}><Icon name="play" /><span>{on ? "In player" : R.label}</span>{big && R.channel && <small>YouTube</small>}</button>
                 : <Out className={cls} href={R.href} aria-label={`${R.label}: ${what}`}><Icon name="out" /><span>{big ? R.label : "Recording"}</span></Out>)}
         </div>
     );
@@ -130,8 +174,9 @@ function otherFiles(call) {
     });
     call.recordings.forEach((r, i) => {
         if (i) out.push({ id: `r${r.id}`, href: r.link || r.url, label: `Recording filed ${dayText(r.at)}` });
-        else if (r.link) out.push({ id: `rl${r.id}`, href: r.url, label: "Recording letter on NSE" });
+        else if (r.link && r.url) out.push({ id: `rl${r.id}`, href: r.url, label: "Recording letter on NSE" });
     });
+    call.decks.slice(1).forEach(d => out.push({ id: `d${d.id}`, href: d.url, label: `Presentation filed ${dayText(d.at)}` }));
     return out;
 }
 
@@ -194,6 +239,88 @@ function Player({ track, company, onClose }) {
     );
 }
 
+function EmbedPlayer({ track, company, onClose }) {
+    return (
+        <div className="sd-player embed" role="region" aria-label="Recording player">
+            <iframe src={embedOf(track.src)} title={`${company}, ${track.name}`} allow="autoplay; encrypted-media; fullscreen" allowFullScreen referrerPolicy="strict-origin-when-cross-origin" />
+            <div className="sd-track">
+                <div className="sd-track-top"><b>{track.name}</b></div>
+                <div className="sd-bad">{track.channel ? `Posted by ${track.channel} on YouTube` : company}. <Out href={track.src}>Open in a new tab</Out></div>
+            </div>
+            <button type="button" className="sd-x" onClick={onClose} aria-label="Close player"><Icon name="close" size={18} /></button>
+        </div>
+    );
+}
+
+// ─── AI SUMMARY ───────────────────────────────────────────────────────────────
+const list = x => (Array.isArray(x) ? x : []);
+// Key figures arrive as **bold**; management's own words, in curly quotation marks, are bold too.
+const rich = text => String(text || "").split(/(\*\*[^*]+\*\*|“[^”]+”)/).map((x, i) => { const t = x.replace(/\*\*/g, ""); return i % 2 ? <strong key={i}>{t}</strong> : t; });
+
+function NoteDialog({ note, company, onClose }) {
+    const ref = useRef(null);
+    const [data, setData] = useState(() => NOTES.get(note.id) || null);
+    const [error, setError] = useState(false);
+    const [tries, setTries] = useState(0);
+    useEffect(() => {
+        const el = ref.current, before = document.documentElement.style.overflow, opener = document.activeElement;
+        if (el && !el.open) el.showModal();
+        document.documentElement.style.overflow = "hidden"; // the page behind stays still
+        return () => { document.documentElement.style.overflow = before; if (el && el.open) el.close(); if (opener && opener.focus) opener.focus({ preventScroll: true }); };
+    }, []);
+    useEffect(() => {
+        if (NOTES.get(note.id)) return undefined;
+        const ac = new AbortController();
+        setError(false);
+        getJson(`concall_summaries?select=summary&document_id=eq.${note.id}&status=eq.done&limit=1`, ac.signal)
+            .then(rows => {
+                const d = rows[0] && rows[0].summary;
+                if (!d) throw new Error("summary is missing");
+                NOTES.set(note.id, d);
+                if (!ac.signal.aborted) setData(d);
+            })
+            .catch(e => { if (!ac.signal.aborted) { console.warn("[TradeEdge] concall_summaries failed:", e); setError(true); } });
+        return () => ac.abort();
+    }, [note.id, tries]);
+    const odd = list(data && data.figures_to_check);
+    return (
+        <dialog ref={ref} className="sd-dialog" aria-labelledby="sd-dialog-title" onCancel={e => { e.preventDefault(); onClose(); }} onClick={e => { if (e.target === ref.current) onClose(); }}>
+            <div className="sd-dialog-in">
+                <header>
+                    <div><h2 id="sd-dialog-title">Concall summary, {callName(note.call)}</h2><p>{company}. {filed(note.call)}.</p></div>
+                    <button type="button" className="sd-dialog-x" onClick={onClose} aria-label="Close summary"><Icon name="close" size={20} /></button>
+                </header>
+                <div className="sd-dialog-body" tabIndex={0} role="region" aria-label="Summary">
+                    {error && <p className="sd-sub">Couldn't load this summary. <button type="button" className="sd-more inline" onClick={() => setTries(n => n + 1)}>Try again</button></p>}
+                    {!data && !error && <div className="sd-wait" role="status" aria-label="Loading summary"><i /><i /><i /><i /></div>}
+                    {list(data && data.sections).map((s, i) => (
+                        <section key={i}>
+                            <h3>{String(s.heading || "").replace(/\*\*/g, "")}</h3>
+                            <ul>
+                                {list(s.points).map((p, j) => {
+                                    const label = String(p.label || "").replace(/\*\*/g, "").replace(/:\s*$/, ""), subs = list(p.sub_points);
+                                    return (
+                                        <li key={j}>
+                                            {label && <strong>{label}{p.text || subs.length ? ":" : ""}</strong>}{label && p.text ? " " : ""}{rich(p.text)}
+                                            {subs.length > 0 && <ul>{subs.map((x, k) => <li key={k}>{rich(x)}</li>)}</ul>}
+                                        </li>
+                                    );
+                                })}
+                            </ul>
+                        </section>
+                    ))}
+                    {data && (
+                        <footer>
+                            {odd.length > 0 && <p className="sd-odd">Couldn't match to the transcript: {odd.join(", ")}. Check before using {odd.length > 1 ? "these figures" : "this figure"}.</p>}
+                            <p>Written by AI, which can get names and figures wrong. <Out href={note.href}>Check the transcript</Out> before relying on it.</p>
+                        </footer>
+                    )}
+                </div>
+            </div>
+        </dialog>
+    );
+}
+
 // ─── SECTION ──────────────────────────────────────────────────────────────────
 // fyEnd: month (1-12) the company's financial year ends in, so quarters are numbered its way.
 export default function StockDocuments({ symbol, company, fyEnd = 3, D }) {
@@ -201,8 +328,9 @@ export default function StockDocuments({ symbol, company, fyEnd = 3, D }) {
     const abortRef = useRef(null);
     const [st, setSt] = useState(() => {
         const c = CACHE.get(sym);
-        return c && Date.now() - c.ts < TTL ? { status: "ready", rows: c.rows } : { status: "loading", rows: [] };
+        return c && Date.now() - c.ts < TTL ? { status: "ready", rows: c.rows, videos: c.videos, notes: c.notes } : { status: "loading", rows: [], videos: [], notes: [] };
     });
+    const [openNote, setOpenNote] = useState(null);
     const [track, setTrack] = useState(null);
     const [allCalls, setAllCalls] = useState(false);
     const [allReports, setAllReports] = useState(false);
@@ -211,20 +339,25 @@ export default function StockDocuments({ symbol, company, fyEnd = 3, D }) {
         if (abortRef.current) abortRef.current.abort();
         const ac = new AbortController();
         abortRef.current = ac;
-        setSt({ status: "loading", rows: [] });
-        const url = `${SUPABASE_URL}/rest/v1/nse_documents?select=${COLS}&symbol=eq.${encodeURIComponent(sym)}`
-            + "&doc_type=in.(annual_report,concall_transcript,concall_audio)&order=announced_at.desc.nullslast,id.desc&limit=500";
-        fetch(url, { signal: ac.signal, headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}` } })
-            .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
-            .then(rows => {
+        setSt({ status: "loading", rows: [], videos: [], notes: [] });
+        const url = `nse_documents?select=${COLS}&symbol=eq.${encodeURIComponent(sym)}`
+            + "&doc_type=in.(annual_report,concall_transcript,concall_audio,investor_presentation)&order=announced_at.desc.nullslast,id.desc&limit=500";
+        const get = u => getJson(u, ac.signal);
+        // Videos and AI summaries are extras: if they fail to load, the page still shows everything else.
+        const videoUrl = `concall_videos?select=quarter,fy,video_id,channel,published_at&symbol=eq.${encodeURIComponent(sym)}&order=fy.desc,quarter.desc&limit=100`;
+        // Only which calls have a summary; the text is loaded when one is opened.
+        const notesUrl = `concall_summaries?select=document_id&symbol=eq.${encodeURIComponent(sym)}&status=eq.done&limit=200`;
+        const noNotes = e => { if (!ac.signal.aborted) console.warn("[TradeEdge] concall_summaries failed:", e); return []; };
+        Promise.all([get(url), USE_VIDEOS ? get(videoUrl).catch(() => []) : [], get(notesUrl).catch(noNotes)])
+            .then(([rows, videos, notes]) => {
                 if (ac.signal.aborted) return;
-                CACHE.set(sym, { rows, ts: Date.now() });
-                setSt({ status: "ready", rows });
+                CACHE.set(sym, { rows, videos, notes, ts: Date.now() });
+                setSt({ status: "ready", rows, videos, notes });
             })
             .catch(e => {
                 if (ac.signal.aborted) return;
                 console.warn("[TradeEdge] nse_documents failed:", e);
-                setSt({ status: "error", rows: [] });
+                setSt({ status: "error", rows: [], videos: [], notes: [] });
             });
     }, [sym]);
     useEffect(() => {
@@ -233,15 +366,26 @@ export default function StockDocuments({ symbol, company, fyEnd = 3, D }) {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [load]);
 
-    const { calls, reports } = useMemo(() => buildDocs(st.rows, fyEnd), [st.rows, fyEnd]);
+    const { calls, reports } = useMemo(() => buildDocs(st.rows, st.videos, fyEnd), [st.rows, st.videos, fyEnd]);
+    // One summary per call; a revised transcript's wins over the first version's.
+    const notes = useMemo(() => {
+        const have = new Set(st.notes.map(n => String(n.document_id)));
+        return calls.flatMap(c => {
+            const t = c.transcripts.find(x => have.has(String(x.id)));
+            return t ? [{ id: t.id, call: c, href: transcriptTarget(t).href }] : [];
+        });
+    }, [calls, st.notes]);
+    const noteOf = c => notes.find(n => n.call === c);
     const name = String(company || sym).replace(/\s+(limited|ltd\.?)$/i, "");
-    const call = calls[0], report = reports[0];
-    const olderCalls = calls.slice(1), olderReports = reports.slice(1);
+    // Lead with the last call that was actually held. A deck filed since then, before the next call, is linked beside it.
+    const lead = Math.max(calls.findIndex(c => c.held), 0);
+    const call = calls[lead], report = reports[0];
+    const olderCalls = calls.slice(lead + 1), olderReports = reports.slice(1);
     const shownCalls = allCalls ? olderCalls : olderCalls.slice(0, CALLS_SHOWN);
     const shownReports = allReports ? olderReports : olderReports.slice(0, REPORTS_SHOWN);
     const groups = [];
     shownCalls.forEach(c => { const g = groups[groups.length - 1]; if (g && g.fy === c.fy) g.items.push(c); else groups.push({ fy: c.fy, items: [c] }); });
-    const files = call ? otherFiles(call) : [];
+    const files = call ? [...calls.slice(0, lead).flatMap(c => c.decks).map(d => ({ id: `n${d.id}`, href: d.url, label: `New presentation, filed ${dayText(d.at)}` })), ...otherFiles(call)] : [];
     const nsePage = `https://www.nseindia.in/companies-listing/corporate-filings-annual-reports?symbol=${encodeURIComponent(sym)}`;
 
     return (
@@ -271,11 +415,11 @@ export default function StockDocuments({ symbol, company, fyEnd = 3, D }) {
                     <div className={`sd-top${call && report ? "" : " one"}`}>
                         {call && (
                             <section className="sd-card sd-call">
-                                <h3>Latest earnings call</h3>
+                                <h3>{call.held ? "Latest earnings call" : "Latest investor presentation"}</h3>
                                     <div className="sd-q">{callName(call)}</div>
-                                    <p className="sd-sub">{call.special ? `Filed ${dayText(call.latest)}` : `On results for ${call.months}. Filed ${dayText(call.latest)}.`}</p>
-                                    <CallActions call={call} playing={track} onPlay={setTrack} big />
-                                    {!call.transcripts.length && <p className="sd-sub" style={{ marginTop: 14 }}>No transcript found for this call yet.</p>}
+                                    <p className="sd-sub">{call.special ? filed(call) : `On results for ${call.months}. ${filed(call)}.`}</p>
+                                    <CallActions call={call} playing={track} onPlay={setTrack} note={noteOf(call)} onNote={setOpenNote} big />
+                                    {call.held && !call.transcripts.length && <p className="sd-sub" style={{ marginTop: 14 }}>No transcript found for this call yet.</p>}
                                     {files.length > 0 && <div className="sd-files">{files.map(f => <Out key={f.id} href={f.href}>{f.label}</Out>)}</div>}
                             </section>
                         )}
@@ -296,7 +440,7 @@ export default function StockDocuments({ symbol, company, fyEnd = 3, D }) {
 
                     {olderCalls.length > 0 && (
                         <section className="sd-card">
-                            <h3>Earlier calls</h3>
+                            <h3>{olderCalls.some(c => c.held) ? "Earlier calls" : "Earlier presentations"}</h3>
                             {groups.map(g => (
                                 <div key={g.fy} className="sd-fy">
                                     <h4>FY{String(g.fy).slice(2)}</h4>
@@ -304,8 +448,8 @@ export default function StockDocuments({ symbol, company, fyEnd = 3, D }) {
                                         {g.items.map(c => (
                                             <li key={c.id}>
                                                 <div className="sd-row-q">{c.special ? "Investor day" : `Q${c.q}`}<span>{c.special ? "" : c.months}</span></div>
-                                                <div className="sd-row-date">Filed {dayText(c.latest)}</div>
-                                                <CallActions call={c} playing={track} onPlay={setTrack} />
+                                                <div className="sd-row-date">{filed(c)}</div>
+                                                <CallActions call={c} playing={track} onPlay={setTrack} note={noteOf(c)} onNote={setOpenNote} />
                                             </li>
                                         ))}
                                     </ul>
@@ -331,7 +475,10 @@ export default function StockDocuments({ symbol, company, fyEnd = 3, D }) {
                     )}
 
                     <p className="sd-note">Files open from NSE or the company's website. Quarters are worked out from the filing date.</p>
-                    {track && <Player key={track.src} track={track} company={name} onClose={() => setTrack(null)} />}
+                    {openNote && <NoteDialog key={openNote.id} note={openNote} company={name} onClose={() => setOpenNote(null)} />}
+                    {track && (embedOf(track.src)
+                        ? <EmbedPlayer key={track.src} track={track} company={name} onClose={() => setTrack(null)} />
+                        : <Player key={track.src} track={track} company={name} onClose={() => setTrack(null)} />)}
                 </>
             )}
         </div>
@@ -379,10 +526,37 @@ const styles = D => {
     .sd-shelf { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 22px 18px; margin-top: 20px; }
     .sd-cap { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; font-size: 13px; font-weight: 600; color: ${D.text}; }
     .sd-cap span { font-size: 12px; font-weight: 400; color: ${D.subtext}; }
+    .sd-dialog { width: min(960px, calc(100vw - 48px)); max-width: none; height: min(860px, calc(100dvh - 64px)); max-height: none; margin: auto; padding: 0; border: 1px solid ${D.border}; border-radius: 20px; overflow: hidden; background: ${D.card}; color: ${D.text}; font-family: ${SANS}; box-shadow: 0 32px 80px -24px rgba(2,8,20,0.6); }
+    .sd-dialog[open] { animation: ptdFadeIn .2s ease both; }
+    .sd-dialog::backdrop { background: rgba(8,15,28,0.55); }
+    .sd-dialog-in { display: flex; flex-direction: column; height: 100%; }
+    .sd-dialog header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 20px 20px 18px 28px; border-bottom: 1px solid ${D.border}; }
+    .sd-dialog h2 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.25; }
+    .sd-dialog header p { margin: 4px 0 0; font-size: 13px; line-height: 1.5; color: ${D.subtext}; }
+    .sd-dialog-x { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; flex-shrink: 0; border: 0; border-radius: 10px; background: none; color: ${D.subtext}; cursor: pointer; }
+    .sd-dialog-x:hover { background: ${D.hover}; color: ${D.text}; }
+    .sd-dialog-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 28px 24px; }
+    .sd-dialog-body:focus { outline: none; }
+    .sd-dialog-body section { padding: 24px 0; border-bottom: 1px solid ${D.border}; }
+    .sd-dialog-body h3 { margin: 0 0 14px; font-size: 19px; font-weight: 500; letter-spacing: -0.015em; line-height: 1.35; text-wrap: pretty; }
+    .sd-dialog-body ul { margin: 0; padding-left: 22px; list-style: disc; }
+    .sd-dialog-body li { font-size: 15px; line-height: 1.65; overflow-wrap: anywhere; }
+    .sd-dialog-body li::marker { color: ${D.subtext}; }
+    .sd-dialog-body li + li { margin-top: 10px; }
+    .sd-dialog-body li ul { margin-top: 8px; }
+    .sd-dialog-body li li + li { margin-top: 7px; }
+    .sd-dialog-body strong { font-weight: 600; }
+    .sd-dialog footer { padding-top: 18px; font-size: 13px; line-height: 1.6; color: ${D.subtext}; }
+    .sd-dialog footer p { margin: 0; }
+    .sd-dialog footer .sd-odd { margin-bottom: 6px; color: ${dark ? "#fbbf24" : "#9a5200"}; }
+    .sd-dialog footer a { color: ${D.text}; text-underline-offset: 3px; }
+    .sd-dialog-body > .sd-sub { margin-top: 24px; }
+    .sd-wait i { display: block; height: 16px; margin-top: 16px; border-radius: 6px; background: ${D.border}; animation: ptdPulse 1.4s ease-in-out infinite; }
+    .sd-wait i:last-child { width: 62%; }
     .sd-fy { display: grid; grid-template-columns: 84px minmax(0, 1fr); margin-top: 14px; border-top: 1px solid ${D.border}; }
     .sd-fy h4 { margin: 0; padding-top: 22px; font-size: 14px; font-weight: 600; color: ${D.text}; }
     .sd-fy ul { margin: 0; padding: 0; list-style: none; }
-    .sd-fy li { display: grid; grid-template-columns: minmax(0, 1fr) 150px 310px; gap: 8px 20px; align-items: center; padding: 12px 0; border-bottom: 1px solid ${D.border}; }
+    .sd-fy li { display: grid; grid-template-columns: minmax(0, 1fr) 130px 600px; gap: 8px 20px; align-items: center; padding: 12px 0; border-bottom: 1px solid ${D.border}; }
     .sd-fy li:last-child { border-bottom: 0; }
     .sd-row-q { font-size: 15px; font-weight: 600; color: ${D.text}; }
     .sd-row-q span { margin-left: 12px; font-size: 13px; font-weight: 400; color: ${D.subtext}; }
@@ -390,6 +564,7 @@ const styles = D => {
     .sd-more { display: inline-flex; align-items: center; gap: 6px; margin-top: 18px; padding: 4px 0; border: 0; background: none; color: ${D.accent}; font: 600 13px/1.4 ${SANS}; cursor: pointer; }
     .sd-more svg { transition: transform .2s; }
     .sd-more[data-open="1"] svg { transform: rotate(180deg); }
+    .sd-more.inline { margin: 0; padding: 0; font-size: inherit; }
     .sd-note { margin: 0; padding: 0 4px; font-size: 12.5px; line-height: 1.6; color: ${D.subtext}; }
     .sd-msg { padding: 44px 24px; text-align: center; }
     .sd-msg p { margin: 8px 0 20px; font-size: 14px; color: ${D.subtext}; }
@@ -414,19 +589,32 @@ const styles = D => {
     .sd-ctl button:hover, .sd-player .sd-x:hover { background: rgba(255,255,255,0.1); }
     .sd-player .sd-x { display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; flex-shrink: 0; border-radius: 9px; }
     .sd-bad { margin-top: 5px; font-size: 13px; color: rgba(255,255,255,0.75); }
+    .sd-player.embed iframe { width: 356px; aspect-ratio: 16 / 9; flex-shrink: 0; border: 0; border-radius: 10px; background: #000; }
     .sd-bad a { color: #34d399; font-weight: 600; }
 
+    @media (max-width: 1180px) {
+        .sd-fy li { grid-template-columns: minmax(0, 1fr) auto; }
+        .sd-fy li .sd-actions { grid-column: 1 / -1; }
+    }
     @media (max-width: 1000px) {
         .sd-top { grid-template-columns: minmax(0, 1fr); }
         .sd-shelf { grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); }
-        .sd-fy li { grid-template-columns: minmax(0, 1fr) auto; }
-        .sd-fy li .sd-actions { grid-column: 1 / -1; }
     }
     @media (max-width: 680px) {
         .sd-card { padding: 18px 16px; }
         .sd-q { font-size: 40px; margin-top: 20px; }
         .sd-btn, .sd-ctl button, .sd-player .sd-x { min-height: 44px; }
         .sd-call .sd-actions, .sd-call .sd-actions .sd-btn { width: 100%; justify-content: center; }
+        .sd-fy .sd-actions { gap: 6px; }
+        .sd-dialog { width: 100vw; height: 100dvh; border: 0; border-radius: 0; }
+        .sd-dialog header { padding: 14px 10px 14px 18px; }
+        .sd-dialog h2 { font-size: 19px; }
+        .sd-dialog-x { width: 44px; height: 44px; }
+        .sd-dialog-body { padding: 0 18px 24px; }
+        .sd-dialog-body h3 { font-size: 18px; }
+        .sd-dialog-body ul { padding-left: 18px; }
+        .sd-fy .sd-btn { flex: 0 1 auto; padding: 0 11px; }
+        .sd-fy .sd-btn svg, .sd-fy .sd-btn small { display: none; }
         .sd-report { gap: 18px; }
         .sd-cover.large { width: 124px; padding: 14px 12px 12px 19px; }
         .sd-cover.large .sd-cover-name { font-size: 13px; }
@@ -439,6 +627,8 @@ const styles = D => {
         .sd-shelf .sd-cover-foot b { font-size: 17px; }
         .sd-player { flex-wrap: wrap; gap: 10px 12px; padding: 12px; bottom: 10px; }
         .sd-track { flex-basis: calc(100% - 116px); }
+        .sd-player.embed iframe { width: 100%; }
+        .sd-player.embed .sd-track { flex-basis: 0; }
         .sd-ctl { order: 5; width: 100%; justify-content: space-around; }
     }`;
 };

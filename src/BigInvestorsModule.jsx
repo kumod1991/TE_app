@@ -1,14 +1,39 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-// FinEdge › Big Investors. Reads v_investor_summary, v_investor_portfolio,
-// v_investor_changes and v_shared_holdings (signed-in users only).
+// FinEdge › Big Investors. Reads mv_investor_summary, mv_investor_portfolio,
+// mv_investor_changes and mv_shared_holdings (signed-in users only), which
+// 06_fast_page.sql creates and updates every night.
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY;
 const MONO = "'IBM Plex Mono', monospace";
 const PAGE = 1000;                       // Supabase returns at most 1000 rows per request
-const CACHE_MS = 10 * 60 * 1000;
-const cache = new Map();                 // cleared when the signed-in user changes
-let cacheUser = null;
+const CACHE_MS = 30 * 60 * 1000;         // older copies are still shown while new data loads
+const STORE = "te-big-investors:";
+const cache = new Map();                 // path -> { at, user, data }
+
+// The list page's data is also kept in the browser, so it opens at once after a reload
+function lookup(path, user) {
+    let hit = cache.get(path);
+    if (!hit && LIST_PATHS.includes(path)) {
+        try { hit = JSON.parse(localStorage.getItem(STORE + LIST_PATHS.indexOf(path))); } catch { hit = null; }
+        if (hit && hit.path === path && Array.isArray(hit.data)) cache.set(path, hit); else hit = null;
+    }
+    return hit && hit.user === user ? hit : null;
+}
+function remember(path, user, data) {
+    const hit = { at: Date.now(), user, path, data };
+    cache.set(path, hit);
+    if (LIST_PATHS.includes(path)) {
+        try { localStorage.setItem(STORE + LIST_PATHS.indexOf(path), JSON.stringify(hit)); } catch { /* storage full or blocked */ }
+    }
+    return data;
+}
+const SUMMARY_PATH = "mv_investor_summary?select=*&order=investor_id";
+const LIST_PATHS = [
+    SUMMARY_PATH,
+    "mv_investor_changes?select=investor_id,symbol,quarter_end,pct,prev_pct,pct_change,status&is_latest=eq.true&status=not.in.(unchanged,first_on_record)&order=investor_id,symbol",
+    "mv_shared_holdings?select=*&order=symbol",
+];
 
 const num = (v) => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
 const fmtCr = (v) => {
@@ -20,8 +45,9 @@ const fmtPct = (v, d = 2) => (num(v) === null ? "\u2014" : `${num(v).toFixed(d)}
 const fmtDelta = (v) => (num(v) === null ? "\u2014" : `${num(v) > 0 ? "+" : num(v) < 0 ? "\u2212" : ""}${Math.abs(num(v)).toFixed(2)}`);
 const fmtQuarter = (iso) => {
     if (!iso) return "\u2014";
-    const [y, m] = String(iso).split("-").map(Number);
-    return `${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][m - 1]} ${y}`;
+    const [y, m, d] = String(iso).split("-").map(Number);
+    // a filing made between quarters shows its full date
+    return `${m % 3 === 0 && d >= 30 ? "" : `${d} `}${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][m - 1]} ${y}`;
 };
 const initials = (name) => String(name || "?").split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join("").toUpperCase();
 
@@ -49,24 +75,31 @@ async function readAll(path, getToken) {
     }
 }
 
-// Loads one or more queries together, with a short in-memory cache
+// Loads one or more queries together. Shows the saved copy at once if there is one,
+// and fetches again in the background when that copy is old.
 function useRows(paths, getToken, userId) {
     const key = paths.join("|");
     const tokenRef = useRef(getToken);
     tokenRef.current = getToken;
-    const [state, setState] = useState({ key: null, data: null, error: false });
+    const saved = () => {
+        const hits = key.split("|").map(p => lookup(p, userId));
+        return hits.every(Boolean) ? hits.map(h => h.data) : null;
+    };
+    const [state, setState] = useState(() => ({ key, data: saved(), error: false }));
     const [attempt, setAttempt] = useState(0);
     useEffect(() => {
         let live = true;
-        if (cacheUser !== userId) { cache.clear(); cacheUser = userId; }
-        const hit = cache.get(key);
-        if (hit && Date.now() - hit.at < CACHE_MS) { setState({ key, data: hit.data, error: false }); return undefined; }
-        setState({ key, data: null, error: false });
-        Promise.all(key.split("|").map(p => readAll(p, () => tokenRef.current())))
-            .then(data => { cache.set(key, { at: Date.now(), data }); if (live) setState({ key, data, error: false }); })
-            .catch(e => { console.error("Big investors:", e); if (live) setState({ key, data: null, error: true }); });
+        const have = saved();
+        setState({ key, data: have, error: false });
+        Promise.all(key.split("|").map(p => {
+            const hit = lookup(p, userId);
+            if (hit && Date.now() - hit.at < CACHE_MS) return hit.data;
+            return readAll(p, () => tokenRef.current()).then(data => remember(p, userId, data));
+        }))
+            .then(data => { if (live) setState({ key, data, error: false }); })
+            .catch(e => { console.error("Big investors:", e); if (live && !have) setState({ key, data: null, error: true }); });
         return () => { live = false; };
-    }, [key, userId, attempt]);
+    }, [key, userId, attempt]);              // eslint-disable-line react-hooks/exhaustive-deps
     const current = state.key === key;
     return { data: current ? state.data : null, error: current && state.error, retry: () => setAttempt(a => a + 1) };
 }
@@ -202,11 +235,7 @@ const Coverage = () => (
 );
 
 function InvestorList({ getToken, userId, onOpen, onTicker }) {
-    const { data, error, retry } = useRows([
-        "v_investor_summary?select=*&order=investor_id",
-        "v_investor_changes?select=investor_id,symbol,quarter_end,pct,prev_pct,pct_change,status&is_latest=eq.true&status=not.in.(unchanged,first_on_record)&order=investor_id,symbol",
-        "v_shared_holdings?select=*&order=symbol",
-    ], getToken, userId);
+    const { data, error, retry } = useRows(LIST_PATHS, getToken, userId);
     const [tab, setTab] = useState("investors");
     const [q, setQ] = useState("");
     const [sort, setSort] = useState("value_cr");
@@ -307,8 +336,8 @@ function InvestorList({ getToken, userId, onOpen, onTicker }) {
 }
 
 function InvestorDetail({ slug, getToken, userId, onBack, onTicker, T }) {
-    const who = useRows([`v_investor_summary?select=*&slug=eq.${encodeURIComponent(slug)}&order=investor_id`], getToken, userId);
-    const inv = who.data?.[0]?.[0];
+    const who = useRows([SUMMARY_PATH], getToken, userId);      // already loaded when coming from the list
+    const inv = who.data?.[0]?.find(i => i.slug === slug);
     return (
         <>
             <div><button type="button" className="bi-btn" onClick={onBack}>{"\u2190"} All investors</button></div>
@@ -323,8 +352,8 @@ function InvestorDetail({ slug, getToken, userId, onBack, onTicker, T }) {
 const COLS = [["symbol", "Stock"], ["value_cr", "Value"], ["weight_pct", "Weight"], ["pct", "Stake"], ["pct_change", "Change (pts)"]];
 function Portfolio({ inv, getToken, userId, onTicker, T }) {
     const { data, error, retry } = useRows([
-        `v_investor_portfolio?select=*&investor_id=eq.${inv.investor_id}&order=symbol`,
-        `v_investor_changes?select=symbol,quarter_end,pct,prev_pct,status,is_latest&investor_id=eq.${inv.investor_id}&order=symbol,quarter_end`,
+        `mv_investor_portfolio?select=*&investor_id=eq.${inv.investor_id}&order=symbol`,
+        `mv_investor_changes?select=symbol,quarter_end,pct,prev_pct,status,is_latest&investor_id=eq.${inv.investor_id}&order=symbol,quarter_end`,
     ], getToken, userId);
     const [sort, setSort] = useState({ k: "value_cr", dir: -1 });
     const [held, history] = data || [[], []];
