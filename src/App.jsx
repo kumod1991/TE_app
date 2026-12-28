@@ -18,6 +18,7 @@ const OwnershipScansModule = lazy(() => import("./OwnershipScansModule"));
 const prefetchOwnershipData = () => import("./OwnershipScansModule").then(m => m.prefetchOwnershipData?.()).catch(() => { });
 const AnnouncementsModule = lazy(() => import("./AnnouncementsModule"));
 const BigInvestorsModule = lazy(() => import("./BigInvestorsModule"));
+const ConcallSearch = lazy(() => import("./ConcallSearch"));
 const DeleteAccountPage = lazy(() => import("./DeleteAccountPage"));
 import StockDashboard, { warmStockDashboardCaches, buildDashboardTheme, withAlpha, OpenTickerContext, canHoverPointer, openTickerFromEvent } from "./StockDashboard";
 const PremiumTickerDashboard = lazy(() => import("./PremiumTickerDashboard"));
@@ -179,6 +180,7 @@ const SUB_ROUTE_SEO = {
         fiidii: { title: "FII DII Flow Tracker", description: "Track FII and DII cash, index futures, stock futures, and institutional participation trends." },
         ownership: { title: "Ownership Scans", description: "Review promoter, FII, DII, public shareholder, and pledge changes across Indian companies." },
         investors: { title: "Big Investors Portfolio Tracker", description: "Track the disclosed stakes of well-known Indian investors: holdings, sector mix, and what they added or cut each quarter." },
+        concalls: { title: "Concall Search", description: "Search what Indian companies said on their earnings calls, and see which topics are rising or fading each quarter." },
         announcements: { title: "Company Announcements", description: "Follow exchange filings, corporate announcements, presentations, and disclosure events." },
     },
     technical: {
@@ -207,7 +209,7 @@ const SUB_ROUTE_SEO = {
     },
 };
 const STOCK_SUBPAGE = "stock"; // financialSubPage while a /ticker page is open, so no FinEdge menu item is highlighted
-const FINANCIAL_ROUTE_SEGMENTS = new Set(["screener", "compare", "fiidii", "ownership", "investors", "announcements"]);
+const FINANCIAL_ROUTE_SEGMENTS = new Set(["screener", "compare", "fiidii", "ownership", "investors", "concalls", "announcements"]);
 const TECHNICAL_ROUTE_SEGMENTS = new Set(["breadth", "screens", "rotation", "industries"]);
 const JOURNAL_ROUTE_SEGMENTS = new Set(["dashboard", "health", "trades", "fut-trades", "analytics", "capital-gains", "funds", "dividends"]);
 const LEGAL_ROUTE_SEGMENTS = new Set(["about", "disclaimer", "privacy", "terms", "contact"]);
@@ -16909,6 +16911,7 @@ export default function App() {
                 { id: "fiidii", label: "FII / DII Flow", description: "Track institutional cash and derivatives participation." },
                 { id: "ownership", label: "Ownership Scans", description: "Review promoter, fund, and shareholder positioning." },
                 { id: "investors", label: "Big Investors", description: "See what well-known investors hold, added and cut each quarter." },
+                { id: "concalls", label: "Concall Search", description: "Find what companies said on earnings calls, and which topics are rising." },
                 { id: "announcements", label: "Announcements", description: "Track corporate disclosures and regulatory filings in real time." },
             ],
         },
@@ -17836,6 +17839,13 @@ export default function App() {
                                                         onTickerClick={(sym) => navigateToTicker(sym)}
                                                         onLoginRequired={() => setShowLoginModal(true)}
                                                     />
+                                                </ModuleErrorBoundary>
+                                            </div>
+                                        )}
+                                        {financialSubPage === "concalls" && (
+                                            <div style={{ display: "flex", flex: 1, minHeight: 0, overflow: "hidden", width: "100%" }}>
+                                                <ModuleErrorBoundary T={T} moduleName="Concall Search">
+                                                    <ConcallSearch T={T} onTickerClick={(sym) => navigateToTicker(sym, { page: "documents" })} />
                                                 </ModuleErrorBoundary>
                                             </div>
                                         )}

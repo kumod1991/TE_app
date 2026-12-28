@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { STOCK_PAGES, resolveStockPage, stockPath } from "./stockPages";
 import { StatementCard, StatementTable, RatioTable, HoldingCard, KeyRatios, useValuationHistory, useHoldingHistory, holdingView } from "./StockStatements";
 import StockDocuments from "./StockDocuments";
+import StockCallInsights from "./StockCallInsights";
+import CompanyAbout, { useCompanyAbout, aboutSummary } from "./CompanyAbout";
 const StockSegments = React.lazy(() => import("./StockSegments")); // fetched only when the Segments page is opened
 
 // ─── SUPABASE CONFIG ──────────────────────────────────────────────────────────
@@ -805,68 +807,12 @@ function FootprintRow({ group, hits, total, color, D }) {
 }
 
 // ─── FULL ANALYSIS READER ─────────────────────────────────────────────────────
-// Opens inside the About card. Each analysis field becomes a tab, its headings become an index, and one
-// topic is shown at a time.
-const ANALYSIS_TABS = [
-    { key: "business_overview", label: "Overview" },
-    { key: "financial_analysis", label: "Financials" },
-    { key: "investment_thesis", label: "Thesis" },
-    { key: "risks_and_outlook", label: "Risks and outlook" },
-];
-
-// "Quarterly Trend (₹ Crore)" → { title: "Quarterly Trend", note: "₹ Crore" }; table names never reach the reader.
-function topicHead(line) {
-    const t = line.replace(/^#+\s*/, "").replace(/\*\*/g, "").replace(/:\s*$/, "").trim();
-    const m = t.match(/^(.{3,}?)\s*\(([^()]+)\)$/);
-    const note = m ? m[2].split(/[,;]\s*/).filter(x => !/company_financials|stock_ratios|stored/i.test(x)).join(", ") : "";
-    const base = m ? m[1] : t;
-    const d = base.indexOf(" — ");
-    return { title: d > 3 ? base.slice(0, d) : base, note: [d > 3 ? base.slice(d + 3) : "", note].filter(Boolean).join(", ") };
-}
-
-function splitTopics(md) {
-    const lines = String(md || "").replace(/\r/g, "").trim().split("\n");
-    if (/^##?\s/.test(lines[0] || "")) lines.shift(); // "## Business Overview — Company": the tab already says this
-    const hash = l => /^\s*#{2,3}\s/.test(l), bold = l => /^\s*\*\*[^*]{3,90}\*\*:?\s*$/.test(l);
-    const isHead = lines.filter(hash).length >= 2 ? hash : l => hash(l) || bold(l);
-    const out = [{ title: "Summary", note: "", body: [] }];
-    lines.forEach(l => { if (isHead(l)) out.push({ ...topicHead(l), body: [] }); else out[out.length - 1].body.push(l); });
-    return out.map(t => ({ ...t, body: t.body.join("\n").replace(/^[\s-]*\n|\n\s*---\s*$/g, "").trim() })).filter(t => t.body);
-}
-
-function AnalysisReader({ analysis, D }) {
-    const tabs = useMemo(() => ANALYSIS_TABS.map(t => ({ ...t, topics: splitTopics(analysis[t.key]) })).filter(t => t.topics.length), [analysis]);
-    const [ti, setTi] = useState(0);
-    const [pi, setPi] = useState(0);
-    if (!tabs.length) return null;
-    const topics = tabs[ti].topics, topic = topics[pi] || topics[0];
-    return (
-        <>
-            <div className="ptd-rtabs" role="tablist" aria-label="Analysis">
-                {tabs.map((t, i) => <button key={t.key} role="tab" aria-selected={ti === i} onClick={() => { setTi(i); setPi(0); }}>{t.label}</button>)}
-            </div>
-            <div className="ptd-reader" key={tabs[ti].key}>
-                <nav className="ptd-rindex" aria-label={`${tabs[ti].label} topics`}>
-                    {topics.map((t, i) => <button key={i} aria-current={topic === t} onClick={() => setPi(i)}>{t.title}</button>)}
-                </nav>
-                <article key={pi} style={{ minWidth: 0, animation: "ptdReveal .22s ease both" }}>
-                    <h3 style={{ margin: 0, fontSize: 16, fontWeight: 600, letterSpacing: "-0.015em", lineHeight: 1.3, color: D.text }}>{topic.title}</h3>
-                    {topic.note && <div style={{ fontSize: 13, color: D.muted, marginTop: 5 }}>{topic.note}</div>}
-                    <div style={{ marginTop: 14 }}><MarkdownLite text={topic.body} /></div>
-                </article>
-            </div>
-        </>
-    );
-}
-
-// ─── MARKDOWN-LITE RENDERER (styles: .ptd-md) ─────────────────────────────────
 const mdInline = str => str.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((s, i) => (
     s.startsWith("**") && s.endsWith("**") && s.length > 4 ? <strong key={i} style={{ fontWeight: 600 }}>{s.slice(2, -2)}</strong>
         : s.startsWith("`") && s.endsWith("`") && s.length > 2 ? <code key={i} style={{ fontFamily: MONO, fontSize: "0.9em" }}>{s.slice(1, -1)}</code> : s
 ));
 const mdCells = row => row.trim().replace(/^\||\|$/g, "").split("|").map(c => c.trim());
 const mdNumeric = c => /^[~<>≈+\-–−₹$(]*\s*[₹$]?\s*[\d.,]+/.test(c.replace(/\*/g, "")) && c.replace(/\*/g, "").length <= 18;
-
 function MarkdownLite({ text }) {
     const lines = String(text || "").replace(/\r/g, "").split("\n");
     const out = [];
@@ -903,177 +849,6 @@ function MarkdownLite({ text }) {
         i++;
     }
     return <div className="ptd-md">{out}</div>;
-}
-
-// ─── ABOUT THE COMPANY ────────────────────────────────────────────────────────
-// Condensed profile built from company_analyses.business_overview (markdown). Two layouts exist in the table:
-//   narrative  "What the Company Does" paragraph, then segments as a table or list
-//   snapshot   "Company Snapshot" Item/Detail table, then a segments table (no opening paragraph)
-// Dated results, peer tables and milestones are left to the Research section, which shows the full text.
-const ABOUT_SEG_RE = /segment|business mix|business structure|vertical|product|division|portfolio|revenue mix|revenue stream|format|loan mix|lending|group structure|assets|technolog|sales channel|distribution mix/i;
-const ABOUT_NOT_SEG_RE = /headline|peer|competitive|moat|milestone|snapshot|geograph|financial data|strategic|license/i;
-const ABOUT_FACT_SKIP = /market cap|m-?cap|\bshares\b|implied price|listing price|revenue|\bp\/e\b|^Q\d\b/i; // moves daily or shown live elsewhere on the page
-const ABOUT_INLINE_FACT = /^(geography|key (?:oem )?customers|key oem relationships|customers|manufacturing|capacity|key capacity|operations|ownership|promoter|scale|market position)\b/i;
-const aboutPlain = s => String(s || "").replace(/\*\*|`/g, "").replace(/\s+/g, " ").trim();
-const aboutHead = s => aboutPlain(s).replace(/^#+\s*/, "").replace(/:$/, "").trim();
-
-function parseAboutBlocks(md) {
-    const lines = String(md || "").replace(/\r/g, "").split("\n").map(l => l.trim());
-    const secs = [{ title: "", paras: [], rows: [], items: [], inline: [] }];
-    let after = null; // what the previous line was, so wrapped list text is not mistaken for a paragraph
-    lines.forEach(l => {
-        const cur = secs[secs.length - 1];
-        if (!l || l === "---") { after = null; return; }
-        if (/^#{1,6}\s/.test(l) || /^\*\*[^*]+\*\*:?$/.test(l)) {
-            secs.push({ title: aboutHead(l), paras: [], rows: [], items: [], inline: [] });
-            after = null;
-        } else if (l.startsWith("|")) {
-            if (after !== "table" && cur.rows.length) { // a second table under one heading: keep it apart from the first
-                secs.push({ title: "", paras: [], rows: [], items: [], inline: [] });
-                after = "table";
-                return;
-            }
-            if (!/^[\s|:-]+$/.test(l)) cur.rows.push(l.replace(/^\||\|$/g, "").split("|").map(aboutPlain));
-            after = "table";
-        } else if (/^(?:[-*•]|\d+[.)])\s+/.test(l)) {
-            cur.items.push(l.replace(/^(?:[-*•]|\d+[.)])\s+/, ""));
-            after = "list";
-        } else {
-            const m = l.match(/^\*\*([^*]{2,60}?):?\*\*:?\s+(.+)$/);
-            if (m && /:\*\*|\*\*:/.test(l.slice(0, m[1].length + 6))) cur.inline.push([aboutPlain(m[1]), aboutPlain(m[2])]);
-            else if (after !== "list") cur.paras.push(aboutPlain(l));
-            after = "para";
-        }
-    });
-    return secs;
-}
-
-// "**Name (30%):** detail" / "Name: detail" / "**Name** — detail" → { name, desc }
-function aboutItem(raw) {
-    const m = raw.match(/^\*\*(.+?)\*\*\s*(.*)$/) || raw.match(/^([^:]{2,70}):\s+(.+)$/);
-    if (!m) {
-        const t = aboutPlain(raw), sp = t.length > 45 ? t.match(/^(.{4,60}?)(?:\s+—\s+|\s+(?=\())(.+)$/) : null;
-        return sp ? { name: sp[1], desc: sp[2].replace(/^\(([^()]*)\)$/, "$1") } : { name: t, desc: "" };
-    }
-    let name = aboutPlain(m[1]).replace(/:$/, ""), desc = aboutPlain(m[2]);
-    const par = desc.match(/^(\([^)]*\)):\s*(.*)$/); // "**Name** (~80% revenue): detail"
-    if (par) { name += ` ${par[1]}`; desc = par[2]; }
-    return { name, desc: desc.replace(/^[:—–-]\s*/, "") };
-}
-
-function aboutSegments(sec) {
-    if (sec.rows.length >= 3) { // header + at least two rows
-        const [head, ...body] = sec.rows;
-        const cut = body.findIndex((r, i) => i > 1 && r.slice(1).every(c => !c)); // a label-only row starts a second table (e.g. "Geography")
-        const rows = (cut > 0 ? body.slice(0, cut) : body).filter(r => r[0] && !/^(?:total\b|Q\d\b)/i.test(r[0]));
-        const cells = i => rows.map(r => r[i] || "");
-        const wordy = i => cells(i).filter(c => (c.match(/[A-Za-z]{3,}/g) || []).length >= 1 && !/^[~₹$+\-–\d]/.test(c)).length >= rows.length * 0.6;
-        const dated = h => /\bQ\d\b|growth|margin|ebitda|yoy|result|trend|outlook|ebit\b/i.test(h);
-        const idx = head.map((_, i) => i).slice(1);
-        const di = idx.find(i => !dated(head[i]) && wordy(i));
-        const si = idx.find(i => i !== di && /share|mix|%|contribution|weight/i.test(head[i]) && !/growth|margin|ebitda|market share/i.test(head[i]) && cells(i).filter(c => /\d.*%/.test(c) && c.length <= 16).length >= rows.length * 0.6);
-        return rows.map(r => ({ name: r[0], desc: di ? r[di] || "" : "", stat: si && /\d.*%/.test(r[si] || "") && r[si].length <= 16 ? r[si] : "", statLabel: si ? head[si] : "" }));
-    }
-    return sec.items.length >= 2 ? sec.items.filter(t => !/^no\s/i.test(t)).map(aboutItem) : [];
-}
-
-function buildAbout(analysis) {
-    if (!analysis || !analysis.business_overview) return null;
-    const secs = parseAboutBlocks(analysis.business_overview);
-    const does = secs.find(s => /what the company/i.test(s.title));
-    const snap = secs.find(s => /company snapshot/i.test(s.title));
-
-    let lead = does ? does.paras[0] || "" : "";
-    if (!lead && !snap) lead = (secs.find(s => !/^note\b/i.test(s.title) && s.paras.some(p => p.length > 90)) || { paras: [] }).paras.find(p => p.length > 90) || "";
-    lead = lead.replace(/:$/, ".");
-
-    const facts = [];
-    const pushFact = (k, v) => { if (k && v && !ABOUT_FACT_SKIP.test(k) && !/\bstored\b|company_financials/i.test(v) && !facts.some(f => f[0].toLowerCase() === k.toLowerCase())) facts.push([k, v]); };
-    if (snap) snap.rows.slice(1).forEach(r => pushFact(r[0], r[1]));
-    secs.forEach(s => s.inline.forEach(([k, v]) => { if (ABOUT_INLINE_FACT.test(k)) pushFact(k, v); }));
-
-    // Named segment sections first, then a list inside "What the Company Does", then bare revenue splits.
-    const named = secs.filter(s => s !== does && ABOUT_SEG_RE.test(s.title) && !ABOUT_NOT_SEG_RE.test(s.title));
-    const isMix = s => /^(?:post-\S+ )?(?:revenue|loan) mix/i.test(s.title);
-    const cands = [...named.filter(s => !isMix(s)), ...(does ? [does] : []), ...named.filter(isMix)];
-    let segments = [], segTitle = "";
-    for (const s of cands) {
-        const list = aboutSegments(s);
-        if (list.length >= 2) { segments = list; segTitle = s === does ? "What it offers" : s.title; break; }
-    }
-
-    const pos = secs.find(s => /^competitive position|^market position/i.test(s.title) && (s.paras.length || s.items.length));
-    const position = pos ? { title: pos.title, text: pos.paras[0] || "", items: pos.paras.length ? [] : pos.items.slice(0, 4).map(aboutPlain) } : null;
-    if (!lead && !facts.length && !segments.length) return null;
-    return { lead, facts: facts.slice(0, 7), segments, segTitle, position };
-}
-
-// Opening line: whole sentences up to ~300 characters, so the card stays a quick read.
-function aboutIntro(text) {
-    const parts = String(text || "").match(/[^.!?]+(?:[.!?](?!\s|$)[^.!?]*)*[.!?]*\s*/g) || [];
-    let out = "";
-    for (const s of parts) { if (out && (out + s).length > 300 && !/\b(?:Ltd|Inc|Co|Dr|Mr|vs|No|approx|[A-Z])\.\s*$/.test(out)) break; out += s; }
-    return out.trim();
-}
-const ABOUT_FACT_ORDER = [/^(?:headquarters|hq\b)/i, /^(?:ownership|promoter|parent|group|major shareholders|key shareholder)/i, /^(?:md|ceo|country md|founder|executive chairman|chairman|management)/i, /^(?:founded|formed|listed|in india since|origin)/i];
-function aboutFacts(about) {
-    const picked = [];
-    ABOUT_FACT_ORDER.forEach(re => { const f = about.facts.find(x => re.test(x[0]) && !picked.includes(x)); if (f) picked.push(f); });
-    about.facts.forEach(f => { if (picked.length < 4 && !picked.includes(f)) picked.push(f); });
-    return picked.slice(0, 4);
-}
-
-function AboutCard({ analysis, raw, symbol, D }) {
-    const about = useMemo(() => buildAbout(analysis), [analysis]);
-    const name = analysis?.company_name || shortName(raw?.name) || symbol;
-    const sector = String(analysis?.sector || raw?.sector || "").trim();
-    const wrap = { padding: "clamp(16px, 1.6vw, 20px)" };
-    const intro = { margin: 0, fontSize: 14, lineHeight: 1.65, color: D.text, maxWidth: "110ch" };
-    const cutAt = sector.indexOf(" — ");
-    const area = cutAt > 0 ? sector.slice(0, cutAt) : sector;
-
-    if (!about) {
-        return (
-            <Card D={D} id="ptd-about" pad={0}>
-                <div style={wrap}>
-                    <CardTitle D={D} title={`About ${name}`} sub={sector || null} />
-                    <p style={{ ...intro, fontSize: 13, color: D.muted }}>A written profile isn't available for this company yet.</p>
-                </div>
-            </Card>
-        );
-    }
-
-    const lead = cap1(aboutIntro(about.lead) || (cutAt > 0 ? sector.slice(cutAt + 3) : sector));
-    const facts = aboutFacts(about);
-    const segNames = about.segments.map(s => s.name.replace(/\s*\([^)]*\)\s*$/, ""));
-    const segText = segNames.slice(0, 5).join(", ") + (segNames.length > 5 ? ` and ${segNames.length - 5} more` : "");
-    const date = analysis.analyzed_at ? parseIst(String(analysis.analyzed_at).replace(/([+-]\d{2})$/, "$1:00")) : null;
-    const asOf = date ? `${date.d} ${MONTHS[date.mo]} ${date.y}` : null;
-    const fact = (k, v, wide) => (
-        <div key={k} className={wide ? "wide" : undefined} style={{ minWidth: 0 }}>
-            <dt style={{ fontSize: 12, color: D.muted }}>{k}</dt>
-            <dd className="ptd-clamp" title={v} style={{ margin: "4px 0 0", fontSize: 13, fontWeight: 500, lineHeight: 1.5, color: D.text }}>{v}</dd>
-        </div>
-    );
-    return (
-        <Card D={D} id="ptd-about" pad={0}>
-            <div style={wrap}>
-                <CardTitle D={D} title={`About ${name}`} sub={lead === sector ? null : area}
-                    right={asOf && <span style={{ fontSize: 12.5, color: D.muted }}>Updated {asOf}</span>} />
-                <p style={intro}>{lead}</p>
-                <dl className="ptd-facts" style={{ "--n": Math.max(1, facts.length + (segText ? 2 : 0)) }}>
-                    {segText && fact("Businesses", segText, true)}
-                    {facts.map(([k, v]) => fact(k, v))}
-                </dl>
-            </div>
-            <AnalysisReader analysis={analysis} D={D} />
-        </Card>
-    );
-}
-// One-sentence version for the overview
-function aboutLead(analysis) {
-    const about = buildAbout(analysis);
-    return about ? cap1(aboutIntro(about.lead)) || null : null;
 }
 
 // ─── SHAREHOLDING / PRICE PARSERS ─────────────────────────────────────────────
@@ -3263,7 +3038,7 @@ export default function PremiumTickerDashboard({ symbol, page: pageProp, sub: su
     const [ids, setIds] = useState({});        // { bse, website, divYld, basis }
     const [raw, setRaw] = useState(null);
     const [fin, setFin] = useState(null);
-    const [analysis, setAnalysis] = useState(null);
+    const about = useCompanyAbout(symbol);
     const [nseCode, setNseCode] = useState(null);
     const [tech, setTech] = useState(null);       // { closes: [{date, close}], ind }
     const [holding, setHolding] = useState(null); // quarterly shareholding, oldest → newest
@@ -3318,17 +3093,15 @@ export default function PremiumTickerDashboard({ symbol, page: pageProp, sub: su
             setLoading(true); setError(""); setIds({}); setTech(null); setHolding(null); setNseCode(null); setTechStatus("loading"); setTa(null); setFoot(null);
             try {
                 const finCols = "inc_annual,bs_annual,cf_annual,inc_quarterly,bs_quarterly";
-                const [ratioRows, finRowsA, analysisRows] = await Promise.all([
+                const [ratioRows, finRowsA] = await Promise.all([
                     get(`stock_ratios?ticker=eq.${enc}&select=*&limit=1`),
                     get(`company_financials?ticker=eq.${enc}&select=nse_code,${finCols}&limit=1`),
-                    get(`company_analyses?ticker=eq.${enc}&select=*&limit=1`),
                 ]);
                 // nse_code is only needed for price lookups; never let it block the financials
                 const finRows = finRowsA?.[0] ? finRowsA : await get(`company_financials?ticker=eq.${enc}&select=${finCols}&limit=1`, true);
                 if (cancelled) return;
                 const parse = v => Array.isArray(v) ? v : (typeof v === "string" ? JSON.parse(v || "[]") : []);
                 setRaw(ratioRows?.[0] || null);
-                setAnalysis(analysisRows?.[0] || null);
                 setFin(finRows?.[0] ? {
                     incAnn: parse(finRows[0].inc_annual),
                     bsAnn: parse(finRows[0].bs_annual),
@@ -4351,7 +4124,7 @@ export default function PremiumTickerDashboard({ symbol, page: pageProp, sub: su
     const list = parts => parts.filter(Boolean).join(", ");
     // One line under each page title that answers "so what?"
     const takeaway = {
-        about: "What the company does, how its businesses fit together, and the full research note.",
+        about: "What the company does, how its businesses fit together, with sources from its latest annual report.",
         financials: list([
             trend.revCagr != null && `Sales have ${trend.revCagr >= 0 ? "grown" : "shrunk"} ${Math.abs(trend.revCagr).toFixed(1)}% a year over ${trend.k} years`,
             trend.patCagr != null && `net profit ${trend.patCagr >= 0 ? "up" : "down"} ${Math.abs(trend.patCagr).toFixed(1)}% a year`,
@@ -4376,8 +4149,7 @@ export default function PremiumTickerDashboard({ symbol, page: pageProp, sub: su
         ["NSE filings", <a className="stk-link" href={`https://www.nseindia.com/companies-listing/corporate-filings-announcements?symbol=${encodeURIComponent(nseSym)}`} target="_blank" rel="noopener noreferrer">Open on nseindia.com</a>],
         ["BSE filings", ids.bse && <a className="stk-link" href={`https://www.bseindia.com/stock-share-price/${String(raw?.name || symbol).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}/${encodeURIComponent(nseSym)}/${ids.bse}/`} target="_blank" rel="noopener noreferrer">Open on bseindia.com</a>],
     ].filter(([, v]) => v);
-    const resScore = n(analysis?.score);
-    const lead = page === "overview" ? aboutLead(analysis) : null;
+    const lead = page === "overview" ? aboutSummary(about.row) : null;
     const holdCols = page === "ownership" ? holdingView(holdings.rows, "quarterly") : [];
     const xFmt = v => `${v.toFixed(1)}x`;
 
@@ -4499,7 +4271,6 @@ export default function PremiumTickerDashboard({ symbol, page: pageProp, sub: su
                     {page !== "overview" && (
                         <div className="stk-title">
                             <div><h2>{def.label}</h2>{takeaway && <p>{takeaway}</p>}</div>
-                            {page === "about" && resScore != null && <Chip color={C.green}>Research score {resScore.toFixed(1)} / 10</Chip>}
                             {page === "ratios" && (
                                 <div className="ptd-peer-seg small stk-seg" role="group" aria-label="View">
                                     {[["charts", "Charts"], ["table", "Table"]].map(([id, l]) => <button key={id} type="button" data-on={ratioView === id ? "1" : "0"} aria-pressed={ratioView === id} onClick={() => setRatioView(id)}>{l}</button>)}
@@ -4568,7 +4339,7 @@ export default function PremiumTickerDashboard({ symbol, page: pageProp, sub: su
 
                     {page === "about" && (
                         <>
-                            <AboutCard key={symbol} analysis={analysis} raw={raw} symbol={symbol} D={D} />
+                            <CompanyAbout key={symbol} data={about} name={shortName(raw?.name) || symbol} D={D} C={C} />
                             <Card D={D}>
                                 <CardTitle D={D} title="Listing details" />
                                 <dl className="stk-details">{details.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
@@ -4824,8 +4595,11 @@ export default function PremiumTickerDashboard({ symbol, page: pageProp, sub: su
                     {page === "announcements" && <AnnouncementsSection key={nseSym} symbol={nseSym} company={raw?.name} D={D} C={C} />}
 
                     {page === "documents" && (
-                        <StockDocuments key={nseSym} symbol={nseSym} company={raw?.name} D={D}
-                            fyEnd={Number(String(latestAnnual?._period || "").slice(5, 7)) || 3} />
+                        <>
+                            <StockDocuments key={nseSym} symbol={nseSym} company={raw?.name} D={D}
+                                fyEnd={Number(String(latestAnnual?._period || "").slice(5, 7)) || 3} />
+                            <StockCallInsights key={`${nseSym}-calls`} symbol={nseSym} company={raw?.name} D={D} />
+                        </>
                     )}
 
                     <nav className="stk-next" aria-label="Continue reading">
