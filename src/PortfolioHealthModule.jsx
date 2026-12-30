@@ -10,12 +10,10 @@
 
 import { useState, useEffect, useMemo, useCallback, useContext, useRef } from "react";
 import { OpenTickerContext } from "./StockDashboard";
+import { Btn, DASH, Empty, Head, Icon, Panel, Seg, Strip, Th, Val, money, niceDate, pct as spct, plural, pn, signed as inrSigned, sortBy } from "./JournalKit";
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY;
-
-const SANS = "'IBM Plex Sans', system-ui, sans-serif";
-const MONO = "'IBM Plex Mono', ui-monospace, monospace";
 
 // Shown in demo mode (the demo journal has no open trades).
 const DEMO_HOLDINGS = [
@@ -28,14 +26,6 @@ const DEMO_HOLDINGS = [
 
 const num = (v) => (v === null || v === undefined || v === "" || !isFinite(Number(v)) ? null : Number(v));
 const clamp = (v, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, v));
-const inr = (v) => v === null ? "—" : "\u20B9" + Math.round(v).toLocaleString("en-IN");
-const inrCompact = (v) => {
-    if (v === null) return "—";
-    const a = Math.abs(v);
-    if (a >= 1e7) return `\u20B9${(v / 1e7).toFixed(2)} Cr`;
-    if (a >= 1e5) return `\u20B9${(v / 1e5).toFixed(2)} L`;
-    return inr(v);
-};
 const pct = (v, d = 1) => v === null ? "—" : `${v.toFixed(d)}%`;
 const signed = (v, d = 1, unit = "%") => v === null ? "—" : `${v >= 0 ? "+" : "\u2212"}${Math.abs(v).toFixed(d)}${unit}`;
 const STAGE = { stage1: "Stage 1", stage2: "Stage 2", stage3: "Stage 3", stage4: "Stage 4" };
@@ -208,10 +198,10 @@ export function analyse(positions, health) {
         sQual = clamp(sQual);
     }
     const parts = [
-        { key: "div", label: "Diversification", v: sDiv, w: 0.25, note: `${effN.toFixed(1)} effective holdings · top ${pct(topW, 0)}` },
-        { key: "trend", label: "Trend", v: sTrend, w: 0.30, note: trendKnown ? `${pct(above200 / trendKnown * 100, 0)} of value above 200 DMA` : "No trend data" },
-        { key: "ind", label: "Industry tailwind", v: sInd, w: 0.20, note: indKnown ? `${pct((quad.LEADING + quad.IMPROVING) / indKnown * 100, 0)} in leading / improving industries` : "No industry data" },
-        { key: "qual", label: "Quality & valuation", v: sQual, w: 0.25, note: m.roe.v !== null ? `ROE ${pct(m.roe.v)} vs ${pct(num(bench?.roe))} Nifty 500` : "No ratio data" },
+        { key: "div", label: "Diversification", v: sDiv, w: 0.25, note: `Largest holding ${pct(topW, 0)}${maxSector ? `, largest sector ${pct(maxSector.w, 0)}` : ""}` },
+        { key: "trend", label: "Trend", v: sTrend, w: 0.30, note: trendKnown ? `${pct(above200 / trendKnown * 100, 0)} of value above the 200 DMA` : "No trend data" },
+        { key: "ind", label: "Industry tailwind", v: sInd, w: 0.20, note: indKnown ? `${pct((quad.LEADING + quad.IMPROVING) / indKnown * 100, 0)} in leading or improving industries` : "No industry data" },
+        { key: "qual", label: "Quality & valuation", v: sQual, w: 0.25, note: m.roe.v !== null ? `ROE ${pct(m.roe.v)} against ${pct(num(bench?.roe))} for the Nifty 500` : "No ratio data" },
     ];
     const used = parts.filter(p => p.v !== null);
     const score = used.length ? used.reduce((s, p) => s + p.v * p.w, 0) / used.reduce((s, p) => s + p.w, 0) : null;
@@ -222,15 +212,15 @@ export function analyse(positions, health) {
         const flags = [];
         const add = (sev, label, detail) => flags.push({ sev, label, detail });
         if (r.vs200 !== null && r.vs200 < 0 && r.sessionsBelow !== null && r.sessionsBelow >= 1 && r.sessionsBelow <= 10)
-            add(3, "Broke below 200 DMA", `${r.sessionsBelow} session${r.sessionsBelow === 1 ? "" : "s"} ago · ${signed(r.vs200)} vs 200 DMA`);
+            add(3, "Broke below 200 DMA", `${r.sessionsBelow} session${r.sessionsBelow === 1 ? "" : "s"} ago, ${signed(r.vs200)} from it`);
         else if (r.vs200 !== null && r.vs200 < -3)
-            add(2, "Below 200 DMA", `${signed(r.vs200)} vs 200 DMA${r.sessionsBelow === null ? " · 30+ sessions" : ""}`);
+            add(2, "Below 200 DMA", `${signed(r.vs200)} from it${r.sessionsBelow === null ? ", for 30+ sessions" : ""}`);
         if (r.trend === "stage4") add(3, "Stage 4 downtrend", "Price below a falling 30-week average");
-        if (r.w > 20) add(3, "Oversized position", `${pct(r.w)} of the portfolio`);
-        else if (r.w > 12) add(1, "Large position", `${pct(r.w)} of the portfolio`);
-        if (r.quad === "LAGGING") add(r.indRank && r.indTotal && r.indRank > r.indTotal * 0.66 ? 2 : 1, "Lagging industry", `${r.industry} · rank ${r.indRank ?? "—"}${r.indTotal ? ` of ${r.indTotal}` : ""}`);
+        if (r.w > 20) add(3, "Oversized position", `${pct(r.w)} of the portfolio, ${money(r.value - total * 0.12)} above a 12% weight`);
+        else if (r.w > 12) add(1, "Large position", `${pct(r.w)} of the portfolio, ${money(r.value - total * 0.12)} above a 12% weight`);
+        if (r.quad === "LAGGING") add(r.indRank && r.indTotal && r.indRank > r.indTotal * 0.66 ? 2 : 1, "Lagging industry", `${r.industry}${r.indRank ? `, rank ${r.indRank}${r.indTotal ? ` of ${r.indTotal}` : ""}` : ""}`);
         // Weakening = still a stronger industry, losing pace. Only worth a flag once it ranks in the lower half.
-        else if (r.quad === "WEAKENING" && r.indRank && r.indTotal && r.indRank > r.indTotal / 2) add(1, "Weakening industry", `${r.industry} · rank ${r.indRank ?? "—"}${r.indTotal ? ` of ${r.indTotal}` : ""}`);
+        else if (r.quad === "WEAKENING" && r.indRank && r.indTotal && r.indRank > r.indTotal / 2) add(1, "Weakening industry", `${r.industry}${r.indRank ? `, rank ${r.indRank}${r.indTotal ? ` of ${r.indTotal}` : ""}` : ""}`);
         if (r.rs !== null && r.rs < 30) add(2, "Weak relative strength", `RS rating ${r.rs}`);
         if (r.pnlPct !== null && r.pnlPct <= -20) add(2, "Deep drawdown from cost", `${signed(r.pnlPct)} on cost`);
         if (!r.fin && r.de !== null && r.de > 1.5) add(1, "High debt", `Debt/equity ${r.de.toFixed(2)}`);
@@ -248,43 +238,22 @@ export function analyse(positions, health) {
     return { rows, total, invested, effN, topW, sectors, maxSector, quad, industries, trendKnown, above200, stage4, freshBreaks, m, bench, parts, score, review };
 }
 
-/* ── UI pieces ────────────────────────────────────────────────────────────── */
-function ScoreRing({ score, color, size = 132 }) {
-    const r = (size - 14) / 2, c = 2 * Math.PI * r;
-    const v = score === null ? 0 : clamp(score);
-    return (
-        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="ph-ring" aria-hidden="true">
-            <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--ph-track)" strokeWidth="10" />
-            <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={color} strokeWidth="10" strokeLinecap="round"
-                strokeDasharray={`${(v / 100) * c} ${c}`} transform={`rotate(-90 ${size / 2} ${size / 2})`} style={{ transition: "stroke-dasharray .6s ease" }} />
-        </svg>
-    );
-}
-
-function Section({ title, sub, right, children, className = "" }) {
-    return (
-        <section className={`ph-card ${className}`}>
-            <div className="ph-card-head">
-                <div style={{ minWidth: 0 }}>
-                    <h3 className="ph-card-title">{title}</h3>
-                    {sub ? <p className="ph-card-sub">{sub}</p> : null}
-                </div>
-                {right}
-            </div>
-            {children}
-        </section>
-    );
-}
-
-const SORTS = {
-    w: r => r.w, ticker: r => r.ticker, pnl: r => r.pnlPct ?? -1e9, rs: r => r.rs ?? -1, vs200: r => r.vs200 ?? -1e9,
-    pe: r => r.pe ?? 1e9, roe: r => r.roe ?? -1e9, beta: r => r.beta ?? -1, ind: r => r.indRank ?? 1e9,
-};
-
 /* ── Page ─────────────────────────────────────────────────────────────────── */
-export default function PortfolioHealth({ T, session, isDemo, trades, getToken, Hero }) {
+const GRADE = (v) => (v === null ? "Not enough data" : v >= 75 ? "Strong" : v >= 60 ? "Healthy" : v >= 45 ? "Fair" : "Needs attention");
+const LEVEL = { 3: ["Act soon", "neg"], 2: ["Watch", "warn"], 1: ["Note", "info"] };
+const VIEWS = [["overview", "Overview"], ["trend", "Trend"], ["fund", "Fundamentals"]];
+
+function Ring({ score, color }) {
+    const r = 56, c = 2 * Math.PI * r;
+    return (
+        <div className="ph-ring"><svg width="128" height="128" viewBox="0 0 128 128" aria-hidden="true"><circle cx="64" cy="64" r={r} fill="none" stroke="var(--track)" strokeWidth="9" /><circle cx="64" cy="64" r={r} fill="none" stroke={color} strokeWidth="9" strokeLinecap="round" strokeDasharray={`${((score ?? 0) / 100) * c} ${c}`} transform="rotate(-90 64 64)" /></svg>
+            <p><b className="jx-n">{score === null ? DASH : Math.round(score)}</b><span>of 100</span></p></div>
+    );
+}
+
+export default function PortfolioHealth({ T, session, isDemo, trades, getToken }) {
     const openTicker = useContext(OpenTickerContext);
-    const isDark = /^#(0|1)/.test(String(T.bg || "")) || String(T.bg || "").startsWith("rgb(1");
+    const isDark = T.bg === "#060d1a";
     const cacheKey = isDemo ? "demo" : (session?.user?.id || "guest");
     const [cached] = useState(() => readCache(cacheKey));
     const [positions, setPositions] = useState(cached?.positions ?? null);
@@ -294,8 +263,8 @@ export default function PortfolioHealth({ T, session, isDemo, trades, getToken, 
     const [refreshing, setRefreshing] = useState(false);      // showing cached data, updating behind it
     const [error, setError] = useState("");
     const [stamp, setStamp] = useState(cached?.ts ? new Date(cached.ts) : null);
-    const [sort, setSort] = useState({ k: "w", dir: -1 });
-    const [reviewAll, setReviewAll] = useState(false);
+    const [sort, setSort] = useState({ k: "w", d: -1 });
+    const [view, setView] = useState("overview"), [level, setLevel] = useState("all"), [more, setMore] = useState(false);
 
     // Latest props in refs, so a parent re-render (new getToken function, new trades array)
     // doesn't trigger another load. Loads happen on open, on user change and on Refresh.
@@ -351,464 +320,115 @@ export default function PortfolioHealth({ T, session, isDemo, trades, getToken, 
 
     useEffect(() => { load(); }, [load]);
 
+    // On a direct visit the trades can arrive after the first check found nothing.
+    const hasOpen = (trades || []).some(t => !t.exit_date);
+    const empty = !loading && !refreshing && !error && positions !== null && positions.length === 0;
+    useEffect(() => { if (hasOpen && empty) load(); }, [hasOpen, empty, load]);
+
     const a = useMemo(() => (positions && positions.length && health ? analyse(positions, health) : null), [positions, health]);
-
-    const scoreColor = (v) => v === null ? T.muted : v >= 60 ? T.pos : v >= 45 ? (T.amber || "#b4650a") : T.neg;
-    const grade = (v) => v === null ? "Not enough data" : v >= 75 ? "Strong" : v >= 60 ? "Healthy" : v >= 45 ? "Fair" : "Needs attention";
-    const QC = {
-        LEADING: T.pos, IMPROVING: isDark ? "#60a5fa" : "#2563eb",
-        WEAKENING: T.amber || "#b4650a", LAGGING: T.neg, NA: isDark ? "rgba(255,255,255,0.18)" : "rgba(0,0,0,0.14)",
-    };
+    const amber = isDark ? "#fbbf24" : "#c77a12", blue = isDark ? "#60a5fa" : "#2f6fc2", track = isDark ? "rgba(255,255,255,.08)" : "rgba(18,22,31,.07)";
+    const color = (v) => (v === null ? T.muted : v >= 60 ? T.green : v >= 45 ? amber : T.red);
+    const QC = { LEADING: T.green, IMPROVING: blue, WEAKENING: amber, LAGGING: T.red, NA: isDark ? "#475569" : "#c9c7bf" };
     const open = (t) => { if (openTicker) openTicker(t); };
+    const busy = loading || refreshing;
+    const head = (sub) => <Head title="Portfolio Health" sub={sub}><Btn icon="refresh" onClick={load} disabled={busy}>{loading ? "Checking" : refreshing ? "Updating" : "Refresh"}</Btn></Head>;
+    const style = <style>{phCss(T, track, blue)}</style>;
+    const bad = error && <div className="jx-note bad" role="alert"><span>{error}</span></div>;
 
-    const css = `
-    .ph { font-family:${SANS}; color:${T.text}; --ph-track:${isDark ? "rgba(255,255,255,0.08)" : "rgba(18,22,31,0.07)"}; }
-    .ph *, .ph *::before, .ph *::after { box-sizing:border-box; }
-    .ph-grid { display:grid; gap:16px; margin-bottom:16px; min-width:0; }
-    .ph-g-top { grid-template-columns: minmax(300px, 380px) minmax(0, 1fr); }
-    .ph-g-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .ph-card { background:${T.card || T.surface}; border:1px solid ${T.border}; border-radius:16px; padding:20px 22px; min-width:0;
-      box-shadow:0 1px 2px ${T.shadow || "rgba(0,0,0,.06)"}, 0 8px 24px -16px ${T.shadow || "rgba(0,0,0,.12)"}; }
-    .ph-card-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:16px; }
-    .ph-card-title { margin:0; font-size:15.5px; font-weight:650; letter-spacing:-0.01em; color:${T.text}; }
-    .ph-card-sub { margin:4px 0 0; font-size:12.5px; line-height:1.5; color:${T.subtext}; }
-    .ph-muted { color:${T.muted}; }
-    .ph-mono { font-family:${MONO}; font-variant-numeric:tabular-nums; }
-
-    .ph-score { display:flex; flex-direction:column; gap:18px; }
-    .ph-score-top { display:flex; align-items:center; gap:18px; }
-    .ph-ring-wrap { position:relative; width:132px; height:132px; flex-shrink:0; }
-    .ph-ring-num { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; }
-    .ph-ring-num b { font-family:${MONO}; font-size:34px; font-weight:600; letter-spacing:-0.03em; line-height:1; }
-    .ph-ring-num span { font-size:11px; color:${T.muted}; margin-top:4px; }
-    .ph-grade { font-size:20px; font-weight:650; letter-spacing:-0.02em; }
-    .ph-grade-sub { font-size:12.5px; color:${T.subtext}; line-height:1.5; margin-top:4px; }
-    .ph-parts { display:flex; flex-direction:column; gap:12px; }
-    .ph-part-top { display:flex; justify-content:space-between; align-items:baseline; gap:8px; font-size:13px; }
-    .ph-part-top b { font-family:${MONO}; font-weight:600; font-size:13px; }
-    .ph-bar { height:6px; border-radius:99px; background:var(--ph-track); overflow:hidden; margin:6px 0 4px; }
-    .ph-bar i { display:block; height:100%; border-radius:99px; transition:width .5s ease; }
-    .ph-part-note { font-size:11.5px; color:${T.muted}; }
-
-    .ph-rev { display:flex; flex-direction:column; }
-    .ph-rev-item { display:grid; grid-template-columns: 10px minmax(110px, 160px) minmax(0, 1fr) auto; gap:14px; align-items:start;
-      padding:12px 4px; border-top:1px solid ${T.borderSubtle || T.border}; cursor:pointer; border-radius:8px; }
-    .ph-rev-item:first-child { border-top:0; }
-    .ph-rev-item:hover { background:${T.hover || T.cardAlt}; }
-    .ph-sev { width:8px; height:8px; border-radius:50%; margin-top:6px; }
-    .ph-rev-tk { font-family:${MONO}; font-weight:600; font-size:13.5px; }
-    .ph-rev-nm { font-size:11.5px; color:${T.muted}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-    .ph-flags { display:flex; flex-wrap:wrap; gap:6px; }
-    .ph-flag { display:inline-flex; flex-direction:column; gap:1px; padding:5px 9px; border-radius:8px; font-size:12px; line-height:1.3;
-      background:var(--fb); color:var(--fc); }
-    .ph-flag b { font-weight:600; }
-    .ph-flag small { font-size:11px; opacity:.85; }
-    .ph-rev-w { font-family:${MONO}; font-size:12px; color:${T.subtext}; text-align:right; white-space:nowrap; }
-    .ph-more { margin-top:8px; align-self:flex-start; background:transparent; border:1px solid ${T.border}; color:${T.text}; border-radius:9px;
-      height:32px; padding:0 14px; font:500 12.5px ${SANS}; cursor:pointer; }
-    .ph-ok { display:flex; align-items:center; gap:10px; padding:14px; border-radius:12px; background:${T.posFill}; color:${T.pos}; font-size:13px; font-weight:500; }
-
-    .ph-sec-row { display:grid; grid-template-columns: minmax(90px, 160px) minmax(0, 1fr) 96px; gap:12px; align-items:center; padding:6px 0; font-size:12.5px; }
-    .ph-sec-name { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-    .ph-sec-bars { position:relative; height:18px; }
-    .ph-sec-bars i { position:absolute; left:0; border-radius:4px; }
-    .ph-sec-bars .p { top:0; height:10px; background:${T.accent}; }
-    .ph-sec-bars .b { top:12px; height:4px; background:${isDark ? "rgba(255,255,255,0.28)" : "rgba(18,22,31,0.22)"}; }
-    .ph-sec-num { font-family:${MONO}; text-align:right; white-space:nowrap; }
-    .ph-legend { display:flex; gap:14px; font-size:11.5px; color:${T.muted}; flex-wrap:wrap; }
-    .ph-legend i { display:inline-block; width:10px; height:6px; border-radius:2px; margin-right:6px; vertical-align:middle; }
-
-    .ph-hold-row { display:grid; grid-template-columns: 90px minmax(0, 1fr) 54px; gap:10px; align-items:center; padding:5px 0; font-size:12.5px; cursor:pointer; }
-    .ph-hold-row:hover .ph-hold-tk { color:${T.accent}; }
-    .ph-hold-tk { font-family:${MONO}; font-weight:600; }
-    .ph-hbar { height:8px; border-radius:99px; background:var(--ph-track); overflow:hidden; }
-    .ph-hbar i { display:block; height:100%; background:${T.accent}; border-radius:99px; }
-    .ph-conc-kpis { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:10px; margin-bottom:16px; }
-    .ph-mini { padding:10px 12px; border-radius:12px; background:${T.cardAlt || T.bg}; border:1px solid ${T.borderSubtle || T.border}; min-width:0; }
-    .ph-mini span { display:block; font-size:11px; color:${T.muted}; white-space:nowrap; }
-    .ph-mini b { display:block; font-family:${MONO}; font-size:17px; font-weight:600; margin-top:2px; }
-
-    .ph-stack { display:flex; height:12px; border-radius:99px; overflow:hidden; background:var(--ph-track); margin:4px 0 10px; }
-    .ph-stack i { display:block; height:100%; }
-    .ph-stack-leg { display:flex; flex-wrap:wrap; gap:6px 14px; font-size:12px; color:${T.subtext}; margin-bottom:14px; }
-    .ph-stack-leg span { display:inline-flex; align-items:center; gap:6px; }
-    .ph-stack-leg i { width:8px; height:8px; border-radius:50%; }
-    .ph-stack-leg b { font-family:${MONO}; font-weight:600; color:${T.text}; }
-    .ph-ind-row { display:grid; grid-template-columns: minmax(0,1fr) auto 56px; gap:10px; align-items:center; padding:7px 0;
-      border-top:1px solid ${T.borderSubtle || T.border}; font-size:12.5px; }
-    .ph-ind-row:first-of-type { border-top:0; }
-    .ph-ind-name { min-width:0; }
-    .ph-ind-name div { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-    .ph-ind-name small { color:${T.muted}; font-family:${MONO}; font-size:11px; }
-    .ph-chip { display:inline-flex; align-items:center; height:22px; padding:0 8px; border-radius:7px; font-size:11.5px; font-weight:600; white-space:nowrap;
-      color:var(--c); background:color-mix(in srgb, var(--c) 13%, transparent); }
-
-    .ph-cmp { display:grid; grid-template-columns:repeat(6, minmax(0,1fr)); gap:12px; }
-    .ph-cmp-tile { padding:14px; border-radius:14px; background:${T.cardAlt || T.bg}; border:1px solid ${T.borderSubtle || T.border}; min-width:0; }
-    .ph-cmp-l { font-size:11.5px; color:${T.muted}; white-space:nowrap; }
-    .ph-cmp-v { font-family:${MONO}; font-size:22px; font-weight:600; letter-spacing:-0.02em; margin:4px 0 2px; }
-    .ph-cmp-b { font-size:11.5px; color:${T.subtext}; white-space:nowrap; }
-    .ph-cmp-d { font-family:${MONO}; font-size:11.5px; font-weight:600; white-space:nowrap; }
-    .ph-cmp-cov { font-size:10.5px; color:${T.muted}; margin-top:6px; }
-
-    .ph-table-wrap { overflow-x:auto; margin:0 -22px -20px; border-top:1px solid ${T.border}; }
-    .ph-table { width:100%; border-collapse:collapse; font-size:12.5px; min-width:980px; }
-    .ph-table th { position:sticky; top:0; background:${T.tableHead || T.cardAlt}; text-align:right; font-weight:600; font-size:10.5px; letter-spacing:.06em;
-      text-transform:uppercase; color:${T.muted}; padding:10px 12px; cursor:pointer; white-space:nowrap; user-select:none; border-bottom:1px solid ${T.border}; }
-    .ph-table th:first-child, .ph-table td:first-child { text-align:left; padding-left:22px; }
-    .ph-table th:last-child, .ph-table td:last-child { padding-right:22px; }
-    .ph-table th.on { color:${T.text}; }
-    .ph-table td { padding:10px 12px; text-align:right; border-bottom:1px solid ${T.borderSubtle || T.border}; font-family:${MONO}; white-space:nowrap; }
-    .ph-table td.l { text-align:left; font-family:${SANS}; }
-    .ph-table tr { cursor:pointer; }
-    .ph-table tbody tr:hover td { background:${T.tableHover || T.hover}; }
-    .ph-tk { font-family:${MONO}; font-weight:600; font-size:13px; }
-    .ph-nm { font-size:11px; color:${T.muted}; max-width:180px; overflow:hidden; text-overflow:ellipsis; font-family:${SANS}; }
-
-    .ph-note { font-size:11.5px; color:${T.muted}; margin-top:14px; line-height:1.6; }
-    .ph-empty { text-align:center; padding:48px 20px; }
-    .ph-empty h3 { margin:0 0 8px; font-size:17px; }
-    .ph-empty p { margin:0 auto; max-width:460px; font-size:13px; color:${T.subtext}; line-height:1.6; }
-    .ph-err { padding:14px 16px; border-radius:12px; background:${T.negFill}; color:${T.neg}; font-size:13px; margin-bottom:16px; }
-    .ph-skel { height:220px; border-radius:16px; background:linear-gradient(90deg, ${T.skeletonBase || T.mutedFill} 25%, ${T.skeletonShimmer || T.border} 50%, ${T.skeletonBase || T.mutedFill} 75%);
-      background-size:800px 100%; animation:ph-sh 1.4s ease infinite; }
-    @keyframes ph-sh { from { background-position:-400px 0; } to { background-position:400px 0; } }
-
-    @media (max-width: 1180px) {
-      .ph-g-top { grid-template-columns: 1fr; }
-      .ph-score { flex-direction:row; flex-wrap:wrap; }
-      .ph-score-top { flex:1 1 260px; }
-      .ph-parts { flex:2 1 320px; }
-      .ph-cmp { grid-template-columns:repeat(3, minmax(0,1fr)); }
-    }
-    @media (max-width: 900px) { .ph-g-2 { grid-template-columns: 1fr; } }
-    @media (max-width: 640px) {
-      .ph-card { padding:16px; border-radius:14px; }
-      .ph-grid { gap:12px; margin-bottom:12px; }
-      .ph-score { flex-direction:column; }
-      .ph-score-top, .ph-parts { flex:none; }
-      .ph-cmp-b { white-space:normal; }
-      .ph-ring-wrap { width:112px; height:112px; }
-      .ph-ring { width:112px; height:112px; }
-      .ph-ring-num b { font-size:28px; }
-      .ph-rev-item { grid-template-columns: 10px minmax(0,1fr) auto; gap:4px 10px; }
-      .ph-rev-item .ph-flags { grid-column: 2 / -1; grid-row: 2; }
-      .ph-rev-item .ph-rev-w { grid-column: 3; grid-row: 1; }
-      .ph-cmp { grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px; }
-      .ph-cmp-v { font-size:19px; }
-      .ph-conc-kpis { gap:8px; }
-      .ph-mini b { font-size:15px; }
-      .ph-sec-row { grid-template-columns: minmax(70px, 110px) minmax(0,1fr) 78px; gap:8px; }
-      .ph-table-wrap { margin:0 -16px -16px; contain:inline-size; }
-      .ph-table th:first-child, .ph-table td:first-child { padding-left:16px; }
-    }`;
-
-    const heroActions = (
-        <button className="btn-add" onClick={load} disabled={loading || refreshing} style={{ opacity: loading || refreshing ? 0.6 : 1 }}>
-            {loading ? "Checking\u2026" : refreshing ? "Updating\u2026" : "Refresh"}
-        </button>
-    );
-    const HeroC = Hero || (({ title }) => <h1>{title}</h1>);
-
-    if (loading && !a) {
-        return (
-            <div className="ph"><style>{css}</style>
-                <HeroC T={T} kicker="Journals / Portfolio Health" title="Portfolio health check" subtitle="Reading your holdings and matching them with market data\u2026" actions={heroActions} />
-                <div className="ph-grid ph-g-top"><div className="ph-skel" /><div className="ph-skel" /></div>
-                <div className="ph-grid ph-g-2"><div className="ph-skel" /><div className="ph-skel" /></div>
-            </div>
-        );
-    }
-
-    if (!a) {
-        return (
-            <div className="ph"><style>{css}</style>
-                <HeroC T={T} kicker="Journals / Portfolio Health" title="Portfolio health check" actions={heroActions} />
-                {error ? <div className="ph-err">{error}</div> : null}
-                {positions && positions.length > 0 ? (
-                    <div className="ph-card ph-empty">
-                        <h3>{positions.length} holdings found</h3>
-                        <p>The market data for the health check couldn't be loaded. Press Refresh to try again.</p>
-                    </div>
-                ) : <div className="ph-card ph-empty">
-                    <h3>No open holdings to check</h3>
-                    <p>Portfolio Health reads your open positions. Add buys in the Trade Journal (or refresh holdings on the Dashboard) and they'll show up here with sector, trend, industry and valuation checks.</p>
-                </div>}
-            </div>
-        );
-    }
+    if (loading && !a) return <div className="jx">{style}{head("Matching your holdings with market data.")}<div className="ph-skel" style={{ height: 330 }} /><div className="ph-skel" style={{ height: 90 }} /><div className="jx-two"><div className="ph-skel" /><div className="ph-skel" /></div></div>;
+    if (!a) return <div className="jx">{style}{head("How sound your open holdings are.")}{bad}<Panel>{error ? <Empty icon="health" title="The check could not be completed" text="Your holdings are safe. Only the market data for this page failed to load."><Btn icon="refresh" onClick={load}>Try again</Btn></Empty> : <Empty icon="health" title="No open holdings to check" text="Add a buy in the Trade Journal and it will be checked here for size, trend, industry and valuation." />}</Panel></div>;
 
     const { rows, total, invested, effN, topW, sectors, maxSector, quad, industries, trendKnown, above200, stage4, freshBreaks, m, bench, parts, score, review } = a;
     const unreal = invested > 0 ? total - invested : null;
-    const sevColor = (s) => s >= 3 ? T.neg : s === 2 ? (T.amber || "#b4650a") : (isDark ? "#60a5fa" : "#2563eb");
-    const shownReview = reviewAll ? review : review.slice(0, 6);
-    const secMax = Math.max(1, ...sectors.map(s => Math.max(s.w, s.b)));
-    const sortedRows = [...rows].sort((x, y) => {
-        const f = SORTS[sort.k] || SORTS.w;
-        const A = f(x), B = f(y);
-        return (A > B ? 1 : A < B ? -1 : 0) * sort.dir;
-    });
-    const th = (k, label, title) => (
-        <th className={sort.k === k ? "on" : ""} title={title} onClick={() => setSort(s => ({ k, dir: s.k === k ? -s.dir : (k === "ticker" ? 1 : -1) }))}>
-            {label}{sort.k === k ? (sort.dir > 0 ? " \u2191" : " \u2193") : ""}
-        </th>
-    );
-    const cmp = (label, v, b, d, unit, better, cover) => {
-        const diff = v !== null && b !== null ? v - b : null;
-        const good = diff === null ? null : better === "high" ? diff >= 0 : better === "low" ? diff <= 0 : null;
-        return (
-            <div className="ph-cmp-tile" key={label}>
-                <div className="ph-cmp-l">{label}</div>
-                <div className="ph-cmp-v">{v === null ? "—" : `${v.toFixed(d)}${unit}`}</div>
-                <div className="ph-cmp-b">
-                    Nifty 500 {b === null ? "—" : `${b.toFixed(d)}${unit}`}
-                    {diff !== null ? <> · <span className="ph-cmp-d" style={{ color: good === null ? T.subtext : good ? T.pos : T.neg }}>{diff >= 0 ? "+" : "\u2212"}{Math.abs(diff).toFixed(d)}{unit === "%" ? "\u00a0pp" : unit}</span></> : null}
-                </div>
-                {cover !== undefined && cover < 95 ? <div className="ph-cmp-cov">covers {cover.toFixed(0)}% of value</div> : null}
-            </div>
-        );
+    const urgent = review.filter(r => r.sev >= 3).length, nLevel = (l) => review.filter(r => Math.min(r.sev, 3) === l).length;
+    const lvl = level !== "all" && nLevel(Number(level)) ? level : "all";
+    const picked = lvl === "all" ? review : review.filter(r => Math.min(r.sev, 3) === Number(lvl));
+    const secMax = Math.max(1, ...sectors.map(s => Math.max(s.w, s.b))), top5 = rows.slice(0, 5).reduce((s, r) => s + r.w, 0), rest = rows.slice(10);
+    const weak = rows.filter(r => r.vs200 !== null).sort((x, y) => x.vs200 - y.vs200).slice(0, 10);
+    const S = { sort, setSort }, dash = (v, f) => (v === null ? DASH : f(v));
+    const plain = (v, d = 1) => v.toFixed(d).replace("-", "\u2212");
+    const table = sortBy(rows.map(r => ({ ...r, stage: STAGE[r.trend] || null, below: r.vs200 !== null && r.vs200 < 0 ? r.sessionsBelow ?? 31 : null })), sort);
+    const cmp = (label, x, b, d, unit, better) => {
+        const v = x.v, diff = v !== null && b !== null ? v - b : null, good = !better || diff === null || Math.abs(diff) < 0.05 ? null : better === "high" ? diff > 0 : diff < 0;
+        return { label, value: dash(v, n => `${plain(n, d)}${unit}`), tone: good === null ? "" : good ? "pos" : "neg", sub: `${b === null ? "No Nifty 500 figure" : `Nifty 500 ${plain(b, d)}${unit}`}${x.cover < 95 && v !== null ? `, on ${x.cover.toFixed(0)}% of value` : ""}` };
     };
-    const stamped = stamp ? stamp.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }) : "";
+    const quadTag = (k, extra = "") => (k ? <span className="ph-q"><i style={{ background: QC[k] }} />{QUAD[k]}{extra}</span> : DASH);
+    const cols = {
+        overview: [["value", "Value", r => money(r.value)], ["w", "Weight", r => pct(r.w)], ["pnlPct", "Return", r => <Val v={r.pnlPct}>{spct(r.pnlPct, 1)}</Val>], ["rs", "RS rating", r => dash(r.rs, v => v)], ["stage", "Stage", r => r.stage || DASH], ["vs200", "From 200 DMA", r => <Val v={r.vs200}>{spct(r.vs200, 1)}</Val>], ["indRank", "Industry", r => quadTag(r.quad, r.indRank ? `, ${r.indRank}` : "")]],
+        trend: [["vs50", "From 50 DMA", r => <Val v={r.vs50}>{spct(r.vs50, 1)}</Val>], ["vs200", "From 200 DMA", r => <Val v={r.vs200}>{spct(r.vs200, 1)}</Val>], ["below", "Days below 200 DMA", r => (r.below === null ? DASH : r.below > 30 ? "30+" : r.below)], ["stage", "Stage", r => r.stage || DASH], ["rs", "RS rating", r => dash(r.rs, v => v)], ["beta", "Beta", r => dash(r.beta, v => plain(v, 2))], ["vol", "Volatility", r => dash(r.vol, v => pct(v, 0))]],
+        fund: [["pe", "P/E", r => dash(r.pe, v => plain(v))], ["peVsInd", "P/E vs industry", r => spct(r.peVsInd, 0)], ["roe", "ROE", r => dash(r.roe, v => `${plain(v)}%`)], ["roce", "ROCE", r => (r.fin ? "Financial" : dash(r.roce, v => `${plain(v)}%`))], ["de", "Debt / equity", r => (r.fin ? "Financial" : dash(r.de, v => plain(v, 2)))], ["yld", "Dividend yield", r => dash(r.yld, v => `${plain(v, 2)}%`)]],
+    }[view];
+    const changeView = (v) => { setView(v); setSort({ k: "w", d: -1 }); };
 
     return (
-        <div className="ph"><style>{css}</style>
-            <HeroC
-                T={T}
-                kicker="Journals / Portfolio Health"
-                title="Portfolio health check"
-                subtitle={`${rows.length} holdings checked against sectors, industry rotation, trend and fundamentals${health?.as_of ? ` · prices as of ${new Date(health.as_of).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}` : ""}.`}
-                metrics={[
-                    { label: "Health score", value: score === null ? "—" : `${Math.round(score)} / 100`, tone: score === null ? "neutral" : score >= 60 ? "positive" : score < 45 ? "negative" : "neutral", sub: grade(score) },
-                    { label: "Holdings value", value: inrCompact(total), sub: unreal !== null ? `${signed(unreal / invested * 100)} on cost` : `${rows.length} holdings` },
-                    { label: "Effective holdings", value: effN.toFixed(1), sub: `Top holding ${pct(topW)}` },
-                    { label: "Portfolio beta", value: m.beta.v === null ? "—" : m.beta.v.toFixed(2), sub: bench?.beta ? `Nifty 500 ${Number(bench.beta).toFixed(2)}` : "vs Nifty 500" },
-                ]}
-                actions={heroActions}
-            />
-            {error ? <div className="ph-err">{error}</div> : null}
-
-            {/* Score + review */}
-            <div className="ph-grid ph-g-top">
-                <section className="ph-card ph-score">
-                    <div className="ph-score-top">
-                        <div className="ph-ring-wrap">
-                            <ScoreRing score={score} color={scoreColor(score)} />
-                            <div className="ph-ring-num"><b style={{ color: scoreColor(score) }}>{score === null ? "—" : Math.round(score)}</b><span>out of 100</span></div>
-                        </div>
-                        <div style={{ minWidth: 0 }}>
-                            <div className="ph-grade" style={{ color: scoreColor(score) }}>{grade(score)}</div>
-                            <div className="ph-grade-sub">
-                                {review.filter(r => r.sev >= 3).length
-                                    ? `${review.filter(r => r.sev >= 3).length} holding${review.filter(r => r.sev >= 3).length === 1 ? "" : "s"} need a look now.`
-                                    : review.length ? "Nothing urgent — a few things to keep an eye on." : "No warnings on any holding."}
-                            </div>
-                        </div>
-                    </div>
-                    <div className="ph-parts">
-                        {parts.map(p => (
-                            <div key={p.key}>
-                                <div className="ph-part-top"><span>{p.label}</span><b style={{ color: scoreColor(p.v) }}>{p.v === null ? "—" : Math.round(p.v)}</b></div>
-                                <div className="ph-bar"><i style={{ width: `${p.v ?? 0}%`, background: scoreColor(p.v) }} /></div>
-                                <div className="ph-part-note">{p.note}</div>
-                            </div>
-                        ))}
-                    </div>
-                </section>
-
-                <Section title="What to review" sub="Holdings with warning signs, most important first. Tap one to open its chart and data."
-                    right={<span className="ph-muted ph-mono" style={{ fontSize: 12, whiteSpace: "nowrap" }}>{review.length} of {rows.length}</span>}>
-                    {review.length === 0 ? (
-                        <div className="ph-ok">
-                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6L9 17l-5-5" /></svg>
-                            Every holding is above its 200 DMA, in a healthy industry and sized sensibly.
-                        </div>
-                    ) : (
-                        <div className="ph-rev">
-                            {shownReview.map(({ row, flags, sev }) => (
-                                <div className="ph-rev-item" key={row.ticker} onClick={() => open(row.ticker)} role="button" tabIndex={0}
-                                    onKeyDown={e => { if (e.key === "Enter") open(row.ticker); }}>
-                                    <span className="ph-sev" style={{ background: sevColor(sev) }} />
-                                    <div style={{ minWidth: 0 }}>
-                                        <div className="ph-rev-tk">{row.ticker}</div>
-                                        <div className="ph-rev-nm">{row.name}</div>
-                                    </div>
-                                    <div className="ph-flags">
-                                        {flags.slice(0, 3).map((f, i) => (
-                                            <span key={i} className="ph-flag" style={{ "--fc": sevColor(f.sev), "--fb": `color-mix(in srgb, ${sevColor(f.sev)} 11%, transparent)` }}>
-                                                <b>{f.label}</b><small>{f.detail}</small>
-                                            </span>
-                                        ))}
-                                        {flags.length > 3 ? <span className="ph-muted" style={{ fontSize: 12, alignSelf: "center" }}>+{flags.length - 3} more</span> : null}
-                                    </div>
-                                    <div className="ph-rev-w">{pct(row.w)}</div>
-                                </div>
-                            ))}
-                            {review.length > 6 && (
-                                <button type="button" className="ph-more" onClick={() => setReviewAll(v => !v)}>
-                                    {reviewAll ? "Show fewer" : `Show all ${review.length}`}
-                                </button>
-                            )}
-                        </div>
-                    )}
-                </Section>
+        <div className="jx">{style}
+            {head(`${plural(rows.length, "holding")}${health?.as_of ? `, prices of ${niceDate(health.as_of)}` : ""}.`)}
+            {bad}
+            <section className="jx-panel jx-lead ph-lead">
+                <div className="jx-lead-l">
+                    <div className="ph-top"><Ring score={score} color={color(score)} /><div><h2>{GRADE(score)}</h2><p>{urgent ? `${plural(urgent, "holding")} need${urgent === 1 ? "s" : ""} a look soon.` : review.length ? "Nothing urgent. A few things to watch." : "No warnings on any holding."}</p></div></div>
+                    <div className="ph-parts">{parts.map(p => <div key={p.key}><p><span>{p.label}</span><b className="jx-n">{p.v === null ? DASH : Math.round(p.v)}</b></p><div><i style={{ width: `${p.v ?? 0}%`, background: color(p.v) }} /></div><small>{p.note}</small></div>)}</div>
+                </div>
+                <div className="jx-lead-r ph-rev">
+                    <header><div><h2>What to review</h2><p>{review.length ? `${review.length} of ${plural(rows.length, "holding")} flagged, most important first.` : "Every holding was checked."}</p></div>{review.length > 0 && <Seg label="Importance" value={lvl} onChange={v => { setLevel(v); setMore(false); }} options={[["all", "All", review.length], ...[3, 2, 1].filter(nLevel).map(l => [String(l), LEVEL[l][0], nLevel(l)])]} />}</header>
+                    {!review.length ? <Empty icon="check" title="All clear" text="Nothing is oversized, in a downtrend, in a weak industry or missing data." /> : <ul>{(more ? picked : picked.slice(0, 6)).map(({ row, flags, sev }) => <li key={row.ticker}><button type="button" onClick={() => open(row.ticker)}><em className={LEVEL[Math.min(sev, 3)][1]} title={LEVEL[Math.min(sev, 3)][0]} /><span className="n"><b>{row.ticker}</b><small className="jx-n">{pct(row.w)} of portfolio</small></span><span className="f">{flags.slice(0, 3).map(f => <span key={f.label}><b>{f.label}</b><small>{f.detail}</small></span>)}{flags.length > 3 && <small className="m">and {flags.length - 3} more</small>}</span><Icon n="chev" s={14} /></button></li>)}</ul>}
+                    {picked.length > 6 && <Btn onClick={() => setMore(!more)}>{more ? "Show fewer" : `Show all ${picked.length}`}</Btn>}
+                </div>
+            </section>
+            <Strip items={[
+                { label: "Holdings value", value: money(total), sub: unreal !== null ? `${inrSigned(unreal)} (${spct((unreal / invested) * 100, 1)})` : "" },
+                { label: "Above the 200 DMA", value: trendKnown ? pct((above200 / trendKnown) * 100, 0) : DASH, sub: "Share of value" },
+                { label: "Largest holding", value: pct(topW), sub: rows[0].ticker },
+                { label: "Portfolio beta", value: dash(m.beta.v, v => v.toFixed(2)), sub: num(bench?.beta) !== null ? `Nifty 500 ${num(bench.beta).toFixed(2)}` : "Against the Nifty 500" },
+                { label: "If the market falls 10%", value: dash(m.beta.v, v => inrSigned(-total * v * 0.1)), sub: "Typical move, going by beta", tone: m.beta.v === null ? "" : pn(-m.beta.v) },
+            ]} />
+            <div className="jx-two">
+                <Panel title="Sector weights" sub={maxSector ? `${maxSector.sector} is your largest at ${pct(maxSector.w)}${maxSector.b ? `, against ${pct(maxSector.b)} in the Nifty 500` : ""}.` : ""}>
+                    <p className="ph-key"><span><i className="p" />You</span><span><i className="b" />Nifty 500</span></p>
+                    <div className="ph-sec">{sectors.slice(0, 12).map(s => { const d = Math.round(s.w - s.b); return <div key={s.sector} title={`${s.sector}: ${pct(s.w)} of your holdings, ${pct(s.b)} of the Nifty 500`}><span>{s.sector}</span><div><i className="p" style={{ width: `${(s.w / secMax) * 100}%` }} /><i className="b" style={{ width: `${(s.b / secMax) * 100}%` }} /></div><b className="jx-n">{pct(s.w)}</b><small className="jx-n">{d ? `${d > 0 ? "+" : "\u2212"}${Math.abs(d)} pts` : "in line"}</small></div>; })}</div>
+                </Panel>
+                <Panel title="Position sizes" sub={`Spread like ${effN.toFixed(1)} equal holdings. The top five are ${pct(top5, 0)}.`}>
+                    <div className="ph-rows">{rows.slice(0, 10).map(r => <button key={r.ticker} type="button" onClick={() => open(r.ticker)}><b>{r.ticker}</b><span className="t"><i style={{ width: `${(r.w / rows[0].w) * 100}%`, background: r.w > 20 ? T.red : r.w > 12 ? amber : blue }} /></span><span className="jx-n">{pct(r.w)}</span></button>)}</div>
+                    <p className="jx-quiet">{rest.length ? `${plural(rest.length, "smaller holding")} make up the other ${pct(rest.reduce((s, r) => s + r.w, 0))}. ` : ""}Amber is above 12% of the portfolio, red above 20%.</p>
+                </Panel>
             </div>
-
-            {/* Concentration */}
-            <div className="ph-grid ph-g-2">
-                <Section title="Sector concentration" sub={maxSector ? `Largest exposure: ${maxSector.sector} at ${pct(maxSector.w)}${maxSector.b ? ` (Nifty 500: ${pct(maxSector.b)})` : ""}.` : ""}
-                    right={<div className="ph-legend"><span><i style={{ background: T.accent }} />Portfolio</span><span><i style={{ background: isDark ? "rgba(255,255,255,0.28)" : "rgba(18,22,31,0.22)" }} />Nifty 500</span></div>}>
-                    {sectors.slice(0, 12).map(s => {
-                        const diff = s.w - s.b;
-                        return (
-                            <div className="ph-sec-row" key={s.sector}>
-                                <span className="ph-sec-name" title={s.sector}>{s.sector}</span>
-                                <span className="ph-sec-bars">
-                                    <i className="p" style={{ width: `${(s.w / secMax) * 100}%` }} />
-                                    <i className="b" style={{ width: `${(s.b / secMax) * 100}%` }} />
-                                </span>
-                                <span className="ph-sec-num">
-                                    {pct(s.w, 1)}{" "}
-                                    <span style={{ color: Math.abs(diff) < 3 ? T.muted : diff > 0 ? (T.amber || "#b4650a") : T.muted, fontSize: 11 }}>
-                                        {Math.abs(diff) < 0.5 ? "" : `${diff > 0 ? "+" : "\u2212"}${Math.abs(diff).toFixed(0)}`}
-                                    </span>
-                                </span>
-                            </div>
-                        );
-                    })}
-                    <div className="ph-note">The small number is the gap to Nifty 500 in percentage points. Weights use current value.</div>
-                </Section>
-
-                <Section title="Position sizing" sub="How much each holding weighs in the portfolio.">
-                    <div className="ph-conc-kpis">
-                        <div className="ph-mini"><span>Top holding</span><b>{pct(topW)}</b></div>
-                        <div className="ph-mini"><span>Top 5</span><b>{pct(rows.slice(0, 5).reduce((s, r) => s + r.w, 0))}</b></div>
-                        <div className="ph-mini"><span>Effective count</span><b>{effN.toFixed(1)}</b></div>
-                    </div>
-                    {rows.slice(0, 10).map(r => (
-                        <div className="ph-hold-row" key={r.ticker} onClick={() => open(r.ticker)}>
-                            <span className="ph-hold-tk">{r.ticker}</span>
-                            <span className="ph-hbar"><i style={{ width: `${(r.w / Math.max(1, rows[0].w)) * 100}%`, background: r.w > 20 ? T.neg : r.w > 12 ? (T.amber || "#b4650a") : T.accent }} /></span>
-                            <span className="ph-mono" style={{ textAlign: "right" }}>{pct(r.w)}</span>
-                        </div>
-                    ))}
-                    {rows.length > 10 ? <div className="ph-note">+ {rows.length - 10} smaller holdings ({pct(rows.slice(10).reduce((s, r) => s + r.w, 0))}).</div> : null}
-                    <div className="ph-note">Effective count = 1 ÷ sum of squared weights: 10 equal holdings score 10, one big position pulls it down.</div>
-                </Section>
+            <div className="jx-two">
+                <Panel title="Industry strength" sub="How your holdings' industries rank against all others." flush>
+                    <div className="ph-pad"><div className="ph-stack">{Object.keys(QC).map(k => quad[k] > 0 && <i key={k} style={{ width: `${quad[k]}%`, background: QC[k] }} title={`${QUAD[k] || "No data"} ${pct(quad[k])}`} />)}</div>
+                        <p className="ph-key">{Object.keys(QC).filter(k => k !== "NA" || quad.NA > 0.5).map(k => <span key={k}><i style={{ background: QC[k] }} />{QUAD[k] || "No data"} <b className="jx-n">{pct(quad[k], 0)}</b></span>)}</p></div>
+                    <div className="jx-scroll"><table className="jx-table"><thead><tr><th>Industry</th><th>Status</th><th className="r">Rank</th><th className="r">Weight</th></tr></thead><tbody>{industries.slice(0, 8).map(i => <tr key={i.industry}><td className="ph-ind"><b>{i.industry}</b><small>{i.tickers.slice(0, 3).join(", ")}{i.tickers.length > 3 ? ` and ${i.tickers.length - 3} more` : ""}</small></td><td>{quadTag(i.quad)}</td><td className="r">{i.rank ? `${i.rank}${i.total ? ` of ${i.total}` : ""}` : DASH}</td><td className="r">{pct(i.w)}</td></tr>)}</tbody></table></div>
+                </Panel>
+                <Panel title="Distance from the 200 DMA" sub={`${freshBreaks.length ? `${plural(freshBreaks.length, "holding")} broke below in the last 10 sessions` : "No breaks below it in the last 10 sessions"}. ${pct(stage4, 0)} of value is in a stage 4 downtrend.`}>
+                    {weak.length ? <><div className="ph-rows mid">{weak.map(r => { const w = Math.min(Math.abs(r.vs200), 30) / 30 * 50, fresh = freshBreaks.includes(r); return <button key={r.ticker} type="button" onClick={() => open(r.ticker)}><b>{r.ticker}</b><span className="t"><i style={{ left: r.vs200 < 0 ? `${50 - w}%` : "50%", width: `${w}%`, background: r.vs200 < 0 ? T.red : T.green }} /></span><span className="jx-n">{fresh && <em title="Broke below in the last 10 sessions">New</em>}<Val v={r.vs200}>{spct(r.vs200, 1)}</Val></span></button>; })}</div><p className="jx-quiet">Weakest first. Bars stop at 30% either side.</p></> : <p className="jx-quiet">No moving-average data for these holdings.</p>}
+                </Panel>
             </div>
-
-            {/* Industry + trend */}
-            <div className="ph-grid ph-g-2">
-                <Section title="Industry rotation" sub="How your holdings' industries compare with the others. Leading means ahead of most industries, not necessarily rising.">
-                    <div className="ph-stack">
-                        {["LEADING", "IMPROVING", "WEAKENING", "LAGGING", "NA"].map(k => quad[k] > 0 && <i key={k} style={{ width: `${quad[k]}%`, background: QC[k] }} title={`${QUAD[k] || "No data"} ${pct(quad[k])}`} />)}
-                    </div>
-                    <div className="ph-stack-leg">
-                        {["LEADING", "IMPROVING", "WEAKENING", "LAGGING"].map(k => <span key={k}><i style={{ background: QC[k] }} />{QUAD[k]} <b>{pct(quad[k], 0)}</b></span>)}
-                        {quad.NA > 0.5 ? <span><i style={{ background: QC.NA }} />No data <b>{pct(quad.NA, 0)}</b></span> : null}
-                    </div>
-                    <div>
-                        {industries.slice(0, 8).map(i => (
-                            <div className="ph-ind-row" key={i.industry}>
-                                <div className="ph-ind-name">
-                                    <div>{i.industry}</div>
-                                    <small>{i.rank ? `Rank ${i.rank}${i.total ? ` of ${i.total}` : ""} · ` : ""}{i.tickers.slice(0, 3).join(", ")}{i.tickers.length > 3 ? ` +${i.tickers.length - 3}` : ""}</small>
-                                </div>
-                                {i.quad ? <span className="ph-chip" style={{ "--c": QC[i.quad] }}>{QUAD[i.quad]}</span> : <span className="ph-muted" style={{ fontSize: 12 }}>—</span>}
-                                <span className="ph-mono" style={{ textAlign: "right" }}>{pct(i.w)}</span>
-                            </div>
-                        ))}
-                    </div>
-                </Section>
-
-                <Section title="Trend check" sub="Price against the 200-day moving average, the line most long-term investors watch.">
-                    <div className="ph-conc-kpis">
-                        <div className="ph-mini"><span>Above 200 DMA</span><b style={{ color: trendKnown && above200 / trendKnown >= 0.6 ? T.pos : T.neg }}>{trendKnown ? pct(above200 / trendKnown * 100, 0) : "—"}</b></div>
-                        <div className="ph-mini"><span>Fresh breaks</span><b style={{ color: freshBreaks.length ? T.neg : T.text }}>{freshBreaks.length}</b></div>
-                        <div className="ph-mini"><span>Stage 4 weight</span><b style={{ color: stage4 > 10 ? T.neg : T.text }}>{pct(stage4, 0)}</b></div>
-                    </div>
-                    {rows.filter(r => r.vs200 !== null).sort((x, y) => x.vs200 - y.vs200).slice(0, 8).map(r => {
-                        const fresh = r.vs200 < 0 && r.sessionsBelow !== null && r.sessionsBelow >= 1 && r.sessionsBelow <= 10;
-                        const span = 30;
-                        const pos = clamp(50 + (r.vs200 / span) * 50, 2, 98);
-                        return (
-                            <div className="ph-hold-row" key={r.ticker} onClick={() => open(r.ticker)} style={{ gridTemplateColumns: "90px minmax(0,1fr) 64px" }}>
-                                <span className="ph-hold-tk">{r.ticker}</span>
-                                <span style={{ position: "relative", height: 16 }}>
-                                    <span style={{ position: "absolute", left: "50%", top: 0, bottom: 0, width: 1, background: T.borderStrong || T.border }} />
-                                    <span style={{ position: "absolute", top: 4, height: 8, borderRadius: 4, background: r.vs200 >= 0 ? T.pos : T.neg, opacity: 0.85,
-                                        left: r.vs200 >= 0 ? "50%" : `${pos}%`, width: `${Math.abs(pos - 50)}%` }} />
-                                    {fresh ? <span title="Fresh break" style={{ position: "absolute", left: `calc(${pos}% - 5px)`, top: 3, width: 10, height: 10, borderRadius: "50%", border: `2px solid ${T.neg}`, background: T.card || T.surface }} /> : null}
-                                </span>
-                                <span className="ph-mono" style={{ textAlign: "right", color: r.vs200 >= 0 ? T.pos : T.neg }}>{signed(r.vs200)}</span>
-                            </div>
-                        );
-                    })}
-                    <div className="ph-note">Weakest eight shown, centre line = 200 DMA, scale ±30%. A ring marks a break in the last 10 sessions.</div>
-                </Section>
-            </div>
-
-            {/* Valuation & quality */}
-            <div className="ph-grid">
-                <Section title="Valuation & quality vs Nifty 500" sub="Your holdings weighted by value, against the cap-weighted Nifty 500. P/E is value ÷ earnings across profitable holdings; ROCE and debt exclude banks and NBFCs.">
-                    <div className="ph-cmp">
-                        {cmp("P/E", m.pe.v, num(bench?.pe), 1, "", "low", m.pe.cover)}
-                        {cmp("ROE", m.roe.v, num(bench?.roe), 1, "%", "high", m.roe.cover)}
-                        {cmp("ROCE", m.roce.v, num(bench?.roce), 1, "%", "high")}
-                        {cmp("Debt / equity", m.de.v, num(bench?.debt_eq), 2, "", "low")}
-                        {cmp("Dividend yield", m.yld.v, num(bench?.div_yld), 2, "%", "high", m.yld.cover)}
-                        {cmp("Beta", m.beta.v, num(bench?.beta), 2, "", null, m.beta.cover)}
-                    </div>
-                    <div className="ph-note">
-                        Beta is measured on one year of daily returns against an equal-weighted Nifty 500; 1.20 means the holding has tended to move about 20% more than the market.
-                        {m.vol.v !== null ? ` Weighted annual volatility of your holdings: ${pct(m.vol.v)}.` : ""}
-                    </div>
-                </Section>
-            </div>
-
-            {/* Table */}
-            <div className="ph-grid">
-                <Section title="Holdings detail" sub="Tap a column to sort, tap a row to open the stock." right={stamped ? <span className="ph-muted" style={{ fontSize: 11.5, whiteSpace: "nowrap" }}>Checked {stamped}</span> : null}>
-                    <div className="ph-table-wrap">
-                        <table className="ph-table">
-                            <thead>
-                                <tr>
-                                    {th("ticker", "Stock")}
-                                    {th("w", "Weight")}
-                                    {th("pnl", "P&L")}
-                                    {th("rs", "RS", "Relative strength rating, 1–99")}
-                                    <th style={{ cursor: "default" }}>Stage</th>
-                                    {th("vs200", "vs 200D")}
-                                    {th("ind", "Industry")}
-                                    {th("pe", "P/E")}
-                                    {th("roe", "ROE")}
-                                    {th("beta", "Beta")}
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {sortedRows.map(r => (
-                                    <tr key={r.ticker} onClick={() => open(r.ticker)}>
-                                        <td className="l"><div className="ph-tk">{r.ticker}</div><div className="ph-nm">{r.name}</div></td>
-                                        <td>{pct(r.w)}</td>
-                                        <td style={{ color: r.pnlPct === null ? T.muted : r.pnlPct >= 0 ? T.pos : T.neg }}>{signed(r.pnlPct)}</td>
-                                        <td style={{ color: r.rs === null ? T.muted : r.rs >= 70 ? T.pos : r.rs < 30 ? T.neg : T.text }}>{r.rs ?? "—"}</td>
-                                        <td className="l" style={{ textAlign: "right", color: r.trend === "stage2" ? T.pos : r.trend === "stage4" ? T.neg : T.subtext }}>{STAGE[r.trend] || "—"}</td>
-                                        <td style={{ color: r.vs200 === null ? T.muted : r.vs200 >= 0 ? T.pos : T.neg }}>{signed(r.vs200)}</td>
-                                        <td className="l" style={{ textAlign: "right" }}>
-                                            {r.quad ? <span className="ph-chip" style={{ "--c": QC[r.quad] }} title={r.industry || ""}>{QUAD[r.quad]}{r.indRank ? ` · #${r.indRank}` : ""}</span> : <span className="ph-muted">—</span>}
-                                        </td>
-                                        <td>{r.pe === null ? "—" : r.pe.toFixed(1)}</td>
-                                        <td style={{ color: r.roe === null ? T.muted : r.roe >= 15 ? T.pos : r.roe < 8 ? T.neg : T.text }}>{r.roe === null ? "—" : pct(r.roe)}</td>
-                                        <td>{r.beta === null ? "—" : r.beta.toFixed(2)}</td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    </div>
-                </Section>
-            </div>
-            <div className="ph-note" style={{ marginTop: 0 }}>
-                Source: {source}. Market data from TradeEdge's daily end-of-day tables. This is an analytical check, not investment advice.
-            </div>
+            <Panel title="Quality and valuation" sub="Weighted by value, against the Nifty 500. Green is the better side." flush>
+                <Strip className="inset" items={[cmp("P/E", m.pe, num(bench?.pe), 1, "", "low"), cmp("ROE", m.roe, num(bench?.roe), 1, "%", "high"), cmp("ROCE", m.roce, num(bench?.roce), 1, "%", "high"), cmp("Debt / equity", m.de, num(bench?.debt_eq), 2, "", "low"), cmp("Dividend yield", m.yld, num(bench?.div_yld), 2, "%", "high"), { label: "Yearly volatility", value: dash(m.vol.v, v => pct(v, 0)), sub: "Average of your holdings" }]} />
+                <p className="jx-quiet pad">P/E covers profitable holdings only. ROCE and debt leave out banks and NBFCs. Beta uses one year of daily returns against an equal-weighted Nifty 500.</p>
+            </Panel>
+            <Panel title="Every holding" sub={stamp ? `Checked at ${stamp.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}. Select a row to open the stock.` : "Select a row to open the stock."} right={<Seg label="Columns" options={VIEWS} value={view} onChange={changeView} />} flush>
+                <div className="jx-scroll"><table className="jx-table"><thead><tr><Th k="ticker" left {...S}>Stock</Th>{cols.map(([k, l]) => <Th key={k} k={k} {...S}>{l}</Th>)}</tr></thead><tbody>{table.map(r => <tr key={r.ticker} className="click" onClick={() => open(r.ticker)}><td><button type="button" className="jx-link"><span><b>{r.ticker}</b>{r.name !== r.ticker && <small>{r.name}</small>}</span></button></td>{cols.map(([k, , f]) => <td key={k} className="r">{f(r)}</td>)}</tr>)}</tbody></table></div>
+            </Panel>
+            <p className="jx-quiet">Source: {source.charAt(0).toLowerCase() + source.slice(1)} and end-of-day market data. This is a check, not investment advice.</p>
         </div>
     );
+}
+
+function phCss(T, track, blue) {
+    return `
+.jx .ph-lead{grid-template-columns:minmax(320px,.85fr) 2fr;--track:${track}}
+.ph-top{display:flex;align-items:center;gap:20px;margin-bottom:24px}.ph-top h2{font-size:22px!important;letter-spacing:-.025em!important}.ph-top div>p{font-size:13.5px;line-height:1.5;margin-top:4px;color:${T.bg === "#060d1a" ? "#93a7bd" : T.subtext}}
+.ph-ring{position:relative;width:128px;height:128px;flex-shrink:0}.jx .ph-ring p{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;margin:0}.jx .ph-ring b{font-size:36px;font-weight:600;letter-spacing:-.04em;line-height:1;color:${T.text}}.ph-ring span{font-size:12px;margin-top:4px}
+.ph-parts{display:grid;gap:15px}.ph-parts p{display:flex;justify-content:space-between;font-size:13.5px}.ph-parts div>div{height:5px;border-radius:3px;background:${track};margin:6px 0 5px;overflow:hidden}.ph-parts i{display:block;height:100%;border-radius:3px}
+.ph-rev{display:flex;flex-direction:column}.ph-rev>.jx-btn{align-self:flex-start;margin:10px 0 8px}.ph-rev li{border-top:1px solid ${track}}.ph-rev li button{display:grid;grid-template-columns:8px 128px 1fr 14px;gap:14px;align-items:start;width:100%;border:0;background:none;color:${T.text};padding:12px 6px;text-align:left;cursor:pointer;font-size:13px;border-radius:6px}.ph-rev li button:hover{background:${T.hover}}
+.ph-rev em{width:8px;height:8px;border-radius:50%;margin-top:5px;background:${blue}}.ph-rev small{display:block;line-height:1.45;margin-top:1px}.ph-rev .f{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 18px}.ph-rev .f>span>b{font-weight:600}.ph-rev .m{align-self:center}.ph-rev svg{opacity:.5;margin-top:3px}
+.jx .ph-key{display:flex;gap:6px 18px;flex-wrap:wrap;font-size:12.5px;margin-bottom:10px}.ph-key span{display:inline-flex;align-items:center;gap:6px}.ph-key i{width:9px;height:9px;border-radius:3px}.ph-key .p,.ph-sec .p{background:${blue}}.ph-key .b,.ph-sec .b{background:${T.bg === "#060d1a" ? "#64748b" : "#b9b6ac"}}
+.ph-sec>div{display:grid;grid-template-columns:minmax(90px,170px) 1fr 50px 54px;gap:12px;align-items:center;padding:6px 0;font-size:13px}.ph-sec span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ph-sec i{display:block;height:8px;border-radius:0 3px 3px 0}.ph-sec .b{height:4px;margin-top:2px}.ph-sec b,.ph-sec small{text-align:right}
+.ph-rows button{display:grid;grid-template-columns:112px 1fr 62px;gap:12px;align-items:center;width:100%;border:0;background:none;color:${T.text};padding:7px 0;font-size:13px;text-align:left;cursor:pointer;border-radius:5px}.ph-rows button:hover{background:${T.hover}}.ph-rows>button>span:last-child{text-align:right;white-space:nowrap}.ph-rows b{overflow:hidden;text-overflow:ellipsis}.ph-rows .t{position:relative;height:12px}.ph-rows .t i{position:absolute;top:0;height:12px;border-radius:0 4px 4px 0;min-width:2px}.ph-rows.mid button{grid-template-columns:112px 1fr 104px}.ph-rows.mid .t::before{content:"";position:absolute;left:50%;top:-6px;bottom:-6px;width:1px;background:${T.borderStrong}}.ph-rows.mid .t i{border-radius:2px}.ph-rows em{font-style:normal;font-size:11px;font-weight:600;padding:2px 7px;border-radius:5px;margin-right:8px;background:${T.negFill};color:${T.neg}}.ph-rows+.jx-quiet{margin-top:12px}
+.ph-pad{padding:4px 20px 6px}.ph-stack{display:flex;gap:2px;height:10px;border-radius:5px;overflow:hidden;margin-bottom:11px}.ph-q{display:inline-flex;align-items:center;gap:7px}.ph-q i{width:8px;height:8px;border-radius:50%;flex-shrink:0}.jx-table .ph-ind{white-space:normal;min-width:150px}
+.ph-skel{height:220px;border-radius:14px;background:linear-gradient(90deg,${T.mutedFill} 25%,${T.border} 50%,${T.mutedFill} 75%);background-size:800px 100%;animation:ph-sh 1.4s linear infinite}@keyframes ph-sh{from{background-position:-400px 0}to{background-position:400px 0}}
+@media (max-width:1080px){.jx .ph-lead{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:720px){.ph-top{gap:14px}.ph-rev li button{grid-template-columns:8px 1fr 14px;gap:6px 10px}.ph-rev .f{grid-column:2;grid-row:2;grid-template-columns:1fr}.ph-sec>div{grid-template-columns:92px 1fr 44px 48px;gap:8px;font-size:12.5px}.ph-rows button{grid-template-columns:96px 1fr 52px}.ph-rows.mid button{grid-template-columns:96px 1fr 92px}}
+@media (prefers-reduced-motion:reduce){.ph-skel{animation:none}}
+`;
 }

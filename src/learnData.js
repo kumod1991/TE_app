@@ -1,18 +1,19 @@
 /*
- * learnData — backend data layer for LearnModule (replaces learnStart/learnFoundations/
- * learnStatements/learnRatios/learnCases/learnTechnical imports).
+ * learnData — backend data layer for LearnModule.
  *
- *  - Catalog (sections, groups, tracks, lesson titles, glossary): ONE rpc call, cached in
- *    localStorage and served stale-while-revalidate, keyed by the server's content_version.
- *  - Lesson body (blocks + quiz): fetched on demand, cached in memory, next lesson prefetched.
+ *  - Catalog (sections, groups, tracks, lesson titles, glossary): one RPC, kept in localStorage and
+ *    served stale-while-revalidate. Parsed and indexed once per page load, not once per mount.
+ *  - Lesson bodies (blocks + quiz): memory first, then IndexedDB, then network. An older saved copy is
+ *    shown straight away and swapped when the new version arrives. Neighbouring lessons are fetched
+ *    together in one request, so moving through a track does not wait on the network.
  *
  * Public content only: uses the anon key. All writes happen server-side with the service role.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
-/* ── Config: point at the same project App.jsx uses ──────────────────────── */
+/* ── Config: the same project App.jsx uses ───────────────────────────────── */
 const API = {
-    url: import.meta.env.VITE_SUPABASE_URL,
+    url: String(import.meta.env.VITE_SUPABASE_URL || "").replace(/\/+$/, ""),
     anonKey: import.meta.env.VITE_SUPABASE_ANON_KEY,
 };
 export function configureLearnApi({ url, anonKey }) {
@@ -21,14 +22,14 @@ export function configureLearnApi({ url, anonKey }) {
 }
 
 const CATALOG_LS_KEY = "te_learn_catalog_v1";
-/* Sections whose tracks are grouped into coloured levels (the level shows as a pill on each lesson). */
+const RECHECK_MS = 5 * 60 * 1000;      // reopening the tab within this window does not refetch the catalog
+/* Sections whose tracks are grouped into levels (the level is shown on each lesson). */
 const LEVELED_SECTIONS = new Set(["tech", "fno"]);
-const TRACK_COLORS = ["#2563eb", "#7c3aed", "#0891b2", "#059669", "#ea580c", "#c026d3"];
 
 /* ── Transport ───────────────────────────────────────────────────────────── */
-async function sb(path, { method = "GET", body, signal } = {}) {
+async function sb(path, { method = "GET", body } = {}) {
     const res = await fetch(`${API.url}/rest/v1/${path}`, {
-        method, signal,
+        method,
         headers: { apikey: API.anonKey, Authorization: `Bearer ${API.anonKey}`, "Content-Type": "application/json", Accept: "application/json" },
         body: body === undefined ? undefined : JSON.stringify(body),
     });
@@ -36,146 +37,280 @@ async function sb(path, { method = "GET", body, signal } = {}) {
     return res.json();
 }
 
-let catalogInflight = null;
-export function fetchCatalog() {
-    if (!catalogInflight) {
-        catalogInflight = sb("rpc/lrn_get_catalog", { method: "POST", body: {} })
-            .finally(() => { catalogInflight = null; });
-    }
-    return catalogInflight;
-}
-
-export function readCachedCatalog() {
-    try {
-        const raw = localStorage.getItem(CATALOG_LS_KEY);
-        const c = raw ? JSON.parse(raw) : null;
-        return c && Array.isArray(c.tracks) && Array.isArray(c.sections) ? c : null;
-    } catch { return null; }
-}
-function writeCachedCatalog(c) {
-    try { localStorage.setItem(CATALOG_LS_KEY, JSON.stringify(c)); } catch { /* quota or private mode */ }
-}
-
-/* ── Raw catalog → the exact derived structures LearnModule used to build at import time ── */
+/* ── Raw catalog → indexed structures ────────────────────────────────────── */
 export function buildCatalog(raw) {
     const sections = raw.sections || [];
-    const secOrder = sections.map(s => s.id);
+    const rawGroups = raw.groups || [];
+    const secOrder = new Map(sections.map((s, i) => [s.id, i]));
+    const groupById = new Map(rawGroups.map(g => [g.id, g]));
 
-    // TRACKS: course, then tech, then cases (the server already orders by section, then track)
-    const TRACKS = [...raw.tracks].sort((a, b) => secOrder.indexOf(a.sectionId) - secOrder.indexOf(b.sectionId));
+    const TRACKS = [...raw.tracks].sort((a, b) => (secOrder.get(a.sectionId) ?? 99) - (secOrder.get(b.sectionId) ?? 99));
     const trackSection = Object.fromEntries(TRACKS.map(t => [t.id, t.sectionId]));
     const sectionOf = (trackId) => trackSection[trackId] || "course";
 
-    const LESSONS = TRACKS.flatMap(tr => tr.lessons.map(l => ({ ...l, trackId: tr.id, trackTitle: tr.title })));
-    const LESSON_INDEX = Object.fromEntries(LESSONS.map((l, i) => [l.id, i]));
-    const lessonsIn = (sid) => LESSONS.filter(l => sectionOf(l.trackId) === sid);
-
-    const groupsBySection = {};
-    (raw.groups || []).forEach(g => { (groupsBySection[g.sectionId] ||= []).push(g); });
-
-    const trackColorMap = {};
-    const groupOfTrack = {};
-    TRACKS.forEach((t, i) => {
-        const g = t.groupId ? (raw.groups || []).find(x => x.id === t.groupId) : null;
-        groupOfTrack[t.id] = g || null;
-        trackColorMap[t.id] = (LEVELED_SECTIONS.has(t.sectionId) && g && g.color) || TRACK_COLORS[i % TRACK_COLORS.length];
+    const LESSONS = [];
+    const LESSON_INDEX = {};
+    const built = TRACKS.map(tr => {
+        const lessons = (tr.lessons || []).map(l => {
+            const full = { ...l, trackId: tr.id, trackTitle: tr.title, sectionId: tr.sectionId };
+            LESSON_INDEX[l.id] = LESSONS.length;
+            LESSONS.push(full);
+            return full;
+        });
+        return { ...tr, lessons };
     });
-    const trackColor = (id) => trackColorMap[id] || TRACK_COLORS[0];
 
     const SECTIONS = {};
     sections.forEach(s => {
-        const own = TRACKS.filter(t => t.sectionId === s.id);
-        const gs = (groupsBySection[s.id] || []).map(g => ({ ...g, tracks: own.filter(t => t.groupId === g.id) }));
-        // Tracks with no group (e.g. a newly added tech track) are appended after the grouped ones, as before.
-        const ordered = gs.length ? [...gs.flatMap(g => g.tracks), ...own.filter(t => !t.groupId)] : own;
+        const own = built.filter(t => t.sectionId === s.id && t.lessons.length);
+        const gs = rawGroups.filter(g => g.sectionId === s.id)
+            .map(g => ({ ...g, tracks: own.filter(t => t.groupId === g.id) }))
+            .filter(g => g.tracks.length);
+        // Tracks with no group are listed after the grouped ones.
+        const loose = own.filter(t => !t.groupId || !groupById.has(t.groupId));
+        const groups = gs.length ? (loose.length ? [...gs, { id: `${s.id}-more`, title: "More", tracks: loose }] : gs) : null;
+        const tracks = groups ? groups.flatMap(g => g.tracks) : own;
         SECTIONS[s.id] = {
-            lessons: lessonsIn(s.id), tracks: ordered, groups: gs.length ? gs : undefined,
-            title: s.title, sub: (n) => String(s.subtitle).replace("{n}", n), foot: s.footer,
+            id: s.id, title: s.title, foot: s.footer, tracks, groups,
+            lessons: tracks.flatMap(t => t.lessons),
+            sub: (n) => String(s.subtitle || "").replace("{n}", n),
         };
     });
 
-    const TECH_LEVEL_OF = {};
-    TRACKS.forEach(t => { if (LEVELED_SECTIONS.has(t.sectionId) && groupOfTrack[t.id]) TECH_LEVEL_OF[t.id] = SECTIONS[t.sectionId].groups.find(g => g.id === t.groupId); });
+    const LEVEL_OF = {};
+    built.forEach(t => { if (LEVELED_SECTIONS.has(t.sectionId) && groupById.has(t.groupId)) LEVEL_OF[t.id] = groupById.get(t.groupId).title; });
 
-    const ALL_TERMS = (raw.glossary || []).map(g => ({ term: g.term, def: g.def, kind: g.kind }));
+    const ALL_TERMS = (raw.glossary || []).map(g => ({ term: g.term, def: g.def, kind: g.kind }))
+        .sort((a, b) => a.term.localeCompare(b.term));
 
     return {
-        version: raw.version, TRACKS, LESSONS, LESSON_INDEX, SECTIONS, TECH_LEVEL_OF, ALL_TERMS,
-        COURSE_LESSONS: lessonsIn("course"), sectionOf, trackColor,
+        version: raw.version, LESSONS, LESSON_INDEX, SECTIONS, LEVEL_OF, ALL_TERMS, sectionOf,
+        SECTION_IDS: sections.map(s => s.id).filter(id => SECTIONS[id].lessons.length),
     };
 }
 
-/* ── Hook: catalog, stale-while-revalidate ───────────────────────────────── */
+/* ── Catalog store: shared by every mount ────────────────────────────────── */
+let store = null;                       // { raw, catalog, status }
+let checkedAt = 0;
+let catalogInflight = null;
+const catalogSubs = new Set();
+
+function readCachedCatalog() {
+    try {
+        const c = JSON.parse(localStorage.getItem(CATALOG_LS_KEY) || "null");
+        return c && Array.isArray(c.tracks) && Array.isArray(c.sections) ? c : null;
+    } catch { return null; }
+}
+function getStore() {
+    if (!store) {
+        const raw = readCachedCatalog();
+        let catalog = null;
+        try { catalog = raw ? buildCatalog(raw) : null; } catch { /* unreadable copy: fetch a fresh one */ }
+        store = { catalog, status: catalog ? "ready" : "loading" };
+    }
+    return store;
+}
+function setStore(next) {
+    store = next;
+    catalogSubs.forEach(fn => fn());
+}
+
+export function refreshCatalog(force = false) {
+    const cur = getStore();
+    if (catalogInflight) return catalogInflight;
+    if (!force && cur.catalog && Date.now() - checkedAt < RECHECK_MS) return Promise.resolve(cur.catalog);
+    if (cur.status === "error") setStore({ catalog: null, status: "loading" });
+    catalogInflight = sb("rpc/lrn_get_catalog", { method: "POST", body: {} })
+        .then(fresh => {
+            checkedAt = Date.now();
+            const have = getStore().catalog;
+            if (have && have.version === fresh.version) return have;
+            const catalog = buildCatalog(fresh);
+            try { localStorage.setItem(CATALOG_LS_KEY, JSON.stringify(fresh)); } catch { /* quota or private mode */ }
+            setStore({ catalog, status: "ready" });
+            return catalog;
+        })
+        .catch(() => {
+            // Offline or a server error: keep what we have, otherwise show the retry screen.
+            const have = getStore().catalog;
+            if (!have) setStore({ catalog: null, status: "error" });
+            return have;
+        })
+        .finally(() => { catalogInflight = null; });
+    return catalogInflight;
+}
+
 export function useLearnCatalog() {
-    const [state, setState] = useState(() => {
-        const cached = readCachedCatalog();
-        return { raw: cached, status: cached ? "ready" : "loading", error: null };
-    });
-
-    const load = useCallback(() => {
-        let alive = true;
-        setState(s => (s.raw ? s : { ...s, status: "loading", error: null }));
-        fetchCatalog().then(fresh => {
-            if (!alive) return;
-            writeCachedCatalog(fresh);
-            setState(s => (s.raw && s.raw.version === fresh.version ? { ...s, status: "ready", error: null } : { raw: fresh, status: "ready", error: null }));
-        }).catch(err => {
-            if (!alive) return;
-            setState(s => (s.raw ? { ...s, status: "ready" } : { raw: null, status: "error", error: err }));
-        });
-        return () => { alive = false; };
+    const [, tick] = useState(0);
+    useEffect(() => {
+        const fn = () => tick(n => n + 1);
+        catalogSubs.add(fn);
+        fn();                           // pick up anything that landed between render and this effect
+        refreshCatalog();
+        return () => { catalogSubs.delete(fn); };
     }, []);
-
-    useEffect(() => load(), [load]);
-
-    const catalog = useMemo(() => (state.raw ? buildCatalog(state.raw) : null), [state.raw]);
-    return { catalog, status: state.status, error: state.error, reload: load };
+    const reload = useCallback(() => { refreshCatalog(true); }, []);
+    const s = getStore();
+    return { catalog: s.catalog, status: s.status, reload };
 }
 
 /* ── Lesson bodies ───────────────────────────────────────────────────────── */
-const bodyCache = new Map(); // `${version}:${id}` → { blocks, quiz }
-const bodyInflight = new Map();
+const NOT_FOUND = "LESSON_NOT_FOUND";
+const bodies = new Map();               // id → { version, data: { blocks, quiz } }
+const inflight = new Map();             // id → promise
+const bodySubs = new Map();             // id → Set(fn)
 
-function loadBody(id, version, signal) {
-    const key = `${version}:${id}`;
-    if (bodyCache.has(key)) return Promise.resolve(bodyCache.get(key));
-    if (bodyInflight.has(key)) return bodyInflight.get(key);
-    const p = sb(`lrn_lessons?id=eq.${encodeURIComponent(id)}&select=blocks,quiz`, { signal })
-        .then(rows => {
-            if (!rows.length) throw new Error("LESSON_NOT_FOUND");
-            const body = { blocks: rows[0].blocks || [], quiz: rows[0].quiz || [] };
-            bodyCache.set(key, body);
-            return body;
-        })
-        .finally(() => bodyInflight.delete(key));
-    bodyInflight.set(key, p);
-    return p;
+/* version null means "fetched this session before the catalog told us its version", which is current. */
+const isCurrent = (id, version) => { const e = bodies.get(id); return !!e && (e.version === null || e.version === version); };
+const notify = (id) => { const s = bodySubs.get(id); if (s) s.forEach(fn => fn()); };
+
+/* IndexedDB copy, so lessons already read open instantly after a reload and work offline. */
+let dbPromise = null;
+function openDb() {
+    if (!dbPromise) {
+        dbPromise = new Promise((resolve) => {
+            try {
+                const req = indexedDB.open("te_learn", 1);
+                req.onupgradeneeded = () => { req.result.createObjectStore("bodies", { keyPath: "id" }); };
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => resolve(null);
+                req.onblocked = () => resolve(null);
+            } catch { resolve(null); }
+        });
+    }
+    return dbPromise;
+}
+let hydration = null;
+function hydrate() {
+    if (!hydration) {
+        const read = openDb().then(db => db && new Promise((resolve) => {
+            try {
+                const req = db.transaction("bodies").objectStore("bodies").getAll();
+                req.onsuccess = () => {
+                    (req.result || []).forEach(r => {
+                        if (r && r.data && !bodies.has(r.id)) { bodies.set(r.id, { version: r.version, data: r.data }); notify(r.id); }
+                    });
+                    resolve();
+                };
+                req.onerror = () => resolve();
+            } catch { resolve(); }
+        }));
+        // A slow disk must never hold up the network request.
+        hydration = Promise.race([read, new Promise(r => setTimeout(r, 120))]);
+    }
+    return hydration;
+}
+function persist(records) {
+    openDb().then(db => {
+        if (!db) return;
+        try {
+            const os = db.transaction("bodies", "readwrite").objectStore("bodies");
+            records.forEach(r => os.put(r));
+        } catch { /* storage full or closed: memory copy still works */ }
+    });
 }
 
-export function prefetchLessonBody(id, version) {
-    if (!id || bodyCache.has(`${version}:${id}`)) return;
-    loadBody(id, version).catch(() => { /* prefetch is best-effort */ });
+function loadBodies(ids, version) {
+    const want = ids.filter(id => id && !isCurrent(id, version) && !inflight.has(id));
+    if (want.length) {
+        const filter = want.length === 1
+            ? `eq.${encodeURIComponent(want[0])}`
+            : `in.(${encodeURIComponent(want.map(id => `"${id}"`).join(","))})`;
+        const req = sb(`lrn_lessons?id=${filter}&select=id,blocks,quiz`).then(rows => {
+            const known = version ?? getStore().catalog?.version ?? null;
+            rows.forEach(r => bodies.set(r.id, { version: version ?? null, data: { blocks: r.blocks || [], quiz: r.quiz || [] } }));
+            if (known !== null) persist(rows.map(r => ({ id: r.id, version: known, data: bodies.get(r.id).data })));
+            return new Set(rows.map(r => r.id));
+        });
+        want.forEach(id => {
+            const p = req.then(got => { if (!got.has(id)) throw new Error(NOT_FOUND); notify(id); })
+                .finally(() => { inflight.delete(id); });
+            p.catch(() => { /* reported by whoever is waiting for this lesson */ });
+            inflight.set(id, p);
+        });
+    }
 }
 
-/* Returns { status: "loading" | "ready" | "error", data, retry }. Cached bodies render synchronously. */
+const saveData = () => { try { return !!navigator.connection?.saveData; } catch { return false; } };
+
+/* Best effort. Several ids go out as one request. */
+export function prefetchLessonBodies(ids, version) {
+    if (saveData()) return;
+    hydrate().then(() => loadBodies(ids, version));
+}
+
+/* Returns { status: "loading" | "ready" | "error", data, notFound, retry }. Saved bodies render synchronously. */
 export function useLessonBody(id, version) {
-    const key = `${version}:${id}`;
-    const [res, setRes] = useState({ key: null, status: "loading" });
+    const [, tick] = useState(0);
+    const [err, setErr] = useState(null);      // { id, notFound }
     const [attempt, setAttempt] = useState(0);
-    const cached = bodyCache.get(key);
+    const entry = bodies.get(id);
 
     useEffect(() => {
-        if (bodyCache.has(key)) return undefined;
         let alive = true;
-        loadBody(id, version)
-            .then(() => { if (alive) setRes({ key, status: "ready" }); })
-            .catch(e => { if (alive) setRes({ key, status: "error", notFound: e && e.message === "LESSON_NOT_FOUND" }); });
-        return () => { alive = false; };
-    }, [id, version, key, attempt]);
+        const fn = () => { if (alive) tick(n => n + 1); };
+        if (!bodySubs.has(id)) bodySubs.set(id, new Set());
+        bodySubs.get(id).add(fn);
+        if (bodies.get(id) !== entry) fn();
+        if (!isCurrent(id, version)) {
+            hydrate().then(() => {
+                if (!alive || isCurrent(id, version)) return undefined;
+                loadBodies([id], version);
+                return inflight.get(id);
+            }).catch(e => { if (alive) setErr({ id, notFound: e.message === NOT_FOUND }); });
+        }
+        return () => { alive = false; bodySubs.get(id)?.delete(fn); };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [id, version, attempt]);
 
-    const retry = useCallback(() => { setRes({ key: null, status: "loading" }); setAttempt(a => a + 1); }, []);
-    if (cached) return { status: "ready", data: cached, retry };
-    if (res.key === key && res.status === "error") return { status: "error", notFound: !!res.notFound, retry };
-    if (res.key === key && res.status === "ready" && bodyCache.has(key)) return { status: "ready", data: bodyCache.get(key), retry };
+    const retry = useCallback(() => { setErr(null); setAttempt(a => a + 1); }, []);
+    if (entry) return { status: "ready", data: entry.data, retry };
+    if (err && err.id === id) return { status: "error", notFound: err.notFound, retry };
     return { status: "loading", retry };
+}
+
+/* ── Warm-up: call on hover of the Learn tab ─────────────────────────────── */
+export function prefetchLearn(lessonId) {
+    hydrate();
+    refreshCatalog();
+    // From a direct link the lesson id is already known, so do not wait for the catalog.
+    if (lessonId) hydrate().then(() => { if (!bodies.has(lessonId)) loadBodies([lessonId], null); });
+}
+
+/* ── Explained terms (lrn_terms): one request, kept in IndexedDB, refreshed in the background ── */
+const TERMS_ID = "__terms__";
+let terms = { list: null, status: "idle" };      // idle | loading | ready | error
+let termsCheckedAt = 0;
+let termsInflight = null;
+const termSubs = new Set();
+function setTerms(next) { terms = next; termSubs.forEach(fn => fn()); }
+
+export function loadTerms(force = false) {
+    if (termsInflight) return termsInflight;
+    if (!force && terms.list && Date.now() - termsCheckedAt < RECHECK_MS) return Promise.resolve();
+    if (!terms.list) setTerms({ list: null, status: "loading" });
+    const req = sb("lrn_terms?select=slug,term,aka,category,short,body&order=sort");
+    hydrate().then(() => {
+        const saved = bodies.get(TERMS_ID);
+        if (saved && !terms.list) setTerms({ list: saved.data, status: "ready" });
+    });
+    termsInflight = req.then(rows => {
+        termsCheckedAt = Date.now();
+        const list = rows.map(r => ({ ...r, aka: r.aka || [], body: r.body || {} }));
+        if (terms.list && JSON.stringify(terms.list) === JSON.stringify(list)) return;
+        persist([{ id: TERMS_ID, version: 0, data: list }]);
+        setTerms({ list, status: "ready" });
+    }).catch(() => { if (!terms.list) setTerms({ list: null, status: "error" }); })
+        .finally(() => { termsInflight = null; });
+    return termsInflight;
+}
+export function useTerms() {
+    const [, tick] = useState(0);
+    useEffect(() => {
+        const fn = () => tick(n => n + 1);
+        termSubs.add(fn);
+        fn();
+        return () => { termSubs.delete(fn); };
+    }, []);
+    return terms;
 }

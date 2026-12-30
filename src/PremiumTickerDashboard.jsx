@@ -3,7 +3,9 @@ import { STOCK_PAGES, resolveStockPage, stockPath } from "./stockPages";
 import { StatementCard, StatementTable, RatioTable, HoldingCard, KeyRatios, useValuationHistory, useHoldingHistory, holdingView } from "./StockStatements";
 import StockDocuments from "./StockDocuments";
 import StockCallInsights from "./StockCallInsights";
+import { StockPriceChart, QuarterlyPerformanceFor, warmStockChart } from "./ChartPreviewPopover";
 import CompanyAbout, { useCompanyAbout, aboutSummary } from "./CompanyAbout";
+const StockInsider = React.lazy(() => import("./StockInsider")); // fetched only when the Insiders page is opened
 const StockSegments = React.lazy(() => import("./StockSegments")); // fetched only when the Segments page is opened
 
 // ─── SUPABASE CONFIG ──────────────────────────────────────────────────────────
@@ -70,6 +72,8 @@ function buildColorPalette(isDark) {
         indigo: isDark ? "#818cf8" : "#4f46e5",
     };
 }
+// The overview's top band is dark in both themes, so its chart gets a fixed dark theme.
+const HERO_T = { isDark: true, card: "#18233a", text: "#ffffff", subtext: "rgba(255,255,255,0.72)", muted: "rgba(255,255,255,0.55)", border: "rgba(255,255,255,0.10)" };
 const statusColor = (C, s) => s === "good" ? C.green : s === "ok" ? C.amber : s === "weak" ? C.rose : "#94a3b8";
 const statusWord = s => s === "good" ? "Strong" : s === "ok" ? "Fair" : s === "weak" ? "Weak" : "n/a";
 
@@ -3067,6 +3071,7 @@ export default function PremiumTickerDashboard({ symbol, page: pageProp, sub: su
             const p = fetch(`${SUPABASE_URL}/rest/v1/${path}`, { headers: H }).then(r => (r.ok ? r.json() : []));
             return soft ? p.catch(() => []) : p;
         };
+        if (page === "overview") warmStockChart(sym); // chart requests run alongside the financials, not after them
         // ── all technicals in ONE round trip: snapshot + 12-month chart series + matching screens ──
         fetch(`${SUPABASE_URL}/rest/v1/rpc/get_ticker_technicals`, { method: "POST", headers: { ...H, "Content-Type": "application/json" }, body: JSON.stringify({ p_ticker: sym }) })
             .then(r => (r.ok ? r.json() : r.text().then(t => ({ __err: r.status, __msg: t.slice(0, 240) }))))
@@ -3750,7 +3755,11 @@ export default function PremiumTickerDashboard({ symbol, page: pageProp, sub: su
         .ptd-root ::-webkit-scrollbar { height: 8px; width: 8px; }
         .ptd-root ::-webkit-scrollbar-thumb { background: ${withAlpha(D.muted, 0.30)}; border-radius: 999px; }
         .ptd-root ::-webkit-scrollbar-track { background: transparent; }
-        .ptd-hero-lower { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 14px; }
+        .ptd-hero-lower { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr); gap: 14px; }
+        .ptd-hero-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+        .ptd-hero-side .ptd-kpis { flex: 1; }
+        .ptd-hero-side .ptd-kpis > div { display: flex; flex-direction: column; justify-content: center; }
+        .ptd-hero-side .ptd-kpis:not(.wide) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         .ptd-hero-lower.single { grid-template-columns: minmax(0, 1fr); }
         .ptd-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
         .ptd-kpis.wide { grid-template-columns: repeat(6, minmax(0, 1fr)); }
@@ -3803,10 +3812,11 @@ export default function PremiumTickerDashboard({ symbol, page: pageProp, sub: su
         .ptd-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
         .ptd-ratio-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; }
         @media (max-width: 1100px) {
-            .ptd-kpis.wide { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+            .ptd-kpis.wide, .ptd-hero-side .ptd-kpis:not(.wide) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+            .ptd-hero-lower { grid-template-columns: minmax(0, 1fr); }
         }
         @media (max-width: 900px) {
-            .ptd-hero-lower, .ptd-snap, .ptd-valown { grid-template-columns: minmax(0, 1fr); }
+            .ptd-snap, .ptd-valown { grid-template-columns: minmax(0, 1fr); }
             .ptd-charts { grid-template-columns: minmax(0, 1fr); }
             .ptd-qstrip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         }
@@ -3815,7 +3825,7 @@ export default function PremiumTickerDashboard({ symbol, page: pageProp, sub: su
             .ptd-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
             .ptd-maladder { grid-template-columns: repeat(2, minmax(0, 1fr)); }
             .ptd-foot-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
-            .ptd-kpis, .ptd-kpis.wide { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .ptd-kpis, .ptd-kpis.wide, .ptd-hero-side .ptd-kpis:not(.wide) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         }
         .ptd-maladder { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 16px; }
         .ptd-foot-row { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 16px; padding: 12px 0; border-bottom: 1px solid ${D.border}; align-items: start; }
@@ -4129,6 +4139,7 @@ export default function PremiumTickerDashboard({ symbol, page: pageProp, sub: su
             trend.revCagr != null && `Sales have ${trend.revCagr >= 0 ? "grown" : "shrunk"} ${Math.abs(trend.revCagr).toFixed(1)}% a year over ${trend.k} years`,
             trend.patCagr != null && `net profit ${trend.patCagr >= 0 ? "up" : "down"} ${Math.abs(trend.patCagr).toFixed(1)}% a year`,
         ]).replace(/(.)$/, "$1.") || "Reported statements by year and quarter.",
+        insiders: "What promoters, directors and key managers have done with their own shares.",
         segments: "Which businesses bring in the money, which ones earn it, and how that is changing.",
         ratios: activeGroup.subtitle,
         valuation: peN != null && peN > 0
@@ -4213,13 +4224,9 @@ export default function PremiumTickerDashboard({ symbol, page: pageProp, sub: su
                     <div className={`ptd-hero-lower${price?.hasHistory ? "" : " single"}`}>
                         {price?.hasHistory && (
                             <div style={{ ...heroCard, padding: "16px 18px 16px" }}>
-                                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, gap: 8, flexWrap: "wrap" }}>
-                                    <span style={{ fontSize: 10.5, fontWeight: 600, letterSpacing: ".14em", textTransform: "uppercase", color: "rgba(255,255,255,0.5)" }}>Price · last 12 months</span>
-                                    <span style={{ display: "flex", gap: 12, fontFamily: MONO, fontSize: 11.5 }}>
-                                        {[["3M", price.ret3m], ["6M", price.ret6m]].map(([l, v]) => v != null && <span key={l} style={{ color: chgCol(v) }}>{sgn(v)} <span style={{ color: "rgba(255,255,255,0.45)" }}>{l}</span></span>)}
-                                    </span>
-                                </div>
-                                <Spark values={price.series} labels={price.labels} color={chgCol(price.ret1y ?? 0)} height={74} fmtVal={v => inr(v)} />
+                                <StockPriceChart ticker={String(nseSym).trim().toUpperCase()} T={HERO_T}
+                                    returns={{ "3M": price.ret3m, "6M": price.ret6m, "1Y": price.ret1y }}
+                                    fallback={<Spark values={price.series} labels={price.labels} color={chgCol(price.ret1y ?? 0)} height={320} fmtVal={v => inr(v)} />} />
                                 {price.pos != null && (
                                     <div style={{ marginTop: 16 }}>
                                         <div style={{ display: "flex", justifyContent: "space-between", fontFamily: MONO, fontSize: 11, color: "rgba(255,255,255,0.6)", marginBottom: 6 }}>
@@ -4241,6 +4248,7 @@ export default function PremiumTickerDashboard({ symbol, page: pageProp, sub: su
                                 )}
                             </div>
                         )}
+                        <div className="ptd-hero-side">
                         {insight && (
                             <div className={`ptd-kpis${price?.hasHistory ? "" : " wide"}`}>
                                 {insight.kpis.map(k => (
@@ -4255,6 +4263,8 @@ export default function PremiumTickerDashboard({ symbol, page: pageProp, sub: su
                                 ))}
                             </div>
                         )}
+                        <QuarterlyPerformanceFor ticker={String(nseSym).trim().toUpperCase()} T={HERO_T} style={{ ...heroCard, padding: "12px 14px" }} />
+                        </div>
                     </div>
                     </div>
                 </div>
@@ -4478,6 +4488,12 @@ export default function PremiumTickerDashboard({ symbol, page: pageProp, sub: su
                             </div>
                             <HoldingCard st={holdings} D={D} C={C} />
                         </>
+                    )}
+
+                    {page === "insiders" && (
+                        <React.Suspense fallback={<div className="stk-skel" style={{ height: 420, margin: 0, borderRadius: 16 }} />}>
+                            <StockInsider key={nseSym} symbol={nseSym} company={raw?.name} closes={tech?.closes} D={D} C={C} isPhone={isPhone} />
+                        </React.Suspense>
                     )}
 
                     {page === "technicals" && (

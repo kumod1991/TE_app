@@ -14,7 +14,7 @@ export const STOCK_PAGES = [
             { id: "cash-flow", label: "Cash flow", seo: "Cash Flow" },
         ],
     },
-    { id: "segments", label: "Segments" },
+    { id: "segments", label: "Segments", seo: "Segment Analysis", desc: "revenue, profit, margin and return on capital for each business segment" },
     {
         id: "ratios", label: "Ratios", seo: "Financial Ratios", desc: "margin, return, liquidity, leverage, growth and cash ratios over time",
         subs: [
@@ -30,6 +30,7 @@ export const STOCK_PAGES = [
     },
     { id: "valuation", label: "Valuation", seo: "Valuation", desc: "P/E, P/B, EV/EBITDA and how they compare with past years" },
     { id: "ownership", label: "Ownership", seo: "Shareholding Pattern", desc: "promoter, FII, DII and public holding by quarter and year" },
+    { id: "insiders", label: "Insiders", seo: "Insider Trading", desc: "promoter, director and key manager trades, pledges and large stake changes" },
     { id: "technicals", label: "Technicals", seo: "Technical Analysis", desc: "trend, momentum, relative strength and volume" },
     { id: "peers", label: "Peers", seo: "Peer Comparison", desc: "how it compares with its closest listed peers" },
     { id: "announcements", label: "Announcements", seo: "Announcements", desc: "exchange filings, results and corporate updates" },

@@ -1,8 +1,13 @@
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, Fragment, createContext, useContext, Component, memo, lazy, Suspense, Children, cloneElement } from "react";
 import { createPortal } from "react-dom";
 const ForumModule = lazy(() => import("./ForumModule"));
-import FuturesJournal, { useFutData, FutDashboardSection, FutPortfolio, SegmentedTabs, FutTaxTable, calcFutFYRows } from "./FuturesJournal";
+const JournalSuite = lazy(() => import("./JournalSuite"));
 const LearnModule = lazy(() => import("./LearnModule"));
+const warmLearn = () => import("./LearnModule").then(m => m.prefetchLearn?.()).catch(() => { });
+// Learn has its own pages under /learn. Choosing Learn again while reading a lesson returns to the contents page.
+const isLearnPath = (p) => /^\/learn(\/|$)/.test(p);
+const openLearnHome = () => window.dispatchEvent(new Event("te-learn-home"));
+if (typeof window !== "undefined" && isLearnPath(window.location.pathname)) import("./LearnModule").catch(() => { });
 const SectorRotationModule = lazy(() => import("./SectorRotationModule"));
 // Loads the Sector Rotation code chunk and its data in the background.
 const warmSectorRotation = () => import("./SectorRotationModule").then(m => m.prefetchSectorRotation?.()).catch(() => { });
@@ -10,7 +15,6 @@ const IndustryRotationModule = lazy(() => import("./IndustryRotationModule"));
 const warmIndustryRotation = () => import("./IndustryRotationModule").then(m => m.prefetchIndustryRotation?.()).catch(() => { });
 const WatchlistDashboard = lazy(() => import("./WatchlistDashboard"));
 import AlertsPage, { AlertsBell, AlertDialogHost, openAlertDialog } from "./AlertsModule";
-const PortfolioHealth = lazy(() => import("./PortfolioHealthModule"));
 const CompareModule = lazy(() => import("./CompareModule"));
 const FiiDiiModule = lazy(() => import("./FiiDiiModule"));
 const prefetchFiiDiiData = () => import("./FiiDiiModule").then(m => m.prefetchFiiDiiData?.()).catch(() => { });
@@ -18,6 +22,7 @@ const OwnershipScansModule = lazy(() => import("./OwnershipScansModule"));
 const prefetchOwnershipData = () => import("./OwnershipScansModule").then(m => m.prefetchOwnershipData?.()).catch(() => { });
 const AnnouncementsModule = lazy(() => import("./AnnouncementsModule"));
 const BigInvestorsModule = lazy(() => import("./BigInvestorsModule"));
+const InsiderMarket = lazy(() => import("./InsiderMarket"));
 const ConcallSearch = lazy(() => import("./ConcallSearch"));
 const DeleteAccountPage = lazy(() => import("./DeleteAccountPage"));
 import StockDashboard, { warmStockDashboardCaches, buildDashboardTheme, withAlpha, OpenTickerContext, canHoverPointer, openTickerFromEvent } from "./StockDashboard";
@@ -30,9 +35,11 @@ const CommandPalette = lazy(() => import("./CommandPalette"));
 const PALETTE_SCREENS = ["52W High Breakout", "ADX/DI Momentum", "Bearish Tight Base", "Fresh Breakdown", "Fresh Breakout", "Fresh Breakout (Weekly)", "Fresh Gap Breakout (Weekly)", "High Tight Flag", "Multiyear High + Pullback", "Multiyear High Breakout", "Multiyear High Soon", "Pivot Breakout", "Pivot Retest", "Post Breakout Consolidation (Weekly)", "Post Breakout Extended (Weekly)", "Post Breakout Tight Base (Weekly)", "Power Trend", "Pullback to 50 DMA", "RS Improving", "RS Rating Leaders", "RSI Momentum", "Shallow Pullback", "Stage 2 Early", "Stage 4 Downtrend", "Strict Tight Base", "Tight Near Breakout", "Trend Template — 7 of 8", "Trend Template — All 8 Criteria", "Volatility Contraction", "Volume Breakout", "Volume Dry-up Pullback", "Volume Momentum", "Weekly Breakout Soon", "Weekly Pullback", "Weekly Tight Base", "Weinstein Tier-I", "Weinstein Tier-II", "Chart Patterns"];
 // After the first screen is up, quietly download the pages people open most, so switching feels instant.
 if (typeof window !== "undefined") {
-    const warm = () => ["./PremiumTickerDashboard", "./ScreenerPro", "./WatchlistDashboard"].forEach((m, i) => setTimeout(() => {
+    const warm = () => ["./PremiumTickerDashboard", "./ScreenerPro", "./WatchlistDashboard", "./JournalSuite", "./LearnModule"].forEach((m, i) => setTimeout(() => {
         if (m === "./PremiumTickerDashboard") import("./PremiumTickerDashboard").catch(() => { });
         else if (m === "./ScreenerPro") import("./ScreenerPro").catch(() => { });
+        else if (m === "./JournalSuite") import("./JournalSuite").catch(() => { });
+        else if (m === "./LearnModule") import("./LearnModule").catch(() => { });
         else import("./WatchlistDashboard").catch(() => { });
     }, i * 1500));
     const start = () => (window.requestIdleCallback ? window.requestIdleCallback(warm, { timeout: 6000 }) : setTimeout(warm, 3000));
@@ -155,8 +162,8 @@ const ROUTE_SEO = {
         description: "Discuss theses, share conviction calls, and debate Indian stocks with the TradeEdge investor community.",
     },
     learn: {
-        title: "Learn Fundamental Analysis",
-        description: "Learn fundamental analysis step by step: P&L, balance sheet, cash flow statement and key financial ratios, with Indian market examples.",
+        title: "Learn Fundamental, Technical and F&O Analysis",
+        description: "Step-by-step courses on fundamental analysis, technical analysis and F&O, with Indian company case studies and a glossary.",
     },
     alerts: {
         title: "Price & Signal Alerts",
@@ -179,6 +186,7 @@ const SUB_ROUTE_SEO = {
         compare: { title: "Compare Stocks", description: "Compare up to four Indian stocks side by side: price performance, valuation, returns, growth, balance sheet, shareholding trend and RS rating." },
         fiidii: { title: "FII DII Flow Tracker", description: "Track FII and DII cash, index futures, stock futures, and institutional participation trends." },
         ownership: { title: "Ownership Scans", description: "Review promoter, FII, DII, public shareholder, and pledge changes across Indian companies." },
+        insiders: { title: "Insider Trading Tracker", description: "See where promoters, directors and key managers of NSE companies are buying, selling and pledging shares, ranked by size and conviction." },
         investors: { title: "Big Investors Portfolio Tracker", description: "Track the disclosed stakes of well-known Indian investors: holdings, sector mix, and what they added or cut each quarter." },
         concalls: { title: "Concall Search", description: "Search what Indian companies said on their earnings calls, and see which topics are rising or fading each quarter." },
         announcements: { title: "Company Announcements", description: "Follow exchange filings, corporate announcements, presentations, and disclosure events." },
@@ -209,7 +217,7 @@ const SUB_ROUTE_SEO = {
     },
 };
 const STOCK_SUBPAGE = "stock"; // financialSubPage while a /ticker page is open, so no FinEdge menu item is highlighted
-const FINANCIAL_ROUTE_SEGMENTS = new Set(["screener", "compare", "fiidii", "ownership", "investors", "concalls", "announcements"]);
+const FINANCIAL_ROUTE_SEGMENTS = new Set(["screener", "compare", "fiidii", "ownership", "insiders", "investors", "concalls", "announcements"]);
 const TECHNICAL_ROUTE_SEGMENTS = new Set(["breadth", "screens", "rotation", "industries"]);
 const JOURNAL_ROUTE_SEGMENTS = new Set(["dashboard", "health", "trades", "fut-trades", "analytics", "capital-gains", "funds", "dividends"]);
 const LEGAL_ROUTE_SEGMENTS = new Set(["about", "disclaimer", "privacy", "terms", "contact"]);
@@ -304,7 +312,17 @@ const supabase = {
     async db(table, token) {
         const h = this._h(token);
         return {
-            select: async () => { const r = await fetch(`${SUPABASE_URL}/rest/v1/${table}?select=*&order=entry_date.desc`, { headers: h }); return r.json(); },
+            // Reads every page: PostgREST returns at most 1,000 rows per request.
+            select: async () => {
+                const all = [];
+                for (let offset = 0; ; offset += 1000) {
+                    const r = await fetch(`${SUPABASE_URL}/rest/v1/${table}?select=*&order=entry_date.desc,id.desc&limit=1000&offset=${offset}`, { headers: h });
+                    const page = await r.json();
+                    if (!Array.isArray(page)) return page;
+                    all.push(...page);
+                    if (page.length < 1000) return all;
+                }
+            },
             insert: async (data) => { const r = await fetch(`${SUPABASE_URL}/rest/v1/${table}`, { method: "POST", headers: { ...h, Prefer: "return=representation" }, body: JSON.stringify(data) }); return r.json(); },
             update: async (id, data) => { const r = await fetch(`${SUPABASE_URL}/rest/v1/${table}?id=eq.${id}`, { method: "PATCH", headers: { ...h, Prefer: "return=representation" }, body: JSON.stringify(data) }); return r.json(); },
             delete: async (id) => { await fetch(`${SUPABASE_URL}/rest/v1/${table}?id=eq.${id}`, { method: "DELETE", headers: h }); },
@@ -466,62 +484,6 @@ function calcTrade(t) {
 }
 function buildTradeRows(trades) {
     return trades.map(calcTrade);
-}
-function calcStatsFromRows(tradeRows) {
-    // PREPARE CLOSED TRADES
-    const closed = tradeRows.filter(t => t.exit_date);
-
-    const wins = closed.filter(t => t.pnl > 0);
-    const losses = closed.filter(t => t.pnl <= 0);
-
-    // -----------------------------------------
-    //  EXCEL-STYLE WEIGHTED AVG GAIN & LOSS %
-
-
-    const totalGainPnl = wins.reduce((s, t) => s + t.pnl, 0);
-    const totalGainBuy = wins.reduce((s, t) => s + t.buyAmt, 0);
-    const avgGain = totalGainBuy !== 0 ? (totalGainPnl / totalGainBuy) * 100 : 0;
-
-    const totalLossPnl = losses.reduce((s, t) => s + t.pnl, 0);
-    const totalLossBuy = losses.reduce((s, t) => s + t.buyAmt, 0);
-    const avgLoss = totalLossBuy !== 0 ? (totalLossPnl / totalLossBuy) * 100 : 0;
-
-    // --------------------------------------------------------
-    //  EXCEL-STYLE WEIGHTED AVG HOLDING DAYS
-
-    const totalHoldWin = wins.reduce((s, t) => s + (t.days * t.buyAmt), 0);
-    const totalBuyWin = wins.reduce((s, t) => s + t.buyAmt, 0);
-    const avgHoldWin = totalBuyWin !== 0 ? totalHoldWin / totalBuyWin : 0;
-
-    const totalHoldLoss = losses.reduce((s, t) => s + (t.days * t.buyAmt), 0);
-    const totalBuyLoss = losses.reduce((s, t) => s + t.buyAmt, 0);
-    const avgHoldLoss = totalBuyLoss !== 0 ? totalHoldLoss / totalBuyLoss : 0;
-
-    // -----------------------------------------
-    // OTHER STANDARD STATS
-    // -----------------------------------------
-
-    const winRate = closed.length ? (wins.length / closed.length) * 100 : 0;
-
-    const avgPnLWin = wins.length ? wins.reduce((s, t) => s + t.pnl, 0) / wins.length : 0;
-    const avgPnLLoss = losses.length ? Math.abs(losses.reduce((s, t) => s + t.pnl, 0) / losses.length) : 0;
-
-    const rr = avgPnLLoss !== 0 ? avgPnLWin / avgPnLLoss : 0;
-
-    const totalPnl = closed.reduce((s, t) => s + t.pnl, 0);
-
-    return {
-        totalPnl,
-        avgGain,
-        avgLoss,
-        winRate,
-        rr,
-        avgHoldWin,
-        avgHoldLoss,
-        closed,
-        wins,
-        losses
-    };
 }
 function useViewportBelow(maxWidth) {
     const getMatch = () =>
@@ -3208,24 +3170,6 @@ function Donut({ win, loss, T }) {
         </div>
     );
 }
-function BarChart({ trades, T }) {
-    const byTicker = {};
-    trades.forEach(t => { const ct = calcTrade(t); byTicker[t.ticker] = (byTicker[t.ticker] || 0) + ct.pnl; });
-    const sorted = Object.entries(byTicker).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 8);
-    const maxAbs = Math.max(...sorted.map(([, v]) => Math.abs(v)));
-    return (
-        <div className="bar-chart">
-            {sorted.map(([ticker, pnl]) => (
-                <div className="bar-row" key={ticker}>
-                    <div className="bar-label">{ticker}</div>
-                    <div className="bar-track"><div className="bar-fill" style={{ width: `${(Math.abs(pnl) / maxAbs) * 100}%`, background: pnl >= 0 ? T.green : T.red }}><span className="bar-fill-val">{pnl >= 0 ? "+" : ""}{Math.round(pnl).toLocaleString()}</span></div></div>
-                </div>
-            ))}
-        </div>
-    );
-}
-
-
 //  CSV IMPORT MODAL 
 function CSVImportModal({ onClose, onImport, T }) {
     const [step, setStep] = useState("upload");
@@ -3788,46 +3732,6 @@ const journalApi = {
     },
 };
 
-// Groups closed trades by setup and by mistake. Pure function (no React).
-function jnlAggregate(closed, journal) {
-    const entries = journal.entries || {};
-    const tagName = new Map((journal.tags || []).map(t => [t.id, t.name]));
-    const setups = new Map(), mistakes = new Map();
-    let tagged = 0;
-    const withM = { n: 0, net: 0 }, clean = { n: 0, net: 0 };
-    const bump = (map, key, name, t, r) => {
-        const g = map.get(key) || { key, name, n: 0, wins: 0, net: 0, gp: 0, gl: 0, rSum: 0, rN: 0 };
-        g.n += 1; g.net += t.pnl;
-        if (t.pnl > 0) { g.wins += 1; g.gp += t.pnl; } else { g.gl += t.pnl; }
-        if (r != null) { g.rSum += r; g.rN += 1; }
-        map.set(key, g);
-    };
-    closed.forEach(t => {
-        const e = entries[t.id];
-        const stop = e ? Number(e.planned_stop) : 0;
-        const qty = Number(t.sell_qty || t.buy_qty) || 0;
-        const risk = stop > 0 && stop < t.buy_price && qty ? (t.buy_price - stop) * qty : null;
-        const r = risk ? t.pnl / risk : null;
-        const sid = e && e.setup_id;
-        if (sid) tagged += 1;
-        bump(setups, sid ? String(sid) : "none", sid ? (tagName.get(sid) || "Removed setup") : "Untagged", t, r);
-        const mids = (e && e.mistake_ids) || [];
-        mids.forEach(id => bump(mistakes, String(id), tagName.get(id) || "Removed tag", t, r));
-        const reviewed = e && (e.exit_reason || e.execution_rating || e.review_notes || mids.length);
-        if (mids.length) { withM.n += 1; withM.net += t.pnl; }
-        else if (reviewed) { clean.n += 1; clean.net += t.pnl; }
-    });
-    const fin = (g) => ({
-        ...g,
-        winRate: g.n ? (g.wins / g.n) * 100 : 0,
-        exp: g.n ? g.net / g.n : 0,
-        avgR: g.rN ? g.rSum / g.rN : null,
-    });
-    const setupRows = [...setups.values()].map(fin).sort((a, b) => ((a.key === "none") - (b.key === "none")) || (b.net - a.net));
-    const mistakeRows = [...mistakes.values()].map(fin).sort((a, b) => a.net - b.net);
-    return { setupRows, mistakeRows, tagged, total: closed.length, withM, clean };
-}
-
 function JnlDots({ value, onChange, T, color }) {
     return (
         <div style={{ display: "flex", gap: 6 }}>
@@ -3980,78 +3884,9 @@ function TradeContextFields({ T, journal, tab, form, ctx, setCtx, inputStyle, la
 }
 
 // Analytics: which setups pay, and what mistakes cost.
-function AnSetupMistakes({ T, closed, journal, twoCol }) {
-    const agg = useMemo(() => (journal && journal.ready ? jnlAggregate(closed, journal) : null), [closed, journal && journal.entries, journal && journal.tags]);
-    if (!agg) return null;
-    const colsS = "1.6fr .6fr .7fr 1fr 1fr .7fr";
-    const colsM = "1.6fr .6fr 1fr 1fr";
-    const th = { fontSize: 11, fontWeight: 600, letterSpacing: ".1em", textTransform: "uppercase", color: T.muted };
-    const num = { textAlign: "right", fontFamily: AN_MONO, fontSize: 12, color: T.subtext };
-    const tone = (v) => (v >= 0 ? T.pos : T.neg);
-    const hasSetups = agg.tagged > 0;
-    const hasMistakes = agg.mistakeRows.length > 0;
-    const diff = agg.withM.n && agg.clean.n ? (agg.withM.net / agg.withM.n) - (agg.clean.net / agg.clean.n) : null;
-    return (
-        <div style={twoCol}>
-            <AnPanel T={T} title="Setup performance" subtitle={`${agg.tagged} of ${agg.total} closed trades have a setup. Tag the rest when you edit a trade.`}>
-                {!hasSetups ? (
-                    <div style={{ padding: "22px 0", textAlign: "center", color: T.muted, fontSize: 13 }}>Choose a setup when you record or edit a trade to see which ones make money.</div>
-                ) : (
-                    <div style={{ overflowX: "auto" }}>
-                        <div style={{ minWidth: 470 }}>
-                            <div style={{ display: "grid", gridTemplateColumns: colsS, gap: 10, paddingBottom: 8, borderBottom: `1px solid ${T.border}` }}>
-                                <div style={th}>Setup</div><div style={{ ...th, textAlign: "right" }}>Trades</div><div style={{ ...th, textAlign: "right" }}>Win</div>
-                                <div style={{ ...th, textAlign: "right" }}>Net P&amp;L</div><div style={{ ...th, textAlign: "right" }}>Per trade</div><div style={{ ...th, textAlign: "right" }}>Avg R</div>
-                            </div>
-                            {agg.setupRows.map(g => (
-                                <div key={g.key} style={{ display: "grid", gridTemplateColumns: colsS, gap: 10, alignItems: "center", padding: "11px 0", borderBottom: `1px solid ${T.borderSubtle}` }}>
-                                    <div style={{ fontSize: 12, fontWeight: 600, color: g.key === "none" ? T.muted : T.text, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{g.name}</div>
-                                    <div style={num}>{g.n}</div>
-                                    <div style={num}>{g.winRate.toFixed(0)}%</div>
-                                    <div style={{ ...num, fontWeight: 600, color: tone(g.net) }}>{anCompact(g.net, true)}</div>
-                                    <div style={{ ...num, color: tone(g.exp) }}>{anCompact(g.exp, true)}</div>
-                                    <div style={num}>{g.avgR != null ? `${g.avgR >= 0 ? "+" : ""}${g.avgR.toFixed(2)}R` : "--"}</div>
-                                </div>
-                            ))}
-                        </div>
-                    </div>
-                )}
-            </AnPanel>
-            <AnPanel T={T} title="What mistakes cost" subtitle="Net result and total losses on trades carrying each mistake tag.">
-                {!hasMistakes ? (
-                    <div style={{ padding: "22px 0", textAlign: "center", color: T.muted, fontSize: 13 }}>Tag mistakes in the review step when you close a trade to see their cost.</div>
-                ) : (<>
-                    <div style={{ overflowX: "auto" }}>
-                        <div style={{ minWidth: 360 }}>
-                            <div style={{ display: "grid", gridTemplateColumns: colsM, gap: 10, paddingBottom: 8, borderBottom: `1px solid ${T.border}` }}>
-                                <div style={th}>Mistake</div><div style={{ ...th, textAlign: "right" }}>Trades</div>
-                                <div style={{ ...th, textAlign: "right" }}>Net P&amp;L</div><div style={{ ...th, textAlign: "right" }}>Losses</div>
-                            </div>
-                            {agg.mistakeRows.map(g => (
-                                <div key={g.key} style={{ display: "grid", gridTemplateColumns: colsM, gap: 10, alignItems: "center", padding: "11px 0", borderBottom: `1px solid ${T.borderSubtle}` }}>
-                                    <div style={{ fontSize: 12, fontWeight: 600, color: T.text, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{g.name}</div>
-                                    <div style={num}>{g.n}</div>
-                                    <div style={{ ...num, fontWeight: 600, color: tone(g.net) }}>{anCompact(g.net, true)}</div>
-                                    <div style={{ ...num, color: T.neg }}>{g.gl < 0 ? anCompact(g.gl) : "--"}</div>
-                                </div>
-                            ))}
-                        </div>
-                    </div>
-                    {diff != null && (
-                        <div style={{ marginTop: 12, fontSize: 12, color: T.subtext, lineHeight: 1.6 }}>
-                            Reviewed trades with a mistake average <b style={{ fontFamily: AN_MONO, color: tone(agg.withM.net / agg.withM.n) }}>{anCompact(agg.withM.net / agg.withM.n, true)}</b> per
-                            trade, against <b style={{ fontFamily: AN_MONO, color: tone(agg.clean.net / agg.clean.n) }}>{anCompact(agg.clean.net / agg.clean.n, true)}</b> without one.
-                        </div>
-                    )}
-                </>)}
-            </AnPanel>
-        </div>
-    );
-}
-
 //  TRADE MODAL 
 function TradeModal({ trade, journal, onClose, onSave, T }) {
-    const [form, setForm] = useState(trade || { ticker: "", entry_date: "", buy_qty: "", buy_price: "", exit_date: "", sell_qty: "", sell_price: "" });
+    const [form, setForm] = useState(() => trade ? Object.fromEntries(Object.entries(trade).map(([k, v]) => [k, v ?? ""])) : { ticker: "", entry_date: "", buy_qty: "", buy_price: "", exit_date: "", sell_qty: "", sell_price: "" });
     const [autofilling, setAutofilling] = useState(null); // "buy" | "sell" | null
     const [sellQtyErr, setSellQtyErr] = useState("");
     const [ctx, setCtx] = useState(() => ({ ...JNL_EMPTY_CTX, ...((journal && journal.entryCtx) || {}) }));
@@ -4158,7 +3993,7 @@ function TradeModal({ trade, journal, onClose, onSave, T }) {
         if (price) {
             setForm(f => ({ ...f, [leg === "buy" ? "buy_price" : "sell_price"]: String(price) }));
         } else {
-            alert(``);
+            alert(`No closing price found for ${ticker} on ${date}. The market may have been closed.`);
         }
         setAutofilling(null);
     };
@@ -4295,13 +4130,13 @@ function TradeModal({ trade, journal, onClose, onSave, T }) {
                             </div>
                             <div>
                                 <label style={{ ...labelStyle, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                                    <span>Buy Price ()</span>
+                                    <span>Buy Price ({RUPEE})</span>
                                     {form.ticker && form.entry_date && (
                                         <button type="button" onClick={() => autofillPrice("buy")} disabled={autofilling === "buy"} style={{
                                             fontSize: 11, padding: "1px 7px", borderRadius: 6,
                                             border: `1px solid ${buyBorder}`, background: buyGlow,
                                             color: buyColor, cursor: "pointer", fontFamily: "inherit", fontWeight: 600,
-                                        }}>{autofilling === "buy" ? "" : ""}</button>
+                                        }}>{autofilling === "buy" ? "Loading" : "Use close"}</button>
                                     )}
                                 </label>
                                 <input type="number" step="0.01" value={form.buy_price} onChange={set("buy_price")} placeholder="450.00" style={inputStyle} />
@@ -4331,13 +4166,13 @@ function TradeModal({ trade, journal, onClose, onSave, T }) {
                             </div>
                             <div>
                                 <label style={{ ...labelStyle, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                                    <span>Sell Price ()</span>
+                                    <span>Sell Price ({RUPEE})</span>
                                     {form.ticker && form.exit_date && (
                                         <button type="button" onClick={() => autofillPrice("sell")} disabled={autofilling === "sell"} style={{
                                             fontSize: 11, padding: "1px 7px", borderRadius: 6,
                                             border: `1px solid ${sellBorder}`, background: sellGlow,
                                             color: sellColor, cursor: "pointer", fontFamily: "inherit", fontWeight: 600,
-                                        }}>{autofilling === "sell" ? "" : " "}</button>
+                                        }}>{autofilling === "sell" ? "Loading" : "Use close"}</button>
                                     )}
                                 </label>
                                 <input type="number" step="0.01" value={form.sell_price} onChange={set("sell_price")} placeholder="500.00" style={inputStyle} />
@@ -4423,87 +4258,6 @@ function TradeModal({ trade, journal, onClose, onSave, T }) {
 }
 
 //  PAGES 
-// Mini decorative sparkline used inside the dark mobile hero cards (no hover/tooltip, just a light trend line).
-function HeroCardSpark({ tone }) {
-    const color = tone === "negative" ? "#f87171" : "#34d399";
-    // Fixed, gentle upward/downward path — purely decorative texture for the card, not a data plot.
-    const d = tone === "negative"
-        ? "M2 18 C 22 26, 40 22, 58 34 S 92 30, 116 44 S 150 40, 172 52"
-        : "M2 52 C 22 44, 40 48, 58 34 S 92 38, 116 22 S 150 26, 172 10";
-    return (
-        <svg className="journal-hero-carousel-spark" viewBox="0 0 176 64" preserveAspectRatio="none" fill="none">
-            <defs>
-                <linearGradient id={`hcSpark-${tone}`} x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor={color} stopOpacity="0.35" />
-                    <stop offset="100%" stopColor={color} stopOpacity="0" />
-                </linearGradient>
-            </defs>
-            <path d={`${d} L 176 64 L 2 64 Z`} fill={`url(#hcSpark-${tone})`} />
-            <path d={d} stroke={color} strokeWidth="2" strokeLinecap="round" fill="none" opacity="0.9" />
-        </svg>
-    );
-}
-
-// Swipeable, one-card-at-a-time dark carousel shown only on mobile in place of the chip grid + aside box.
-function HeroMobileCarousel({ cards, T }) {
-    const trackRef = useRef(null);
-    const [active, setActive] = useState(0);
-
-    if (!cards.length) return null;
-
-    const cardStep = (el) => {
-        const card = el && el.firstElementChild;
-        if (!card) return el ? el.clientWidth : 0;
-        const gap = parseFloat(window.getComputedStyle(el).columnGap) || 0;
-        return card.offsetWidth + gap;
-    };
-
-    const handleScroll = () => {
-        const el = trackRef.current;
-        const step = cardStep(el);
-        if (!el || !step) return;
-        const idx = Math.round(el.scrollLeft / step);
-        setActive(Math.max(0, Math.min(cards.length - 1, idx)));
-    };
-
-    const goTo = (i) => {
-        const el = trackRef.current;
-        if (!el) return;
-        el.scrollTo({ left: i * cardStep(el), behavior: "smooth" });
-    };
-
-    return (
-        <div className="journal-hero-carousel-mobile">
-            <div className="journal-hero-carousel-track" ref={trackRef} onScroll={handleScroll}>
-                {cards.map((c, i) => (
-                    <div key={i} className="journal-hero-carousel-card">
-                        <div className="journal-hero-carousel-label">{c.label}</div>
-                        <div className="journal-hero-carousel-value" style={{ color: c.tone === "negative" ? "#f87171" : c.tone === "positive" ? "#4ade80" : "#e2e8f0" }}>
-                            {c.value}
-                        </div>
-                        {c.sub ? <div className="journal-hero-carousel-sub">{c.sub}</div> : null}
-                        {c.spark !== false && <HeroCardSpark tone={c.tone === "negative" ? "negative" : "positive"} />}
-                    </div>
-                ))}
-            </div>
-            {cards.length > 1 && (
-                <div className="journal-hero-carousel-dots">
-                    {cards.map((_, i) => (
-                        <span
-                            key={i}
-                            className={`journal-hero-carousel-dot${i === active ? " active" : ""}`}
-                            onClick={() => goTo(i)}
-                        />
-                    ))}
-                </div>
-            )}
-        </div>
-    );
-}
-
-// Journal page header — shared by every Journal tab (and FuturesJournal via its Hero prop).
-// Same props as before. The "aside" becomes a featured KPI tile; on phones the KPI row
-// becomes a swipeable strip (using `mobileMetrics` when a page provides it).
 // Shown for a moment while a page's code downloads (first visit to that page only).
 function PageLoading({ T }) {
     return (
@@ -4518,52 +4272,11 @@ function PageLoading({ T }) {
     );
 }
 
-function JournalHero({ T, kicker, title, subtitle, metrics = [], mobileMetrics = null, actions = null, asideTitle = "", asideValue = "", asideBody = "", asideTone = "neutral", asideFirst = false }) {
-    const toneColor = (tone) => tone === "positive" ? T.pos : tone === "negative" ? T.neg : T.text;
-    const eyebrow = (() => {
-        const k = String(kicker || "").trim();
-        if (!k) return "Journal";
-        return k.replace(/^journals?\s*\/\s*/i, "Journal · ").replace(/\s*\/\s*/g, " · ");
-    })();
-    const hasAside = !!(asideTitle || asideValue);
-    const aside = hasAside ? { label: asideTitle, value: asideValue, sub: asideBody, tone: asideTone, featured: true } : null;
-    const withAside = (list) => (aside ? (asideFirst ? [aside, ...list] : [...list, aside]) : list);
-    const desk = withAside(metrics);
-    const mob = withAside(mobileMetrics || metrics);
-    const sameOnMobile = !mobileMetrics;
-    const tile = (m, i) => (
-        <div key={`${m.label}-${i}`} className={`jh-kpi${m.featured ? " featured" : ""}`}
-            style={m.featured ? { "--jh-tone": m.tone === "negative" ? T.neg : m.tone === "positive" ? T.pos : T.accent } : undefined}>
-            <span className="jh-kpi-l">{m.label}</span>
-            <span className="jh-kpi-v" style={{ color: toneColor(m.tone) }}>{m.value || "—"}</span>
-            {m.sub ? <span className="jh-kpi-s">{m.sub}</span> : null}
-        </div>
-    );
-    return (
-        <header className="jh">
-            <div className="jh-top">
-                <div className="jh-copy">
-                    <div className="jh-eyebrow">{eyebrow}</div>
-                    <h1 className="jh-title">{title}</h1>
-                    {subtitle ? <p className="jh-sub">{subtitle}</p> : null}
-                </div>
-                {actions ? <div className="jh-actions journal-action-row">{actions}</div> : null}
-            </div>
-            {desk.length > 0 && (
-                <div className={`jh-kpis${sameOnMobile ? "" : " jh-desk"}`} style={{ "--jh-n": Math.min(desk.length, 5) }}>
-                    {desk.map(tile)}
-                </div>
-            )}
-            {!sameOnMobile && mob.length > 0 && <div className="jh-kpis jh-mob">{mob.map(tile)}</div>}
-        </header>
-    );
-}
-
 const JT_PAGES = [
     { name: "Dashboard", lead: "How am I doing overall, and what do I hold right now?", points: [
-        "Combined P&L, win rate, reward/risk and average holding days sit at the top.",
-        "Charts show cumulative P&L, the win/loss split and P&L by ticker.",
-        "The holdings table uses end-of-day prices. Press Refresh to update, click a column header to sort, and click a row to see its lots.",
+        "Total P&L adds cash and futures, realised and open, next to your equity curve.",
+        "Open holdings use end-of-day prices. Click a column header to sort, and click a row to see its lots.",
+        "Needs attention lists stops hit, targets reached, trades without a stop and trades you have not reviewed.",
     ] },
     { name: "Portfolio Health", lead: "Is what I hold in good shape?", points: [
         "A 0–100 score built from diversification, trend, industry tailwind and quality.",
@@ -4571,28 +4284,32 @@ const JT_PAGES = [
         "Sector weights, P/E, ROE, ROCE, debt, yield and beta are compared with the Nifty 500.",
     ] },
     { name: "Trade Journal", lead: "What exactly did I buy and sell?", points: [
-        "Add Trade logs a buy. Edit an open trade to record the sell.",
-        "Search by ticker and filter by All, Open, Closed, Win or Loss.",
+        "Add trade logs a buy. Edit an open trade to record the sell.",
+        "Filter by status, financial year and setup, or switch to By stock. Click a trade to see its plan and review.",
         "Import CSV brings in your history. Export CSV downloads the trades in the current view.",
     ] },
+    { name: "Futures Journal", lead: "How are my futures trades doing?", points: [
+        "Log long and short stock and index futures with lots and expiry.",
+        "Open contracts are marked to the latest NSE F&O closing price.",
+    ] },
     { name: "Analytics", lead: "Where do my results come from?", points: [
-        "Best trade, worst trade and profit factor show the extremes and the overall balance.",
-        "Monthly P&L bars are green for profit and red for loss.",
+        "Pick all time, the last 12 months or one financial year. Every figure on the page follows.",
+        "See results by month, by day, by holding period, by setup and by mistake.",
         "Analytics only count closed trades, so record your exits first.",
     ] },
     { name: "Capital Gains", lead: "How much have I realised in each financial year?", points: [
-        "Gains are grouped by sell date into April to March financial years.",
-        "Short-term (held 365 days or fewer) and long-term (held longer) sit side by side.",
-        "These are gross realised gains. Charges and tax are not applied, so check them against your broker statement.",
+        "Gains are grouped by sell date into April to March financial years, and into the five Schedule CG periods.",
+        "Short term (365 days or fewer), long term and same-day trades are kept apart.",
+        "The tax figure is an estimate. Check it against your broker statement.",
     ] },
     { name: "Funds & XIRR", lead: "What is my true annualised return?", points: [
         "Log deposits, withdrawals and charges & taxes, tagged by broker.",
-        "XIRR is shown for all time, the last 3 years and the last 5 years.",
+        "XIRR is shown for all time and for the last 1, 3 and 5 years.",
         "Use the template and Import CSV to load many entries at once.",
     ] },
     { name: "Dividends", lead: "How much income have I received?", points: [
         "Log each dividend credit. The financial year is filled in for you.",
-        "Click a bar in the yearly chart, or a year chip, to filter the table.",
+        "Click a year in the chart to filter the table.",
         "Use the template and Import CSV for bulk entry.",
     ] },
 ];
@@ -4609,11 +4326,11 @@ const JT_GLOSSARY = [
 ];
 
 const JT_FAQ = [
-    ["Why does Live posture say Pending?", "Holdings prices load when you press Refresh in the holdings section on the Dashboard. Once they load, Live posture, Portfolio Value and unrealised P&L fill in."],
-    ["Why is my XIRR blank?", "XIRR needs at least one deposit in Funds & XIRR and some trades. For the most accurate figure, refresh holdings on the Dashboard first so open positions use current prices."],
+    ["Why does a holding say Not priced?", "There is no end-of-day price for it yet. It is counted at cost until one arrives. Press Refresh prices on the Dashboard to check again."],
+    ["Why is my XIRR blank?", "XIRR needs at least one deposit in Funds & XIRR and some trades. Open positions are valued at the latest end-of-day prices."],
     ["Are the prices real-time?", "No. Holdings use end-of-day closing prices, so they update once the day's market data is in."],
     ["Why is a trade missing from Capital Gains or Analytics?", "Only closed trades count. Open the trade, switch to the Sell tab and record the exit. Capital Gains places it in the financial year of the sell date."],
-    ["Is Capital Gains my tax calculation?", "No. It shows gross realised gains split into short-term and long-term. Brokerage, STT, exemptions and loss set-off are not applied. Confirm figures with your broker's tax P&L statement or a tax professional."],
+    ["Is Capital Gains my tax calculation?", "No. It is an estimate for planning. It applies loss set-off within the year, the yearly long-term exemption and 4% cess, but not brokerage, surcharge, 2018 grandfathering or losses brought forward. Confirm figures with your broker's tax P&L statement or a tax professional."],
     ["Can I sell only part of a position?", "Yes. Enter a sell quantity smaller than the quantity held and the trade splits into a closed row and an open row for the remainder."],
 ];
 
@@ -4626,7 +4343,7 @@ function jtGo(id) {
 
 const JT_NAV = [
     ["jt-start", "Quick start"],
-    ["jt-pages", "The six pages"],
+    ["jt-pages", "The pages"],
     ["jt-trades", "Recording trades"],
     ["jt-metrics", "Reading your numbers"],
     ["jt-faq", "Questions"],
@@ -4726,7 +4443,7 @@ function JournalTutorial({ T, onLogin }) {
                     </section>
 
                     <section className="jt-sec" id="jt-pages">
-                        <h3 className="jt-sec-h">The six pages</h3>
+                        <h3 className="jt-sec-h">The pages</h3>
                         <p className="jt-sec-sub">Each page answers one question about your trading. Use the Journal menu to move between them.</p>
                         <div className="jt-pages">
                             {JT_PAGES.map(p => (
@@ -4989,1296 +4706,9 @@ function StatCardHead({ T, icon, label, tone = "neutral" }) {
     );
 }
 
-// Sum a `portfolio` table row set straight into the totals the Live Posture
-// card needs. cur_value / cur_price are pre-joined server-side (see Portfolio's
-// fetchPortfolio), so this is pure arithmetic  no per-ticker matching against
-// trades required.
-function summarizePortfolioRows(rows) {
-    if (!Array.isArray(rows) || rows.length === 0) return null;
-    let totalValue = 0, unrealizedPnl = 0, quotedCount = 0;
-    rows.forEach(p => {
-        const curPrice = p.cur_price != null ? Number(p.cur_price) : null;
-        const buyPrice = Number(p.buy_price);
-        const shares = Number(p.shares);
-        const curVal = p.cur_value != null ? Number(p.cur_value) : (curPrice != null ? curPrice * shares : null);
-        if (curVal == null) return;
-        totalValue += curVal;
-        unrealizedPnl += curVal - buyPrice * shares;
-        if (curPrice != null) quotedCount++;
-    });
-    return { totalValue, unrealizedPnl, quotedCount, tickerCount: rows.length };
-}
-
-function Dashboard({ trades, tradeRows, stats: providedStats, isDemo, T, session }) {
-    const { quotes, setQuotes } = useContext(QuoteContext);
-    const uid = session?.user?.id || null;
-
-    // Live Posture / Portfolio Value card: source directly from the `portfolio`
-    // table instead of waiting on QuoteContext to be hydrated by a visit to the
-    // Holdings tab. Two steps  instant paint from the same per-user cache
-    // Holdings writes, then a background fetch straight against the table so the
-    // numbers are current even on a cold session.
-    const [portfolioTotals, setPortfolioTotals] = useState(null);
-
-    // Load cached quotes from localStorage on mount so other consumers of
-    // QuoteContext (e.g. the Funds/XIRR tab) keep working without their own fetch.
-    useEffect(() => {
-        if (!uid) return;
-        if (Object.keys(quotes).length === 0) {
-            try {
-                const cached = localStorage.getItem(`tv_portfolio_quotes_${uid}`);
-                if (cached) setQuotes(JSON.parse(cached));
-            } catch (e) { /* ignore */ }
-        }
-    }, [uid]);
-
-    // Instant paint: reuse the full-row cache Holdings already writes on every
-    // fetch, so a fresh page load shows real numbers immediately instead of "Pending".
-    useEffect(() => {
-        if (!uid) { setPortfolioTotals(null); return; }
-        try {
-            const cached = localStorage.getItem(`tv_portfolio_table_${uid}`);
-            if (cached) {
-                const summary = summarizePortfolioRows(JSON.parse(cached));
-                if (summary) setPortfolioTotals(summary);
-            }
-        } catch (e) { /* ignore */ }
-    }, [uid]);
-
-    // Background refresh: query the `portfolio` table directly (same query
-    // Holdings runs) rather than waiting for the Holdings tab to be opened.
-    useEffect(() => {
-        if (!uid || !session?.access_token || isDemo) return;
-        let cancelled = false;
-        (async () => {
-            try {
-                const url = `${SUPABASE_URL}/rest/v1/portfolio?select=symbol,stock_name,cur_price,cur_value,buy_price,shares&user_id=eq.${uid}`;
-                const r = await fetch(url, {
-                    headers: supabase._h(session.access_token),
-                    signal: AbortSignal.timeout(8000),
-                });
-                if (!r.ok) throw new Error(`HTTP ${r.status}`);
-                const data = await r.json();
-                if (cancelled || !Array.isArray(data)) return;
-                const summary = summarizePortfolioRows(data);
-                if (summary) setPortfolioTotals(summary);
-
-                // Keep QuoteContext + its cache in sync for other tabs that key off it.
-                const quoteMap = {};
-                data.forEach(p => {
-                    if (p.symbol) quoteMap[p.symbol] = { currentPrice: Number(p.cur_price), name: p.stock_name };
-                });
-                setQuotes(prev => ({ ...prev, ...quoteMap }));
-                try { localStorage.setItem(`tv_portfolio_quotes_${uid}`, JSON.stringify(quoteMap)); } catch { /* ignore */ }
-            } catch (e) { /* ignore  falls back to the cached/trade-matched values below */ }
-        })();
-        return () => { cancelled = true; };
-    }, [uid, isDemo, session?.access_token]);
-
-    // Read cached unrealized P&L saved by the holdings section (fallback when quotes not loaded)
-    const cachedUnrealizedDash = (() => {
-        if (!uid) return null;
-        try {
-            const s = localStorage.getItem(`tv_portfolio_unrealized_${uid}`);
-            return s ? JSON.parse(s)?.value ?? null : null;
-        } catch { return null; }
-    })();
-
-    const stats = providedStats || calcStatsFromRows(tradeRows || buildTradeRows(trades));
-
-    // Futures journal data (fut_trades + fut_bhav_copy): feeds the combined hero card,
-    // the futures dashboard section and the futures portfolio at the bottom.
-    // Fallback cumulative series: closed trades grouped by exit date, in date order
-    // (the old fallback summed trades in database order, which gave a wrong-looking line).
-    const clientCumSeries = useMemo(() => {
-        const byDate = {};
-        stats.closed.forEach(t => { if (t.exit_date) byDate[t.exit_date] = (byDate[t.exit_date] || 0) + t.pnl; });
-        let run = 0;
-        return Object.keys(byDate).sort().map(d => { run += byDate[d]; return { date: d, value: run }; });
-    }, [stats.closed]);
-    const [dashTab, setDashTabState] = useState(() => {
-        try { return localStorage.getItem("tv_dash_tab") === "futures" ? "futures" : "cash"; } catch { return "cash"; }
-    });
-    const setDashTab = (t) => { setDashTabState(t); try { localStorage.setItem("tv_dash_tab", t); } catch { /* ignore */ } };
-    const fut = useFutData({ session, isDemo, getToken: async () => (await supabase.getValidToken()) || session?.access_token });
-
-    // Cumulative P&L chart: pull the pre-aggregated running total straight from the
-    // cumulative_pnl table (one row per trade_date, unique per user_id) instead of
-    // re-summing stats.closed on the client. Falls back to the client-side calc
-    // (via Sparkline's `data` prop) for demo mode or until this loads.
-    const [cumSeries, setCumSeries] = useState(null);
-    useEffect(() => {
-        if (!uid || isDemo) { setCumSeries(null); return; }
-        let cancelled = false;
-        (async () => {
-            try {
-                const token = (await supabase.getValidToken()) || session?.access_token;
-                // Running total is rebuilt here from daily_pnl so the line always ends exactly at
-                // SUM(daily_pnl) (= the Net P&L card), even if the stored running column drifts.
-                const r = await fetch(
-                    `${SUPABASE_URL}/rest/v1/cumulative_pnl?select=trade_date,daily_pnl&user_id=eq.${uid}&order=trade_date.asc`,
-                    { headers: supabase._h(token) }
-                );
-                const rows = await r.json();
-                if (!cancelled && Array.isArray(rows)) {
-                    let run = 0;
-                    setCumSeries(rows.map(row => { run += Number(row.daily_pnl) || 0; return { date: row.trade_date, value: run }; }));
-                }
-            } catch (e) { /* ignore — Sparkline falls back to client-side calc */ }
-        })();
-        return () => { cancelled = true; };
-    }, [uid, isDemo]);
-
-    // Only count open positions (not fully closed trades)
-    const openTrades = trades.filter(t => !t.exit_date);
-
-    // Live Posture numbers now come straight from the `portfolio` table summary
-    // (see the fetch effects above) instead of matching quotes against trades.
-    const hasLiveData = portfolioTotals !== null && portfolioTotals.tickerCount > 0;
-    const totalPortfolioValue = hasLiveData ? portfolioTotals.totalValue : null;
-    const quotedCount = portfolioTotals?.quotedCount ?? 0;
-    const tickerCount = portfolioTotals?.tickerCount ?? 0;
-    const computedUnrealized = hasLiveData ? portfolioTotals.unrealizedPnl : null;
-
-    // Use computed (from the portfolio table) if available, else use value saved by the holdings section
-    const unrealizedPnl = computedUnrealized !== null ? computedUnrealized : cachedUnrealizedDash;
-
-    const combinedPnl = unrealizedPnl !== null
-        ? stats.totalPnl + unrealizedPnl
-        : stats.totalPnl;
-
-    const fmtPnl = (v) => (v >= 0 ? "+" : "\u2212") + "\u20B9" + Math.abs(v).toLocaleString("en-IN", { maximumFractionDigits: 0 });
-    const rs = (v) => "\u20B9" + Math.abs(v).toLocaleString("en-IN", { maximumFractionDigits: 0 });
-    const pnls = stats.closed.map(t => Number(t.pnl) || 0);
-    const grossWin = pnls.filter(v => v > 0).reduce((a, b) => a + b, 0);
-    const grossLoss = Math.abs(pnls.filter(v => v < 0).reduce((a, b) => a + b, 0));
-    const profitFactor = grossLoss > 0 ? grossWin / grossLoss : null;
-    const expectancy = pnls.length ? stats.totalPnl / pnls.length : 0;
-    const bestTrade = pnls.length ? Math.max(...pnls) : 0;
-    const worstTrade = pnls.length ? Math.min(...pnls) : 0;
-    const maxDrawdown = (() => {
-        const vals = (cumSeries && cumSeries.length >= 2 ? cumSeries : clientCumSeries).map(p => p.value);
-        let peak = -Infinity, dd = 0;
-        vals.forEach(v => { peak = Math.max(peak, v); dd = Math.max(dd, peak - v); });
-        return dd;
-    })();
-    // Hero card = cash + futures combined. Everything below the hero up to the cash
-    // portfolio stays cash-only; futures has its own section after the cash portfolio.
-    const futS = fut.summary;
-    const heroCombinedPnl = combinedPnl + futS.combined;
-    const heroRealized = stats.totalPnl + futS.realized;
-    const heroUnrealized = (unrealizedPnl !== null || futS.hasPrices) ? (unrealizedPnl || 0) + futS.unreal : null;
-    const heroWins = stats.wins.length + futS.wins;
-    const heroLosses = stats.losses.length + futS.losses;
-    const heroClosed = heroWins + heroLosses;
-    const heroWinRate = heroClosed ? (heroWins / heroClosed) * 100 : 0;
-    const heroOpen = openTrades.length + futS.openCount;
-    const heroLiveValue = (totalPortfolioValue !== null || futS.hasPrices) ? (totalPortfolioValue || 0) + (futS.hasPrices ? futS.notional : 0) : null;
-    const dashboardHeroMetrics = [
-        { label: "Combined P&L", value: fmtPnl(heroCombinedPnl), tone: heroCombinedPnl >= 0 ? "positive" : "negative", sub: `${heroClosed} closed trades (cash + futures)` },
-        { label: "Win rate", value: `${heroWinRate.toFixed(2)}%`, sub: `${heroWins} wins / ${heroLosses} losses` },
-        { label: "Open exposure", value: `${heroOpen}`, sub: `${openTrades.length} cash \u00b7 ${futS.openCount} futures` },
-    ];
-    // Mobile carousel gets two extra breakdown cards (Realized / Unrealized) that desktop doesn't show as chips.
-    const dashboardMobileMetrics = [
-        dashboardHeroMetrics[0],
-        { label: "Realized P&L", value: fmtPnl(heroRealized), tone: heroRealized >= 0 ? "positive" : "negative", sub: `${heroClosed} closed` },
-        { label: "Unrealized P&L", value: heroUnrealized !== null ? fmtPnl(heroUnrealized) : "", tone: heroUnrealized === null ? "neutral" : heroUnrealized >= 0 ? "positive" : "negative", sub: heroUnrealized !== null ? `${heroOpen} open` : "Refresh holdings section to load" },
-        dashboardHeroMetrics[1],
-        dashboardHeroMetrics[2],
-    ];
-
-    return (
-        <div className="jd-scope">
-            <JournalHero
-                T={T}
-                kicker=""
-                title="My Trading Edge"
-                subtitle="Realised and open performance across cash and futures."
-                metrics={dashboardHeroMetrics}
-                mobileMetrics={dashboardMobileMetrics}
-                asideFirst
-                asideTitle="Live portfolio value"
-                asideValue={heroLiveValue !== null ? "\u20B9" + inr(heroLiveValue) : "Pending"}
-                asideTone={heroCombinedPnl >= 0 ? "positive" : "negative"}
-                asideBody={heroLiveValue !== null
-                    ? `Cash holdings \u20B9${totalPortfolioValue !== null ? inr(totalPortfolioValue) : "pending"}, futures notional ${futS.hasPrices ? "\u20B9" + inr(futS.notional) : "not priced"}.`
-                    : "Refresh the holdings section below to hydrate live prices and unrealized performance."}
-            />
-            {isDemo && <div className="demo-banner" style={{ display: "inline-flex", margin: "0 0 14px" }}> Demo Mode  Sign up to save your real trades.</div>}
-            <SegmentedTabs T={T} value={dashTab} onChange={setDashTab} items={[
-                { id: "cash", label: "Cash", count: trades.length },
-                { id: "futures", label: "Futures", count: fut.rows.length },
-            ]} />
-            {dashTab === "cash" && (<>
-            <section className="jd-ledger">
-                <div className="jd-lead">
-                    <div>
-                        <div className="jd-lead-label">Net profit from stocks</div>
-                        <div className="jd-lead-value" style={{ color: combinedPnl >= 0 ? T.pos : T.neg }}>{fmtPnl(combinedPnl)}</div>
-                    </div>
-                    <div className="jd-split">
-                        <div><span>Realised ({stats.closed.length} closed)</span><b>{fmtPnl(stats.totalPnl)}</b></div>
-                        <div><span>Unrealised ({openTrades.length} open)</span><b>{unrealizedPnl !== null ? fmtPnl(unrealizedPnl) : "Refresh to load"}</b></div>
-                    </div>
-                </div>
-                <dl className="jd-grid">
-                    <div className="jd-m"><dt>Win rate</dt><dd>{stats.winRate.toFixed(1)}%</dd><small>{stats.wins.length} wins, {stats.losses.length} losses</small></div>
-                    <div className="jd-m"><dt>Reward / risk</dt><dd>{stats.rr.toFixed(2)}</dd><small>Avg gain vs avg loss</small></div>
-                    <div className="jd-m"><dt>Profit factor</dt><dd>{profitFactor !== null ? profitFactor.toFixed(2) : "n/a"}</dd><small>Gross profit / gross loss</small></div>
-                    <div className="jd-m"><dt>Expectancy</dt><dd className={expectancy >= 0 ? "pos" : "neg"}>{fmtPnl(expectancy)}</dd><small>Average per closed trade</small></div>
-                    <div className="jd-m"><dt>Average gain</dt><dd className="pos">+{stats.avgGain.toFixed(2)}%</dd><small>Held {stats.avgHoldWin.toFixed(1)} days</small></div>
-                    <div className="jd-m"><dt>Average loss</dt><dd className="neg">{stats.avgLoss.toFixed(2)}%</dd><small>Held {stats.avgHoldLoss.toFixed(1)} days</small></div>
-                    <div className="jd-m"><dt>Best trade</dt><dd className="pos">{fmtPnl(bestTrade)}</dd><small>Single closed trade</small></div>
-                    <div className="jd-m"><dt>Worst trade</dt><dd className="neg">{fmtPnl(worstTrade)}</dd><small>Single closed trade</small></div>
-                </dl>
-            </section>
-            <div className="chart-grid">
-                <div className="chart-card"><div className="chart-title">Cumulative P&amp;L</div><div className="jd-chart-meta"><span>Max drawdown <b>{rs(maxDrawdown)}</b></span><span>Trades <b>{stats.closed.length}</b></span></div><Sparkline series={cumSeries && cumSeries.length >= 2 ? cumSeries : clientCumSeries} data={stats.closed.map(t => t.pnl)} T={T} /></div>
-                <div className="chart-card"><div className="chart-title">Win / loss split</div><div style={{ paddingTop: 12 }}><Donut win={stats.wins.length} loss={stats.losses.length} T={T} /></div></div>
-                <div className="chart-card" style={{ gridColumn: "span 2" }}><div className="chart-title">Profit by ticker (top 8)</div><BarChart trades={stats.closed} T={T} /></div>
-            </div>
-            <Portfolio trades={trades} T={T} session={session} embedded />
-            </>)}
-            {dashTab === "futures" && (<>
-                <FutDashboardSection T={T} fut={fut} Sparkline={Sparkline} Donut={Donut} StatCardHead={StatCardHead} />
-                <FutPortfolio T={T} fut={fut} />
-            </>)}
-        </div>
-    );
-}
-
-const JT_MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-function jtDate(s) {
-    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s || ""));
-    return m ? `${+m[3]} ${JT_MON[+m[2] - 1]} ’${m[1].slice(2)}` : (s || "—");
-}
-const jtInr = (v, d = 0) => (v == null || !isFinite(v) ? "—" : Number(v).toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d }));
-const jtSigned = (v, d = 0) => (v == null || !isFinite(v) ? "—" : `${v > 0 ? "+" : v < 0 ? "\u2212" : ""}${jtInr(Math.abs(v), d)}`);
-const JtIcon = {
-    edit: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" /></svg>,
-    del: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 6h18" /><path d="M8 6V4h8v2" /><path d="M19 6l-1 14H6L5 6" /></svg>,
-    search: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7.5" /><line x1="20.5" y1="20.5" x2="16.4" y2="16.4" /></svg>,
-    plus: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>,
-    up: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 15V3" /><path d="M7 8l5-5 5 5" /><path d="M5 21h14" /></svg>,
-    down: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3v12" /><path d="M7 10l5 5 5-5" /><path d="M5 21h14" /></svg>,
-    x: <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" aria-hidden="true"><line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" /></svg>,
-};
-const JT_COLS = [
-    { k: "idx", label: "#", l: true },
-    { k: "ticker", label: "Ticker", l: true },
-    { k: "entry_date", label: "Entry", l: true },
-    { k: "buy_qty", label: "Qty" },
-    { k: "buy_price", label: "Buy" },
-    { k: "buyAmt", label: "Invested" },
-    { k: "exit_date", label: "Exit", l: true },
-    { k: "sell_price", label: "Sell" },
-    { k: "sellAmt", label: "Proceeds" },
-    { k: "pnl", label: "P&L ₹" },
-    { k: "ret", label: "Return" },
-    { k: "days", label: "Days" },
-    { k: "status", label: "Status", l: true },
-];
-
-function Trades({ trades, tradeRows, onAdd, onEdit, onDelete, onImportCSV, T }) {
-    const [search, setSearch] = useState("");
-    const [filter, setFilter] = useState("all");
-    const [sort, setSort] = useState({ k: "idx", dir: 1 });
-    const [showImport, setShowImport] = useState(false);
-    const isPhone = useViewportBelow(768);
-    const resolvedTradeRows = tradeRows || buildTradeRows(trades);
-
-    const rows = useMemo(() => resolvedTradeRows.map((t, i) => {
-        const status = !t.exit_date ? "open" : t.pnl > 0 ? "win" : t.pnl < 0 ? "loss" : "flat";
-        const cost = t.exit_date ? (Number(t.sell_qty) || Number(t.buy_qty)) * Number(t.buy_price) : null;
-        return { ...t, idx: i + 1, status, ret: t.exit_date && cost ? (t.pnl / cost) * 100 : null };
-    }), [resolvedTradeRows]);
-
-    const counts = useMemo(() => ({
-        all: rows.length,
-        open: rows.filter(t => t.status === "open").length,
-        closed: rows.filter(t => t.status !== "open").length,
-        win: rows.filter(t => t.status === "win").length,
-        loss: rows.filter(t => t.status === "loss").length,
-    }), [rows]);
-
-    const filtered = useMemo(() => {
-        const q = search.trim().toLowerCase();
-        let r = rows.filter(t => {
-            const ms = !q || String(t.ticker || "").toLowerCase().includes(q);
-            const mf = filter === "all" || (filter === "open" && t.status === "open") || (filter === "closed" && t.status !== "open") || (filter === "win" && t.status === "win") || (filter === "loss" && t.status === "loss");
-            return ms && mf;
-        });
-        if (sort.k !== "idx" || sort.dir !== 1) {
-            const k = sort.k;
-            r = [...r].sort((a, b) => {
-                const va = a[k], vb = b[k];
-                if (va == null && vb == null) return 0;
-                if (va == null) return 1;
-                if (vb == null) return -1;
-                return (typeof va === "string" ? va.localeCompare(vb) : va - vb) * sort.dir;
-            });
-        }
-        return r;
-    }, [rows, search, filter, sort]);
-
-    const totals = useMemo(() => {
-        const closed = filtered.filter(t => t.exit_date);
-        return {
-            invested: filtered.reduce((s, t) => s + (t.buyAmt || 0), 0),
-            proceeds: closed.reduce((s, t) => s + (t.sellAmt || 0), 0),
-            pnl: closed.reduce((s, t) => s + (t.pnl || 0), 0),
-        };
-    }, [filtered]);
-
-    const handleExportCSV = () => {
-        const headers = ["Ticker", "Entry Date", "Buy Qty", "Buy Price", "Buy Amount", "Exit Date", "Sell Qty", "Sell Price", "Sell Amount", "P&L", "Days", "Status"];
-        const out = filtered.map(t => {
-            const status = !t.exit_date ? "Open" : t.pnl > 0 ? "Win" : t.pnl < 0 ? "Loss" : "Break";
-            return [t.ticker, t.entry_date || "", t.buy_qty, t.buy_price, t.buyAmt.toFixed(2), t.exit_date || "", t.sell_qty || "", t.sell_price || "",
-                t.exit_date ? t.sellAmt.toFixed(2) : "", t.pnl !== null ? t.pnl.toFixed(2) : "", t.days !== null ? t.days : "", status];
-        });
-        const csv = [headers, ...out].map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
-        const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `trades_${filter}_${new Date().toISOString().slice(0, 10)}.csv`;
-        a.click();
-        URL.revokeObjectURL(url);
-    };
-
-    const closedRows = rows.filter(t => t.exit_date);
-    const netRealised = closedRows.reduce((s, t) => s + (t.pnl || 0), 0);
-    const winRate = closedRows.length ? (counts.win / closedRows.length) * 100 : 0;
-    const openInvested = rows.filter(t => !t.exit_date).reduce((s, t) => s + (t.buyAmt || 0), 0);
-    const heroActions = (
-        <>
-            <button className="journal-btn-ghost" onClick={() => setShowImport(true)}>{JtIcon.up}Import CSV</button>
-            <button className="journal-btn-ghost" onClick={handleExportCSV}>{JtIcon.down}Export CSV</button>
-            <button className="btn-add" onClick={onAdd}>{JtIcon.plus}Add trade</button>
-        </>
-    );
-    const statusBadge = (s) => s === "open" ? <span className="badge badge-open">Open</span>
-        : s === "win" ? <span className="badge badge-win">Win</span>
-            : s === "loss" ? <span className="badge badge-loss">Loss</span>
-                : <span className="badge" style={{ background: T.pill, color: T.subtext }}>Flat</span>;
-    const pnlTone = (v) => (v == null ? T.muted : v > 0 ? T.pos : v < 0 ? T.neg : T.subtext);
-    const filters = [["all", "All"], ["open", "Open"], ["closed", "Closed"], ["win", "Wins"], ["loss", "Losses"]];
-    const clickSort = (k) => setSort(s => (s.k === k ? { k, dir: -s.dir } : { k, dir: k === "ticker" || k === "idx" ? 1 : -1 }));
-
-    return (
-        <div className="jt-page">
-            <JournalHero
-                T={T}
-                kicker="Journals / Trade Journal"
-                title="Trade Journal"
-                subtitle="Every cash-market entry and exit, with P&L, return and holding period."
-                metrics={[
-                    { label: "Trades", value: `${rows.length}`, sub: `${counts.open} open · ${counts.closed} closed` },
-                    { label: "Net realised P&L", value: `${netRealised >= 0 ? "+" : "\u2212"}\u20B9${jtInr(Math.abs(netRealised))}`, tone: netRealised >= 0 ? "positive" : "negative", sub: `${closedRows.length} closed trades` },
-                    { label: "Win rate", value: `${winRate.toFixed(1)}%`, sub: `${counts.win} wins · ${counts.loss} losses` },
-                    { label: "Open capital", value: `\u20B9${jtInr(openInvested)}`, sub: `${counts.open} open position${counts.open === 1 ? "" : "s"} at cost` },
-                ]}
-                actions={heroActions}
-            />
-            {showImport && <CSVImportModal T={T} onClose={() => setShowImport(false)} onImport={onImportCSV} />}
-
-            <div className="journal-toolbar">
-                <label className="jt-search">
-                    {JtIcon.search}
-                    <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search ticker" aria-label="Search ticker" />
-                    {search && <button type="button" onClick={() => setSearch("")} aria-label="Clear search">{JtIcon.x}</button>}
-                </label>
-                <div className="jt-seg" role="tablist" aria-label="Filter trades">
-                    {filters.map(([f, label]) => (
-                        <button key={f} type="button" role="tab" aria-selected={filter === f} className={filter === f ? "on" : ""} onClick={() => setFilter(f)}>
-                            {label}<span>{counts[f]}</span>
-                        </button>
-                    ))}
-                </div>
-                <span className="jt-count">{filtered.length === rows.length ? `${rows.length} trades` : `${filtered.length} of ${rows.length}`}</span>
-            </div>
-
-            {filtered.length === 0 ? (
-                <div className="empty"><div className="empty-text">No trades found</div><div style={{ fontSize: 13, color: T.subtext }}>{rows.length ? "Try a different search or filter." : "Add your first trade or import a CSV to get started."}</div></div>
-            ) : isPhone ? (
-                <div className="jt-cards">
-                    {filtered.map(t => (
-                        <div key={t.id} className={`jt-card s-${t.status}`}>
-                            <div className="jt-card-top">
-                                <div style={{ minWidth: 0 }}>
-                                    <div className="jt-card-t">{t.ticker}</div>
-                                    <div className="jt-card-d">{jtDate(t.entry_date)} → {t.exit_date ? jtDate(t.exit_date) : "open"}{t.days != null ? ` · ${t.days}d` : ""}</div>
-                                </div>
-                                <div style={{ textAlign: "right" }}>
-                                    <div className="jt-card-pnl" style={{ color: pnlTone(t.pnl) }}>{t.exit_date ? jtSigned(t.pnl) : statusBadge("open")}</div>
-                                    {t.ret != null && <div className="jt-card-r" style={{ color: pnlTone(t.pnl) }}>{t.ret >= 0 ? "+" : "\u2212"}{Math.abs(t.ret).toFixed(2)}%</div>}
-                                </div>
-                            </div>
-                            <div className="jt-card-g">
-                                <div><span>Qty</span><b>{t.buy_qty}{t.sell_qty && Number(t.sell_qty) !== Number(t.buy_qty) ? ` / ${t.sell_qty}` : ""}</b></div>
-                                <div><span>Buy</span><b>{jtInr(t.buy_price, 2)}</b></div>
-                                <div><span>Sell</span><b>{t.sell_price ? jtInr(t.sell_price, 2) : "—"}</b></div>
-                                <div><span>Invested</span><b>{jtInr(t.buyAmt)}</b></div>
-                            </div>
-                            <div className="jt-card-f">
-                                {statusBadge(t.status)}
-                                <span style={{ display: "flex", gap: 4 }}>
-                                    <button className="jt-ib" onClick={() => onEdit(t)} aria-label={`Edit ${t.ticker}`}>{JtIcon.edit}</button>
-                                    <button className="jt-ib danger" onClick={() => onDelete(t.id)} aria-label={`Delete ${t.ticker}`}>{JtIcon.del}</button>
-                                </span>
-                            </div>
-                        </div>
-                    ))}
-                </div>
-            ) : (
-                <div className="table-wrap jt-table">
-                    <table>
-                        <thead>
-                            <tr>
-                                {JT_COLS.map(c => (
-                                    <th key={c.k} className={`${c.l ? "l" : "r"}${sort.k === c.k ? " on" : ""}`} onClick={() => c.k !== "status" && clickSort(c.k)}
-                                        aria-sort={sort.k === c.k ? (sort.dir > 0 ? "ascending" : "descending") : "none"}>
-                                        {c.label}{sort.k === c.k && c.k !== "idx" ? (sort.dir > 0 ? " ↑" : " ↓") : ""}
-                                    </th>
-                                ))}
-                                <th className="r" aria-label="Actions" />
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {filtered.map(t => (
-                                <tr key={t.id} className={`s-${t.status}`}>
-                                    <td className="td-mono jt-muted">{t.idx}</td>
-                                    <td className="jt-tk">{t.ticker}</td>
-                                    <td className="td-mono jt-muted">{jtDate(t.entry_date)}</td>
-                                    <td className="td-mono r">{t.buy_qty}{t.sell_qty && Number(t.sell_qty) !== Number(t.buy_qty) ? <span className="jt-muted"> / {t.sell_qty}</span> : null}</td>
-                                    <td className="td-mono r">{jtInr(t.buy_price, 2)}</td>
-                                    <td className="td-mono r">{jtInr(t.buyAmt)}</td>
-                                    <td className="td-mono jt-muted">{t.exit_date ? jtDate(t.exit_date) : "—"}</td>
-                                    <td className="td-mono r">{t.sell_price ? jtInr(t.sell_price, 2) : <span className="jt-muted">—</span>}</td>
-                                    <td className="td-mono r">{t.exit_date ? jtInr(t.sellAmt) : <span className="jt-muted">—</span>}</td>
-                                    <td className="td-mono r" style={{ color: pnlTone(t.pnl), fontWeight: 600 }}>{t.exit_date ? jtSigned(t.pnl) : "—"}</td>
-                                    <td className="td-mono r" style={{ color: pnlTone(t.pnl) }}>{t.ret != null ? `${t.ret >= 0 ? "+" : "\u2212"}${Math.abs(t.ret).toFixed(2)}%` : "—"}</td>
-                                    <td className="td-mono r jt-muted">{t.days != null ? t.days : "—"}</td>
-                                    <td>{statusBadge(t.status)}</td>
-                                    <td className="r">
-                                        <span className="jt-acts">
-                                            <button className="jt-ib" onClick={() => onEdit(t)} title="Edit trade" aria-label={`Edit ${t.ticker}`}>{JtIcon.edit}</button>
-                                            <button className="jt-ib danger" onClick={() => onDelete(t.id)} title="Delete trade" aria-label={`Delete ${t.ticker}`}>{JtIcon.del}</button>
-                                        </span>
-                                    </td>
-                                </tr>
-                            ))}
-                        </tbody>
-                        <tfoot>
-                            <tr>
-                                <td colSpan={5} className="jt-foot-l">Total · {filtered.length} trade{filtered.length === 1 ? "" : "s"}</td>
-                                <td className="td-mono r">{jtInr(totals.invested)}</td>
-                                <td colSpan={2} />
-                                <td className="td-mono r">{jtInr(totals.proceeds)}</td>
-                                <td className="td-mono r" style={{ color: pnlTone(totals.pnl), fontWeight: 600 }}>{jtSigned(totals.pnl)}</td>
-                                <td colSpan={4} />
-                            </tr>
-                        </tfoot>
-                    </table>
-                </div>
-            )}
-        </div>
-    );
-}
-
-// ───────────────────────────────────────────────────────────────────────────
-//  JOURNAL ANALYTICS  (premium rebuild)
-//  Pure SVG / inline styles + theme tokens. No new dependencies.
-// ───────────────────────────────────────────────────────────────────────────
 const RUPEE = "\u20B9";
-const AN_MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const AN_MONO = "'IBM Plex Mono', monospace";
 
-function anCompact(v, withSign) {
-    const a = Math.abs(v);
-    let s;
-    if (a >= 1e7) s = (a / 1e7).toFixed(2) + " Cr";
-    else if (a >= 1e5) s = (a / 1e5).toFixed(2) + " L";
-    else if (a >= 1e3) s = (a / 1e3).toFixed(1) + "K";
-    else s = String(Math.round(a));
-    const sign = v < 0 ? "-" : (withSign && v > 0 ? "+" : "");
-    return sign + RUPEE + s;
-}
-function anFull(v, withSign) {
-    const sign = v < 0 ? "-" : (withSign && v > 0 ? "+" : "");
-    return sign + RUPEE + Math.round(Math.abs(v)).toLocaleString("en-IN");
-}
-function anAlpha(hex, a) {
-    const h = String(hex || "#000000").replace("#", "");
-    const f = h.length === 3 ? h.split("").map(c => c + c).join("") : h;
-    const r = parseInt(f.slice(0, 2), 16) || 0, g = parseInt(f.slice(2, 4), 16) || 0, b = parseInt(f.slice(4, 6), 16) || 0;
-    return `rgba(${r},${g},${b},${a})`;
-}
-function anTicks(min, max, n) {
-    const span = (max - min) || 1;
-    const raw = span / (n || 4);
-    const mag = Math.pow(10, Math.floor(Math.log10(raw)));
-    const norm = raw / mag;
-    const step = (norm < 1.5 ? 1 : norm < 3 ? 2 : norm < 7 ? 5 : 10) * mag;
-    const start = Math.floor(min / step) * step;
-    const out = [];
-    // keep adding ticks until one reaches/exceeds max, so the axis always covers the data
-    for (let i = 0, v = start; i < 200; i++, v = start + step * i) {
-        out.push(Math.abs(v) < step * 1e-6 ? 0 : v);
-        if (v >= max - step * 1e-6) break;
-    }
-    return out;
-}
-function anMonthLabel(key, withYear) {
-    const [y, m] = key.split("-");
-    return `${AN_MON[(parseInt(m, 10) || 1) - 1]}${withYear ? " \u2019" + y.slice(2) : ""}`;
-}
-function anDateLabel(d) {
-    const [y, m, dd] = String(d).slice(0, 10).split("-");
-    return `${parseInt(dd, 10)} ${AN_MON[(parseInt(m, 10) || 1) - 1]} ${y}`;
-}
-
-function useElWidth(ref, fallback) {
-    const [w, setW] = useState(fallback || 800);
-    useEffect(() => {
-        const el = ref.current;
-        if (!el) return undefined;
-        const update = () => setW(Math.max(280, Math.floor(el.getBoundingClientRect().width)));
-        update();
-        if (typeof ResizeObserver === "undefined") {
-            window.addEventListener("resize", update);
-            return () => window.removeEventListener("resize", update);
-        }
-        const ro = new ResizeObserver(update);
-        ro.observe(el);
-        return () => ro.disconnect();
-    }, [ref]);
-    return w;
-}
-
-function AnPanel({ T, title, subtitle, right, children, style }) {
-    return (
-        <section className="an-panel" style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 22, padding: "20px 22px 22px", boxShadow: T.shadowMd, minWidth: 0, ...style }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 14, flexWrap: "wrap", marginBottom: 16 }}>
-                <div style={{ minWidth: 0 }}>
-                    <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: ".14em", textTransform: "uppercase", color: T.muted }}>{title}</div>
-                    {subtitle ? <div style={{ fontSize: 12, color: T.subtext, marginTop: 5, lineHeight: 1.5 }}>{subtitle}</div> : null}
-                </div>
-                {right ? <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>{right}</div> : null}
-            </div>
-            {children}
-        </section>
-    );
-}
-
-function AnSeg({ T, options, value, onChange }) {
-    return (
-        <div style={{ display: "inline-flex", flexWrap: "wrap", gap: 2, padding: 3, borderRadius: 999, background: T.mutedFill, border: `1px solid ${T.borderSubtle}` }}>
-            {options.map(o => {
-                const on = o.k === value;
-                return (
-                    <button key={o.k} onClick={() => onChange(o.k)} style={{
-                        border: "none", cursor: "pointer", fontFamily: "inherit", fontSize: 11, fontWeight: 600,
-                        padding: "6px 12px", borderRadius: 999, transition: "all .15s ease",
-                        background: on ? T.card : "transparent", color: on ? T.text : T.subtext,
-                        boxShadow: on ? T.shadowSm : "none",
-                    }}>{o.l}</button>
-                );
-            })}
-        </div>
-    );
-}
-
-function AnKpi({ T, label, value, sub, tone }) {
-    const color = tone === "pos" ? T.pos : tone === "neg" ? T.neg : tone === "gold" ? T.gold : T.text;
-    const strip = tone === "pos" ? T.green : tone === "neg" ? T.red : tone === "gold" ? T.gold : T.borderStrong;
-    return (
-        <div style={{ position: "relative", overflow: "hidden", background: T.card, border: `1px solid ${T.border}`, borderRadius: 18, padding: "16px 18px 15px 20px", boxShadow: T.shadowSm, minWidth: 0 }}>
-            <div style={{ position: "absolute", left: 0, top: 14, bottom: 14, width: 3, borderRadius: 6, background: strip }} />
-            <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: ".13em", textTransform: "uppercase", color: T.muted, marginBottom: 9 }}>{label}</div>
-            <div style={{ fontFamily: AN_MONO, fontSize: 20, fontWeight: 600, letterSpacing: "-.03em", color, lineHeight: 1.1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{value}</div>
-            {sub ? <div style={{ fontSize: 12, color: T.subtext, marginTop: 7, lineHeight: 1.45 }}>{sub}</div> : null}
-        </div>
-    );
-}
-
-function AnTooltip({ T, left, top, width, children }) {
-    // keeps the tooltip inside the chart box
-    const tw = 188;
-    const x = Math.min(Math.max(left + 14, 4), Math.max(width - tw - 4, 4));
-    return (
-        <div style={{
-            position: "absolute", left: x, top: Math.max(top, 4), width: tw, pointerEvents: "none", zIndex: 6,
-            background: T.chromeBg, color: T.chromeText, border: `1px solid ${T.chromeBorder}`, borderRadius: 10,
-            padding: "10px 12px", fontSize: 12, lineHeight: 1.55, boxShadow: T.shadowLg,
-        }}>{children}</div>
-    );
-}
-function AnTipRow({ T, k, v, color }) {
-    return (
-        <div style={{ display: "flex", justifyContent: "space-between", gap: 10 }}>
-            <span style={{ color: T.chromeTextMuted }}>{k}</span>
-            <span style={{ fontFamily: AN_MONO, fontWeight: 600, color: color || T.chromeText }}>{v}</span>
-        </div>
-    );
-}
-
-// ── Equity curve + underwater (drawdown) panel ────────────────────────────
-function AnEquityChart({ pts, T }) {
-    const boxRef = useRef(null);
-    const w = useElWidth(boxRef, 900);
-    const [hi, setHi] = useState(null);
-    if (!pts || pts.length < 2) {
-        return <div style={{ padding: "36px 0", textAlign: "center", color: T.muted, fontSize: 13 }}>Close trades on at least two different dates to see the equity curve.</div>;
-    }
-    const padL = 66, padR = 16, padT = 12, H1 = 232, gap = 30, H2 = 84, padB = 28;
-    const totalH = padT + H1 + gap + H2 + padB;
-    const t0 = pts[0].t, t1 = pts[pts.length - 1].t;
-    const plotW = Math.max(w - padL - padR, 10);
-    const X = (t) => padL + (t1 === t0 ? plotW / 2 : ((t - t0) / (t1 - t0)) * plotW);
-
-    const cums = pts.map(p => p.cum);
-    const ticks = anTicks(Math.min(0, ...cums), Math.max(0, ...cums), 4);
-    const yMin = ticks[0], yMax = ticks[ticks.length - 1];
-    const Y1 = (v) => padT + H1 - ((v - yMin) / ((yMax - yMin) || 1)) * H1;
-
-    const ddMin = Math.min(0, ...pts.map(p => p.dd));
-    const ddTicks = ddMin < 0 ? anTicks(ddMin, 0, 2) : [0];
-    const ddLo = ddTicks[0] || -1;
-    const y2Top = padT + H1 + gap;
-    const Y2 = (v) => y2Top + (v / (ddLo || -1)) * H2;
-
-    const final = pts[pts.length - 1].cum;
-    const up = final >= 0;
-    const lineC = up ? T.green : T.red;
-    const line = pts.map((p, i) => `${i ? "L" : "M"}${X(p.t).toFixed(1)} ${Y1(p.cum).toFixed(1)}`).join(" ");
-    const zeroY = Y1(0);
-    const area = `${line} L${X(t1).toFixed(1)} ${zeroY.toFixed(1)} L${X(t0).toFixed(1)} ${zeroY.toFixed(1)} Z`;
-    const ddLine = pts.map((p, i) => `${i ? "L" : "M"}${X(p.t).toFixed(1)} ${Y2(p.dd).toFixed(1)}`).join(" ");
-    const ddArea = `${ddLine} L${X(t1).toFixed(1)} ${Y2(0).toFixed(1)} L${X(t0).toFixed(1)} ${Y2(0).toFixed(1)} Z`;
-
-    // x-axis: year boundaries
-    const y0 = new Date(t0).getFullYear(), y1 = new Date(t1).getFullYear();
-    const yearTicks = [];
-    const yStep = Math.max(1, Math.ceil((y1 - y0 + 1) / Math.max(Math.floor(plotW / 70), 1)));
-    for (let y = y0; y <= y1; y += yStep) yearTicks.push({ y, x: Math.min(Math.max(X(new Date(y, 0, 1).getTime()), padL), padL + plotW) });
-
-    const onMove = (e) => {
-        const rect = e.currentTarget.getBoundingClientRect();
-        const cx = (e.touches && e.touches[0] ? e.touches[0].clientX : e.clientX) - rect.left;
-        let best = 0, bd = Infinity;
-        for (let i = 0; i < pts.length; i++) { const d = Math.abs(X(pts[i].t) - cx); if (d < bd) { bd = d; best = i; } }
-        setHi(best);
-    };
-    const hp = hi != null ? pts[hi] : null;
-
-    return (
-        <div ref={boxRef} style={{ position: "relative", width: "100%" }}>
-            <svg width={w} height={totalH} style={{ display: "block", touchAction: "pan-y" }}
-                onMouseMove={onMove} onMouseLeave={() => setHi(null)} onTouchStart={onMove} onTouchMove={onMove} onTouchEnd={() => setHi(null)}>
-                <defs>
-                    <linearGradient id="anEqFill" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor={lineC} stopOpacity={up ? 0.26 : 0.02} />
-                        <stop offset="100%" stopColor={lineC} stopOpacity={up ? 0.02 : 0.26} />
-                    </linearGradient>
-                </defs>
-                {ticks.map(v => (
-                    <g key={v}>
-                        <line x1={padL} x2={padL + plotW} y1={Y1(v)} y2={Y1(v)} stroke={T.borderSubtle} strokeWidth="1" />
-                        <text x={padL - 10} y={Y1(v) + 3.5} textAnchor="end" fontSize="10.5" fill={T.muted} fontFamily={AN_MONO}>{anCompact(v)}</text>
-                    </g>
-                ))}
-                <line x1={padL} x2={padL + plotW} y1={zeroY} y2={zeroY} stroke={T.borderStrong} strokeWidth="1" strokeDasharray="4 4" />
-                <path d={area} fill="url(#anEqFill)" />
-                <path d={line} fill="none" stroke={lineC} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
-
-                <text x={padL} y={y2Top - 9} textAnchor="start" fontSize="9.5" fontWeight="800" fill={T.muted} letterSpacing="1.2">DRAWDOWN</text>
-                <line x1={padL} x2={padL + plotW} y1={Y2(0)} y2={Y2(0)} stroke={T.borderStrong} strokeWidth="1" />
-                {ddTicks.filter(v => v !== 0).map(v => (
-                    <g key={v}>
-                        <line x1={padL} x2={padL + plotW} y1={Y2(v)} y2={Y2(v)} stroke={T.borderSubtle} strokeWidth="1" />
-                        <text x={padL - 10} y={Y2(v) + 3.5} textAnchor="end" fontSize="10" fill={T.muted} fontFamily={AN_MONO}>{anCompact(v)}</text>
-                    </g>
-                ))}
-                <path d={ddArea} fill={anAlpha(T.red, 0.16)} />
-                <path d={ddLine} fill="none" stroke={T.red} strokeWidth="1.3" strokeLinejoin="round" />
-
-                {yearTicks.map(t => (
-                    <text key={t.y} x={t.x} y={totalH - 8} textAnchor="middle" fontSize="10.5" fill={T.muted} fontFamily={AN_MONO}>{t.y}</text>
-                ))}
-
-                {hp && (
-                    <g>
-                        <line x1={X(hp.t)} x2={X(hp.t)} y1={padT} y2={y2Top + H2} stroke={T.borderStrong} strokeWidth="1" />
-                        <circle cx={X(hp.t)} cy={Y1(hp.cum)} r="5" fill={T.card} stroke={lineC} strokeWidth="2.5" />
-                        <circle cx={X(hp.t)} cy={Y2(hp.dd)} r="3.5" fill={T.red} />
-                    </g>
-                )}
-            </svg>
-            {hp && (
-                <AnTooltip T={T} left={X(hp.t)} top={Y1(hp.cum) - 70} width={w}>
-                    <div style={{ fontWeight: 600, marginBottom: 4 }}>{anDateLabel(hp.date)}</div>
-                    <AnTipRow T={T} k="Cumulative" v={anFull(hp.cum, true)} color={hp.cum >= 0 ? "#34d399" : "#fb7185"} />
-                    <AnTipRow T={T} k="That day" v={anFull(hp.day, true)} color={hp.day >= 0 ? "#34d399" : "#fb7185"} />
-                    <AnTipRow T={T} k="Drawdown" v={hp.dd < 0 ? anFull(hp.dd) : "At peak"} />
-                    <AnTipRow T={T} k="Trades closed" v={hp.n} />
-                </AnTooltip>
-            )}
-        </div>
-    );
-}
-
-// ── Monthly P&L columns ───────────────────────────────────────────────────
-function AnMonthlyChart({ months, T }) {
-    const boxRef = useRef(null);
-    const w = useElWidth(boxRef, 900);
-    const [hi, setHi] = useState(null);
-    if (!months.length) return <div style={{ padding: "36px 0", textAlign: "center", color: T.muted, fontSize: 13 }}>No data yet</div>;
-
-    const padL = 66, padR = 14, padT = 22, padB = 34, H = 300;
-    const n = months.length;
-    const slot = Math.max((w - padL - padR) / n, 15);
-    const svgW = Math.max(w, padL + padR + slot * n);
-    const bw = Math.max(4, Math.min(slot * 0.66, 40));
-    const vals = months.map(m => m.pnl);
-    const ticks = anTicks(Math.min(0, ...vals), Math.max(0, ...vals), 5);
-    const yMin = ticks[0], yMax = ticks[ticks.length - 1];
-    const Y = (v) => padT + (H - padT - padB) - ((v - yMin) / ((yMax - yMin) || 1)) * (H - padT - padB);
-    const zeroY = Y(0);
-    const avg = vals.reduce((s, v) => s + v, 0) / n;
-    const step = Math.max(1, Math.ceil(56 / slot));
-    const showVals = slot >= 48;
-
-    return (
-        <div ref={boxRef} style={{ width: "100%", position: "relative" }}>
-            <div style={{ overflowX: "auto", overflowY: "hidden", WebkitOverflowScrolling: "touch", position: "relative" }}>
-                <div style={{ position: "relative", width: svgW }}>
-                    <svg width={svgW} height={H} style={{ display: "block" }} onMouseLeave={() => setHi(null)}>
-                        {ticks.map(v => (
-                            <g key={v}>
-                                <line x1={padL} x2={svgW - padR} y1={Y(v)} y2={Y(v)} stroke={T.borderSubtle} strokeWidth="1" />
-                                <text x={padL - 10} y={Y(v) + 3.5} textAnchor="end" fontSize="10.5" fill={T.muted} fontFamily={AN_MONO}>{anCompact(v)}</text>
-                            </g>
-                        ))}
-                        <line x1={padL} x2={svgW - padR} y1={zeroY} y2={zeroY} stroke={T.borderStrong} strokeWidth="1" />
-                        {months.map((m, i) => {
-                            const x = padL + slot * i + (slot - bw) / 2;
-                            const yv = Y(m.pnl);
-                            const top = Math.min(yv, zeroY), h = Math.max(Math.abs(yv - zeroY), 1.5);
-                            const pos = m.pnl >= 0;
-                            const on = hi === i;
-                            return (
-                                <g key={m.key} onMouseEnter={() => setHi(i)} onTouchStart={() => setHi(i)}>
-                                    <rect x={padL + slot * i} y={padT - 8} width={slot} height={H - padT - padB + 8} fill={on ? anAlpha(T.text, 0.045) : "transparent"} />
-                                    <rect x={x} y={top} width={bw} height={h} rx={Math.min(4, bw / 2)} fill={pos ? T.green : T.red} opacity={on || hi == null ? 1 : 0.55} />
-                                    {showVals && (
-                                        <text x={x + bw / 2} y={pos ? top - 6 : top + h + 13} textAnchor="middle" fontSize="9.5" fontWeight="700" fill={pos ? T.pos : T.neg} fontFamily={AN_MONO}>{anCompact(m.pnl)}</text>
-                                    )}
-                                    {i % step === 0 && (
-                                        <text x={padL + slot * i + slot / 2} y={H - 12} textAnchor="middle" fontSize="10" fill={on ? T.text : T.muted} fontFamily={AN_MONO}>{anMonthLabel(m.key, slot * step >= 46 || m.key.endsWith("-01") || i === 0)}</text>
-                                    )}
-                                </g>
-                            );
-                        })}
-                        <line x1={padL} x2={svgW - padR} y1={Y(avg)} y2={Y(avg)} stroke={T.gold} strokeWidth="1.2" strokeDasharray="5 4" />
-                        <text x={svgW - padR - 4} y={Y(avg) - 5} textAnchor="end" fontSize="9.5" fontWeight="800" fill={T.gold} letterSpacing=".8">AVG {anCompact(avg, true)}</text>
-                    </svg>
-                    {hi != null && months[hi] && (
-                        <AnTooltip T={T} left={padL + slot * hi + slot / 2} top={Math.min(Y(months[hi].pnl), zeroY) - 78} width={svgW}>
-                            <div style={{ fontWeight: 600, marginBottom: 4 }}>{anMonthLabel(months[hi].key, false)} {months[hi].key.slice(0, 4)}</div>
-                            <AnTipRow T={T} k="Net P&L" v={anFull(months[hi].pnl, true)} color={months[hi].pnl >= 0 ? "#34d399" : "#fb7185"} />
-                            <AnTipRow T={T} k="Trades" v={months[hi].n} />
-                            <AnTipRow T={T} k="Win rate" v={`${Math.round((months[hi].wins / months[hi].n) * 100)}%`} />
-                        </AnTooltip>
-                    )}
-                </div>
-            </div>
-        </div>
-    );
-}
-
-// ── Year x month heatmap ──────────────────────────────────────────────────
-function AnHeatmap({ months, T }) {
-    const isDark = T === THEMES.dark;
-    const years = [...new Set(months.map(m => m.key.slice(0, 4)))];
-    const grid = {};
-    months.forEach(m => { const [y, mo] = m.key.split("-"); (grid[y] = grid[y] || {})[parseInt(mo, 10) - 1] = m; });
-    const maxAbs = Math.max(1, ...months.map(m => Math.abs(m.pnl)));
-    const colTotals = AN_MON.map((_, i) => months.filter(m => parseInt(m.key.split("-")[1], 10) - 1 === i).reduce((s, m) => s + m.pnl, 0));
-    const cols = "56px repeat(12, minmax(56px, 1fr)) 96px";
-    const cellStyle = (v) => {
-        const k = Math.pow(Math.min(1, Math.abs(v) / maxAbs), 0.55);
-        const a = 0.10 + k * (isDark ? 0.72 : 0.78);
-        const base = v >= 0 ? T.green : T.red;
-        return { background: anAlpha(base, a), color: a > 0.52 ? "#fff" : (v >= 0 ? T.pos : T.neg) };
-    };
-    const cellBase = { height: 38, borderRadius: 10, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: AN_MONO, fontSize: 11, fontWeight: 600, letterSpacing: "-.02em" };
-    const head = { fontSize: 11, fontWeight: 600, letterSpacing: ".1em", color: T.muted, textTransform: "uppercase", textAlign: "center" };
-    return (
-        <div style={{ overflowX: "auto", WebkitOverflowScrolling: "touch", paddingBottom: 4 }}>
-            <div style={{ minWidth: 900, display: "grid", gridTemplateColumns: cols, gap: 5, alignItems: "center" }}>
-                <div />
-                {AN_MON.map(m => <div key={m} style={head}>{m}</div>)}
-                <div style={head}>Year</div>
-                {years.map(y => {
-                    const total = Object.values(grid[y] || {}).reduce((s, m) => s + m.pnl, 0);
-                    return (
-                        <Fragment key={y}>
-                            <div style={{ fontFamily: AN_MONO, fontSize: 12, fontWeight: 600, color: T.subtext }}>{y}</div>
-                            {AN_MON.map((_, i) => {
-                                const m = grid[y] && grid[y][i];
-                                return m
-                                    ? <div key={i} title={`${AN_MON[i]} ${y}: ${anFull(m.pnl, true)} | ${m.n} trades`} style={{ ...cellBase, ...cellStyle(m.pnl) }}>{anCompact(m.pnl)}</div>
-                                    : <div key={i} style={{ ...cellBase, background: T.mutedFill, color: T.muted, fontWeight: 500 }}>{"\u00B7"}</div>;
-                            })}
-                            <div style={{ ...cellBase, background: "transparent", border: `1px solid ${T.border}`, color: total >= 0 ? T.pos : T.neg, fontSize: 11 }}>{anCompact(total, true)}</div>
-                        </Fragment>
-                    );
-                })}
-                <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: ".1em", color: T.muted, textTransform: "uppercase" }}>All</div>
-                {colTotals.map((v, i) => (
-                    <div key={i} style={{ ...cellBase, height: 32, background: "transparent", border: `1px dashed ${T.borderStrong}`, color: v >= 0 ? T.pos : T.neg, fontSize: 11 }}>{anCompact(v, true)}</div>
-                ))}
-                <div />
-            </div>
-        </div>
-    );
-}
-
-const AN_DIST_BINS = [
-    { l: "Below -20%", lo: -Infinity, hi: -20 }, { l: "-20% to -10%", lo: -20, hi: -10 }, { l: "-10% to -5%", lo: -10, hi: -5 },
-    { l: "-5% to 0%", lo: -5, hi: 0 }, { l: "0% to 5%", lo: 0, hi: 5 }, { l: "5% to 10%", lo: 5, hi: 10 },
-    { l: "10% to 20%", lo: 10, hi: 20 }, { l: "20% to 40%", lo: 20, hi: 40 }, { l: "Above 40%", lo: 40, hi: Infinity },
-];
-const AN_HOLD_BUCKETS = [
-    { l: "0-7 days", lo: -1, hi: 7 }, { l: "8-30 days", lo: 7, hi: 30 }, { l: "31-90 days", lo: 30, hi: 90 },
-    { l: "91-365 days", lo: 90, hi: 365 }, { l: "Over 365 days", lo: 365, hi: Infinity },
-];
-
-function AnTradeList({ T, rows, tone, emptyText }) {
-    if (!rows.length) return <div style={{ padding: "22px 0", color: T.muted, fontSize: 13, textAlign: "center" }}>{emptyText}</div>;
-    return (
-        <div style={{ display: "flex", flexDirection: "column" }}>
-            {rows.map((t, i) => {
-                const ret = t.buyAmt ? (t.pnl / t.buyAmt) * 100 : null;
-                return (
-                    <div key={`${t.id || t.ticker}-${i}`} style={{ display: "flex", alignItems: "center", gap: 12, padding: "11px 0", borderTop: i ? `1px solid ${T.borderSubtle}` : "none" }}>
-                        <div style={{ width: 26, height: 26, flexShrink: 0, borderRadius: 6, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: AN_MONO, fontSize: 11, fontWeight: 600, background: tone === "pos" ? T.posFill : T.negFill, color: tone === "pos" ? T.pos : T.neg }}>{i + 1}</div>
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                            <div style={{ fontWeight: 600, fontSize: 13, color: T.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{t.ticker}</div>
-                            <div style={{ fontSize: 11, color: T.muted, fontFamily: AN_MONO }}>{anDateLabel(t.entry_date)} {"\u2192"} {anDateLabel(t.exit_date)} {"\u00B7"} {t.days}d</div>
-                        </div>
-                        <div style={{ textAlign: "right", flexShrink: 0 }}>
-                            <div style={{ fontFamily: AN_MONO, fontWeight: 600, fontSize: 13, color: tone === "pos" ? T.pos : T.neg }}>{anFull(t.pnl, true)}</div>
-                            {ret != null && <div style={{ fontFamily: AN_MONO, fontSize: 11, color: T.subtext }}>{ret >= 0 ? "+" : ""}{ret.toFixed(1)}%</div>}
-                        </div>
-                    </div>
-                );
-            })}
-        </div>
-    );
-}
-
-function Analytics({ trades, tradeRows, stats: providedStats, journal, T }) {
-    const stats = providedStats || calcStatsFromRows(tradeRows || buildTradeRows(trades));
-    const [basis, setBasis] = useState("exit");
-    const [yearFilter, setYearFilter] = useState("all");
-    const closed = stats.closed;
-
-    // equity curve, aggregated per exit day, with running drawdown from peak
-    const equity = useMemo(() => {
-        const rows = closed.filter(t => t.exit_date).slice().sort((a, b) => String(a.exit_date).localeCompare(String(b.exit_date)));
-        const byDay = new Map();
-        rows.forEach(t => {
-            const d = String(t.exit_date).slice(0, 10);
-            const e = byDay.get(d) || { date: d, day: 0, n: 0 };
-            e.day += t.pnl; e.n += 1; byDay.set(d, e);
-        });
-        let cum = 0, peak = 0;
-        const pts = [];
-        byDay.forEach(e => {
-            cum += e.day; peak = Math.max(peak, cum);
-            pts.push({ date: e.date, t: new Date(e.date).getTime(), cum, dd: cum - peak, day: e.day, n: e.n });
-        });
-        const maxDD = pts.reduce((m, p) => Math.min(m, p.dd), 0);
-        let wStreak = 0, lStreak = 0, wRun = 0, lRun = 0;
-        rows.forEach(t => {
-            if (t.pnl > 0) { wRun += 1; lRun = 0; } else { lRun += 1; wRun = 0; }
-            wStreak = Math.max(wStreak, wRun); lStreak = Math.max(lStreak, lRun);
-        });
-        return { pts, peak, maxDD, curDD: pts.length ? pts[pts.length - 1].dd : 0, wStreak, lStreak };
-    }, [closed]);
-
-    const months = useMemo(() => {
-        const m = {};
-        closed.forEach(t => {
-            const src = basis === "exit" ? t.exit_date : t.entry_date;
-            if (!src) return;
-            const k = String(src).slice(0, 7);
-            const e = m[k] || (m[k] = { key: k, pnl: 0, n: 0, wins: 0 });
-            e.pnl += t.pnl; e.n += 1; if (t.pnl > 0) e.wins += 1;
-        });
-        return Object.values(m).sort((a, b) => a.key.localeCompare(b.key));
-    }, [closed, basis]);
-
-    const years = useMemo(() => [...new Set(months.map(m => m.key.slice(0, 4)))], [months]);
-    const activeYear = years.includes(yearFilter) ? yearFilter : "all";
-    const visibleMonths = activeYear === "all" ? months : months.filter(m => m.key.startsWith(activeYear));
-
-    const derived = useMemo(() => {
-        const grossProfit = stats.wins.reduce((s, t) => s + t.pnl, 0);
-        const grossLoss = stats.losses.reduce((s, t) => s + t.pnl, 0);
-        const n = closed.length;
-        const avgWinAmt = stats.wins.length ? grossProfit / stats.wins.length : 0;
-        const avgLossAmt = stats.losses.length ? Math.abs(grossLoss / stats.losses.length) : 0;
-        const best = stats.wins.length ? stats.wins.reduce((a, b) => (b.pnl > a.pnl ? b : a)) : null;
-        const worst = stats.losses.length ? stats.losses.reduce((a, b) => (b.pnl < a.pnl ? b : a)) : null;
-        const pf = grossProfit > 0 && grossLoss < 0 ? grossProfit / Math.abs(grossLoss) : null;
-        const bestMonth = months.length ? months.reduce((a, b) => (b.pnl > a.pnl ? b : a)) : null;
-        const worstMonth = months.length ? months.reduce((a, b) => (b.pnl < a.pnl ? b : a)) : null;
-        const profMonths = months.filter(m => m.pnl > 0).length;
-
-        const rets = closed.filter(t => t.buyAmt).map(t => (t.pnl / t.buyAmt) * 100);
-        const dist = AN_DIST_BINS.map(b => ({ ...b, count: rets.filter(r => r >= b.lo && r < b.hi).length }));
-        const hold = AN_HOLD_BUCKETS.map(b => {
-            const rows = closed.filter(t => t.days != null && t.days > b.lo && t.days <= b.hi);
-            const net = rows.reduce((s, t) => s + t.pnl, 0);
-            const w = rows.filter(t => t.pnl > 0).length;
-            return { ...b, n: rows.length, net, winRate: rows.length ? (w / rows.length) * 100 : 0, avg: rows.length ? net / rows.length : 0 };
-        });
-        const topWin = closed.filter(t => t.pnl > 0).slice().sort((a, b) => b.pnl - a.pnl).slice(0, 5);
-        const topLoss = closed.filter(t => t.pnl < 0).slice().sort((a, b) => a.pnl - b.pnl).slice(0, 5);
-        return { grossProfit, grossLoss, n, avgWinAmt, avgLossAmt, best, worst, pf, bestMonth, worstMonth, profMonths,
-            expectancy: n ? stats.totalPnl / n : 0, payoff: avgLossAmt ? avgWinAmt / avgLossAmt : null, dist, hold, topWin, topLoss };
-    }, [stats, closed, months]);
-
-    const d = derived;
-    const retOf = (t) => (t && t.buyAmt ? `${t.pnl >= 0 ? "+" : ""}${((t.pnl / t.buyAmt) * 100).toFixed(1)}%` : "");
-    const distMax = Math.max(1, ...d.dist.map(b => b.count));
-    const holdMax = Math.max(1, ...d.hold.map(b => Math.abs(b.net)));
-    const twoCol = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: 16, marginBottom: 16 };
-
-    if (closed.length === 0) {
-        return (
-            <div>
-                <JournalHero T={T} kicker="Journals / Analytics" title="Trade Performance analytics"
-                    metrics={[{ label: "Closed Trades", value: "0", sub: "Record exits to unlock analytics" }]} />
-                <AnPanel T={T} title="No closed trades yet" subtitle="Analytics only count closed trades. Open a trade, switch to the Sell tab and record the exit.">
-                    <div style={{ padding: "26px 0", textAlign: "center", color: T.muted, fontSize: 13 }}>Your equity curve, monthly heatmap and trade statistics will appear here.</div>
-                </AnPanel>
-            </div>
-        );
-    }
-
-    return (
-        <div>
-            <JournalHero
-                T={T}
-                kicker="Journals / Analytics"
-                title="Trade Performance analytics"
-                metrics={[
-                    { label: "Net Realised P&L", value: anFull(stats.totalPnl, true), tone: stats.totalPnl >= 0 ? "positive" : "negative", sub: `${d.n} closed trades` },
-                    { label: "Win Rate", value: `${stats.winRate.toFixed(1)}%`, sub: `${stats.wins.length} wins / ${stats.losses.length} losses` },
-                    { label: "Profit Factor", value: d.pf ? d.pf.toFixed(2) : "--", sub: "Gross profit / gross loss" },
-                    { label: "Max Drawdown", value: equity.maxDD < 0 ? anCompact(equity.maxDD) : "--", tone: equity.maxDD < 0 ? "negative" : undefined, sub: equity.curDD < 0 ? `Now ${anCompact(equity.curDD)} below peak` : "Equity is at its peak" },
-                ]}
-                asideTitle="Profitable months"
-                asideValue={months.length ? `${Math.round((d.profMonths / months.length) * 100)}%` : "--"}
-                asideBody={months.length ? `${d.profMonths} of ${months.length} tracked months closed in profit.` : "Add more closed trades to unlock trend analysis."}
-            />
-
-            {/* KPI strip */}
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(205px, 1fr))", gap: 12, marginBottom: 16 }}>
-                <AnKpi T={T} tone="pos" label="Best trade" value={d.best ? anFull(d.best.pnl, true) : "--"} sub={d.best ? `${d.best.ticker} ${"\u00B7"} ${retOf(d.best)}` : "No winners yet"} />
-                <AnKpi T={T} tone="neg" label="Worst trade" value={d.worst ? anFull(d.worst.pnl) : "--"} sub={d.worst ? `${d.worst.ticker} ${"\u00B7"} ${retOf(d.worst)}` : "No losers yet"} />
-                <AnKpi T={T} tone={d.expectancy >= 0 ? "pos" : "neg"} label="Expectancy / trade" value={anFull(d.expectancy, true)} sub="Average outcome per closed trade" />
-                <AnKpi T={T} tone="gold" label="Payoff ratio" value={d.payoff ? `${d.payoff.toFixed(2)}x` : "--"} sub={`Avg win ${anCompact(d.avgWinAmt)} vs avg loss ${anCompact(d.avgLossAmt)}`} />
-                <AnKpi T={T} tone={equity.maxDD < 0 && stats.totalPnl >= 0 ? "pos" : undefined} label="Recovery factor" value={equity.maxDD < 0 ? `${(stats.totalPnl / Math.abs(equity.maxDD)).toFixed(2)}x` : "--"} sub="Net P&L / max drawdown" />
-                <AnKpi T={T} label="Longest streaks" value={`${equity.wStreak}W / ${equity.lStreak}L`} sub="Consecutive winners / losers" />
-                <AnKpi T={T} tone="pos" label="Best month" value={d.bestMonth ? anFull(d.bestMonth.pnl, true) : "--"} sub={d.bestMonth ? `${anMonthLabel(d.bestMonth.key, true)} ${"\u00B7"} ${d.bestMonth.n} trades` : ""} />
-                <AnKpi T={T} tone="neg" label="Worst month" value={d.worstMonth ? anFull(d.worstMonth.pnl) : "--"} sub={d.worstMonth ? `${anMonthLabel(d.worstMonth.key, true)} ${"\u00B7"} ${d.worstMonth.n} trades` : ""} />
-                <AnKpi T={T} label="Avg hold (W / L)" value={`${stats.avgHoldWin.toFixed(0)}d / ${stats.avgHoldLoss.toFixed(0)}d`} sub="Capital-weighted holding days" />
-                <AnKpi T={T} tone="pos" label="Gross profit" value={anCompact(d.grossProfit, true)} sub={`Gross loss ${anCompact(d.grossLoss)}`} />
-            </div>
-
-            {/* Equity curve */}
-            <AnPanel T={T} style={{ marginBottom: 16 }} title="Equity curve" subtitle="Cumulative realised P&L by exit date, with the drawdown from the running peak underneath."
-                right={<>
-                    <span style={{ fontSize: 11, color: T.subtext }}>Peak <b style={{ fontFamily: AN_MONO, color: T.pos }}>{anCompact(equity.peak, true)}</b></span>
-                    <span style={{ fontSize: 11, color: T.subtext }}>Net <b style={{ fontFamily: AN_MONO, color: stats.totalPnl >= 0 ? T.pos : T.neg }}>{anCompact(stats.totalPnl, true)}</b></span>
-                </>}>
-                <AnEquityChart pts={equity.pts} T={T} />
-            </AnPanel>
-
-            {/* Monthly P&L */}
-            <AnPanel T={T} style={{ marginBottom: 16 }} title="Monthly P&L" subtitle={`Net realised P&L by ${basis === "exit" ? "month of exit" : "month of entry"}. Dashed line is the monthly average.`}
-                right={<>
-                    <AnSeg T={T} value={basis} onChange={setBasis} options={[{ k: "exit", l: "Exit month" }, { k: "entry", l: "Entry month" }]} />
-                    <AnSeg T={T} value={activeYear} onChange={setYearFilter} options={[{ k: "all", l: "All" }, ...years.map(y => ({ k: y, l: y }))]} />
-                </>}>
-                <AnMonthlyChart months={visibleMonths} T={T} />
-            </AnPanel>
-
-            {/* Heatmap */}
-            <AnPanel T={T} style={{ marginBottom: 16 }} title="Seasonality heatmap" subtitle="Every month at a glance. Colour intensity scales with the size of the result; the bottom row shows which calendar months have paid you most across years.">
-                <AnHeatmap months={months} T={T} />
-            </AnPanel>
-
-            {/* Distribution + holding period */}
-            <div style={twoCol}>
-                <AnPanel T={T} title="Return distribution" subtitle="Closed trades grouped by return on invested capital.">
-                    <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
-                        {d.dist.map(b => (
-                            <div key={b.l} style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                                <div style={{ width: 104, fontSize: 11, color: T.subtext, fontFamily: AN_MONO, textAlign: "right", flexShrink: 0 }}>{b.l}</div>
-                                <div style={{ flex: 1, height: 20, background: T.mutedFill, borderRadius: 6, overflow: "hidden" }}>
-                                    <div style={{ width: `${(b.count / distMax) * 100}%`, minWidth: b.count ? 6 : 0, height: "100%", borderRadius: 6, background: b.hi <= 0 ? T.red : T.green, opacity: b.count ? 0.92 : 0, transition: "width .4s cubic-bezier(.4,0,.2,1)" }} />
-                                </div>
-                                <div style={{ width: 34, fontFamily: AN_MONO, fontSize: 12, fontWeight: 600, color: T.text, textAlign: "right" }}>{b.count}</div>
-                            </div>
-                        ))}
-                    </div>
-                </AnPanel>
-
-                <AnPanel T={T} title="Holding period" subtitle="How results change with how long you stay in a trade.">
-                    <div style={{ overflowX: "auto" }}>
-                        <div style={{ minWidth: 420 }}>
-                            <div style={{ display: "grid", gridTemplateColumns: "1.15fr .6fr .9fr 1.5fr", gap: 10, paddingBottom: 8, borderBottom: `1px solid ${T.border}`, fontSize: 11, fontWeight: 600, letterSpacing: ".1em", textTransform: "uppercase", color: T.muted }}>
-                                <div>Held</div><div style={{ textAlign: "right" }}>Trades</div><div style={{ textAlign: "right" }}>Win rate</div><div style={{ textAlign: "right" }}>Net P&L</div>
-                            </div>
-                            {d.hold.map(b => (
-                                <div key={b.l} style={{ display: "grid", gridTemplateColumns: "1.15fr .6fr .9fr 1.5fr", gap: 10, alignItems: "center", padding: "11px 0", borderBottom: `1px solid ${T.borderSubtle}` }}>
-                                    <div style={{ fontSize: 12, fontWeight: 600, color: T.text }}>{b.l}</div>
-                                    <div style={{ textAlign: "right", fontFamily: AN_MONO, fontSize: 12, color: T.subtext }}>{b.n}</div>
-                                    <div style={{ textAlign: "right", fontFamily: AN_MONO, fontSize: 12, color: T.subtext }}>{b.n ? `${b.winRate.toFixed(0)}%` : "--"}</div>
-                                    <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 4 }}>
-                                        <span style={{ fontFamily: AN_MONO, fontSize: 12, fontWeight: 600, color: b.net >= 0 ? T.pos : T.neg }}>{b.n ? anCompact(b.net, true) : "--"}</span>
-                                        <div style={{ width: "100%", height: 4, borderRadius: 6, background: T.mutedFill, overflow: "hidden" }}>
-                                            <div style={{ width: `${(Math.abs(b.net) / holdMax) * 100}%`, height: "100%", background: b.net >= 0 ? T.green : T.red }} />
-                                        </div>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    </div>
-                </AnPanel>
-            </div>
-
-            <AnSetupMistakes T={T} closed={closed} journal={journal} twoCol={twoCol} />
-
-            {/* Top winners / losers */}
-            <div style={twoCol}>
-                <AnPanel T={T} title="Top 5 winners" subtitle="Your biggest realised gains.">
-                    <AnTradeList T={T} rows={d.topWin} tone="pos" emptyText="No winning trades yet" />
-                </AnPanel>
-                <AnPanel T={T} title="Top 5 losers" subtitle="Where the most capital was lost.">
-                    <AnTradeList T={T} rows={d.topLoss} tone="neg" emptyText="No losing trades yet" />
-                </AnPanel>
-            </div>
-        </div>
-    );
-}
-
-
-//  CAPITAL GAINS 
-function getFY(dateStr) {
-    const d = new Date(dateStr);
-    const yr = d.getFullYear(), mo = d.getMonth();
-    const s = mo >= 3 ? yr : yr - 1;
-    return `${s}-${String(s + 1).slice(-2)}`;
-}
-
-// Indian numbering: 2,40,721.45
-function inr(v) {
-    if (v === 0) return "0.00";
-    const neg = v < 0;
-    const abs = Math.abs(v).toFixed(2);
-    const [intPart, dec] = abs.split(".");
-    let i = intPart;
-    if (i.length > 3) {
-        const last3 = i.slice(-3);
-        const rest = i.slice(0, -3);
-        const restFormatted = rest.replace(/\B(?=(\d{2})+(?!\d))/g, ",");
-        i = restFormatted + "," + last3;
-    }
-    return (neg ? "-" : "") + i + "." + dec;
-}
-
-function calcCapitalGainsFromRows(tradeRows) {
-    const closed = tradeRows.filter(t => t.exit_date);
-    const fyMap = {};
-    closed.forEach(t => {
-        const fy = getFY(t.exit_date);
-        const isLT = (t.days || 0) > 365;
-        if (!fyMap[fy]) fyMap[fy] = { st: { buy: 0, sell: 0 }, lt: { buy: 0, sell: 0 } };
-        if (isLT) { fyMap[fy].lt.buy += t.buyAmt; fyMap[fy].lt.sell += t.sellAmt; }
-        else { fyMap[fy].st.buy += t.buyAmt; fyMap[fy].st.sell += t.sellAmt; }
-    });
-    const FYS = ["2017-18", "2018-19", "2019-20", "2020-21", "2021-22", "2022-23", "2023-24", "2024-25", "2025-26", "2026-27", "2027-28", "2028-29"];
-    return FYS.map(fy => {
-        const d = fyMap[fy] || { st: { buy: 0, sell: 0 }, lt: { buy: 0, sell: 0 } };
-        return {
-            fy,
-            st: { buy: d.st.buy, sell: d.st.sell, pnl: d.st.sell - d.st.buy },
-            lt: { buy: d.lt.buy, sell: d.lt.sell, pnl: d.lt.sell - d.lt.buy },
-        };
-    });
-}
-
-function CapitalGains({ trades, tradeRows, rows: providedRows, T, session, isDemo }) {
-    const rows = providedRows || calcCapitalGainsFromRows(tradeRows || buildTradeRows(trades));
-    const tot = rows.reduce((a, r) => ({
-        st: { buy: a.st.buy + r.st.buy, sell: a.st.sell + r.st.sell, pnl: a.st.pnl + r.st.pnl },
-        lt: { buy: a.lt.buy + r.lt.buy, sell: a.lt.sell + r.lt.sell, pnl: a.lt.pnl + r.lt.pnl },
-    }), { st: { buy: 0, sell: 0, pnl: 0 }, lt: { buy: 0, sell: 0, pnl: 0 } });
-    const totalPnl = tot.st.pnl + tot.lt.pnl;
-
-    const now = new Date();
-    const curFYStart = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
-    const curFY = `${curFYStart}-${String(curFYStart + 1).slice(-2)}`;
-
-    // Cash | Futures tab (futures = business income by FY, not capital gains)
-    const [cgTab, setCgTabState] = useState(() => {
-        try { return localStorage.getItem("tv_cg_tab") === "futures" ? "futures" : "cash"; } catch { return "cash"; }
-    });
-    const setCgTab = (t) => { setCgTabState(t); try { localStorage.setItem("tv_cg_tab", t); } catch { /* ignore */ } };
-    const futCG = useFutData({ session, isDemo, getToken: async () => (await supabase.getValidToken()) || session?.access_token });
-    const futFY = useMemo(() => calcFutFYRows(futCG.stats.closed, getFY, curFY), [futCG.stats.closed, curFY]);
-    const futTotNet = futFY.reduce((s, r) => s + r.net, 0);
-    const futCur = futFY.find(r => r.fy === curFY) || { net: 0, turnover: 0, n: 0 };
-    const isFutTab = cgTab === "futures";
-    const signedInr = (v) => `${v >= 0 ? "+" : ""}${inr(v)}`;
-
-    // Styles
-    const isDark = T === THEMES.dark;
-    const isMobileTable = useViewportBelow(640);
-    const cellPad = isMobileTable ? "7px 8px" : "9px 14px";
-    const cellFs = isMobileTable ? 11.5 : 13;
-    const tableStyle = {
-        width: "100%", borderCollapse: "collapse", fontFamily: 'inherit',
-        fontSize: cellFs, tableLayout: "fixed",
-    };
-    const headerGreen = {
-        background: isDark ? "rgba(52,211,153,0.10)" : "rgba(13,122,95,0.07)", color: T.text, fontWeight: 600, fontSize: 11,
-        fontFamily: "'IBM Plex Mono', monospace", letterSpacing: ".14em", textAlign: "center",
-        padding: isMobileTable ? "8px 0" : "11px 0", borderBottom: `1px solid ${T.border}`
-    };
-    const subHeader = {
-        background: isDark ? "#0d1828" : "#fafaf8", color: T.muted, fontWeight: 600, fontSize: 10.5,
-        fontFamily: "'IBM Plex Mono', monospace", textTransform: "uppercase", letterSpacing: ".08em", textAlign: "right",
-        padding: cellPad, borderBottom: `1px solid ${T.border}`
-    };
-    const yearCell = {
-        fontWeight: 600, fontSize: isMobileTable ? 11 : 13, padding: cellPad, color: T.text,
-        background: T.surface, borderRight: `1px solid ${T.border}`, whiteSpace: "nowrap"
-    };
-    const numCell = (v, extra = {}) => ({
-        textAlign: "right", padding: cellPad, fontSize: cellFs, fontFamily: "'IBM Plex Mono', monospace", fontVariantNumeric: "tabular-nums",
-        color: v > 0 ? T.pos : v < 0 ? T.neg : T.muted,
-        ...extra
-    });
-    const divider = { borderLeft: `1px solid ${T.border}` };
-    const totStyle = { background: isDark ? "#0d1828" : "#fafaf8", borderTop: `1px solid ${T.border}` };
-
-    const N = ({ v, style = {} }) => <td style={{ ...numCell(v), ...style }}>{inr(v)}</td>;
-    // Plain cell for BUY/SELL  always use normal text color
-    const NPlain = ({ v, style = {} }) => <td style={{ textAlign: "right", padding: cellPad, fontSize: cellFs, color: v === 0 ? T.muted : T.text, ...style }}>{inr(v)}</td>;
-
-    return (
-        <div>
-            <JournalHero
-                T={T}
-                kicker="Journals / Capital Gains"
-                title="Financial-year gain book"
-                metrics={isFutTab ? [
-                    { label: "Total Net P&L (All Years)", value: signedInr(futTotNet), tone: futTotNet >= 0 ? "positive" : "negative", sub: "Futures \u00b7 non-speculative business income" },
-                    { label: `Net P&L ${curFY}`, value: signedInr(futCur.net), tone: futCur.net >= 0 ? "positive" : "negative", sub: `${futCur.n} closed trades this FY` },
-                    { label: `Turnover ${curFY}`, value: inr(futCur.turnover), tone: "neutral", sub: "Sum of absolute P&L per closed contract" },
-                ] : [
-                    { label: "Total P&L (All Years)", value: `${totalPnl >= 0 ? "+" : ""}${inr(totalPnl)}`, tone: totalPnl >= 0 ? "positive" : "negative", sub: "Short Term + Long Term" },
-                    { label: "Short Term P&L", value: `${tot.st.pnl >= 0 ? "+" : ""}${inr(tot.st.pnl)}`, tone: tot.st.pnl >= 0 ? "positive" : "negative", sub: "Held \u2264365 days \u00b7 Tax 20%" },
-                    { label: "Long Term P&L", value: `${tot.lt.pnl >= 0 ? "+" : ""}${inr(tot.lt.pnl)}`, tone: tot.lt.pnl >= 0 ? "positive" : "negative", sub: "Held >365 days \u00b7 Tax 12.5%" },
-                ]}
-                asideTitle="Current FY"
-                asideValue={curFY}
-                asideBody={isFutTab
-                    ? "Futures gains are bucketed by exit date into Indian financial years and taxed as business income, not capital gains."
-                    : "Realized gains are bucketed by exit date into Indian financial years from April to March."}
-            />
-            <SegmentedTabs T={T} value={cgTab} onChange={setCgTab} items={[
-                { id: "cash", label: "Cash" },
-                { id: "futures", label: "Futures", count: futCG.rows.length },
-            ]} />
-            {isFutTab ? <FutTaxTable T={T} rows={futFY} curFY={curFY} /> : (<>
-
-            {/* Main table */}
-            <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, overflow: "auto", WebkitOverflowScrolling: "touch", boxShadow: `0 2px 8px ${T.shadow}` }}>
-                <table style={{ ...tableStyle, minWidth: 700 }}>
-                    <colgroup>
-                        <col style={{ width: "10%" }} />
-                        <col style={{ width: "15%" }} /><col style={{ width: "15%" }} /><col style={{ width: "15%" }} />
-                        <col style={{ width: "15%" }} /><col style={{ width: "15%" }} /><col style={{ width: "15%" }} />
-                    </colgroup>
-                    <thead>
-                        {/* Row 1: SHORT TERM / LONG TERM banners */}
-                        <tr>
-                            <td rowSpan={2} style={{ ...subHeader, textAlign: "left", paddingLeft: 16, verticalAlign: "middle", borderRight: `1px solid ${T.border}`, fontSize: 12 }}>TOTAL</td>
-                            <td colSpan={3} style={{ ...headerGreen, borderRight: `2px solid ${T.surface}` }}>SHORT TERM</td>
-                            <td colSpan={3} style={headerGreen}>LONG TERM</td>
-                        </tr>
-                        {/* Row 2: BUY / SELL / P&L */}
-                        <tr>
-                            <td style={subHeader}>BUY</td>
-                            <td style={subHeader}>SELL</td>
-                            <td style={subHeader}>P&amp;L</td>
-                            <td style={{ ...subHeader, ...divider }}>BUY</td>
-                            <td style={subHeader}>SELL</td>
-                            <td style={subHeader}>P&amp;L</td>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {rows.map((r, i) => {
-                            const isFuture = r.fy > curFY;
-                            const rowBg = i % 2 === 0 ? T.card : T.surface;
-                            const dimStyle = isFuture ? { opacity: 0.4 } : {};
-                            return (
-                                <tr key={r.fy} style={{ background: rowBg, borderTop: `1px solid ${T.border}`, ...dimStyle }}>
-                                    <td style={yearCell}>{r.fy}</td>
-                                    <NPlain v={r.st.buy} />
-                                    <NPlain v={r.st.sell} />
-                                    <N v={r.st.pnl} />
-                                    <NPlain v={r.lt.buy} style={divider} />
-                                    <NPlain v={r.lt.sell} />
-                                    <N v={r.lt.pnl} />
-                                </tr>
-                            );
-                        })}
-                        {/* Totals row */}
-                        <tr style={totStyle}>
-                            <td style={{ ...yearCell, color: T.greenText, background: "transparent" }}>TOTAL</td>
-                            <NPlain v={tot.st.buy} />
-                            <NPlain v={tot.st.sell} />
-                            <N v={tot.st.pnl} />
-                            <NPlain v={tot.lt.buy} style={divider} />
-                            <NPlain v={tot.lt.sell} />
-                            <N v={tot.lt.pnl} />
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
-
-            {/* Tax footnotes */}
-            <div style={{ marginTop: 14, display: "flex", gap: 24, flexWrap: "wrap", fontSize: 12, color: T.muted }}>
-                <span> <strong style={{ color: T.subtext }}>STCG</strong>  15% (before Jul 2024) / 20% (after)</span>
-                <span> <strong style={{ color: T.subtext }}>LTCG</strong>  10% above 1L (before Jul 2024) / 12.5% (after)</span>
-            </div>
-            </>)}
-        </div>
-    );
-}
-
+// The Journal pages live in JournalSuite.jsx.
 
 //  PORTFOLIO (LIVE PRICES) 
 // NOTE: Live intraday price overlay (previously multi-source Yahoo Finance
@@ -6793,1607 +5223,12 @@ async function trigger52wFetch(authToken, onProgress) {
     };
 }
 
-function Portfolio({ trades, T, session, embedded = false }) {
-    const { quotes, setQuotes } = useContext(QuoteContext);
-    const [portfolioRows, setPortfolioRows] = useState([]);
-    const [loading, setLoading] = useState(false);
-    const [lastRefresh, setLastRefresh] = useState(null);
-    const [fetchError, setFetchError] = useState(null);
-    const [sortCol, setSortCol] = useState("curVal");
-    const [sortDir, setSortDir] = useState("desc");
-    const [expandedTicker, setExpandedTicker] = useState(null);
-
-    // ---- Load cached table on mount for instant paint, then refresh from DB ----
-    // Cache keys are namespaced per user_id so a browser/device shared by more
-    // than one account (or a re-login as someone else) never paints one
-    // user's cached holdings into another user's view before the live fetch
-    // lands.
-    const uid = session?.user?.id || null;
-    useEffect(() => {
-        if (!uid) { setPortfolioRows([]); return; }
-        try {
-            const cached = localStorage.getItem(`tv_portfolio_table_${uid}`);
-            const ts = localStorage.getItem(`tv_portfolio_timestamp_${uid}`);
-            setPortfolioRows(cached ? JSON.parse(cached) : []);
-            setLastRefresh(ts ? new Date(ts) : null);
-        } catch (e) {
-            console.error("Cache load error", e);
-        }
-        fetchPortfolio();
-    }, [uid]);
-
-    // Fetch the precomputed `portfolio` table directly  no client-side FIFO
-    // lot-matching against trades and no per-ticker bhav_copy calls. cur_price,
-    // cur_value, apprc_percent and alloc_percent are all pre-joined server-side.
-    // Scoped to the signed-in user: `portfolio` holds rows for every user, so
-    // both the query filter (user_id=eq.) and the auth header (the user's own
-    // access token, not just the anon key) are required  RLS should also
-    // enforce this server-side, but we never rely on that alone.
-    const fetchPortfolio = async () => {
-        if (!session?.user?.id || !session?.access_token) {
-            setFetchError("Sign in to load your portfolio.");
-            return;
-        }
-        setLoading(true); setFetchError(null);
-        try {
-            const url = `${SUPABASE_URL}/rest/v1/portfolio?select=*&user_id=eq.${session.user.id}&order=cur_value.desc`;
-            const r = await fetch(url, {
-                headers: supabase._h(session.access_token),
-                signal: AbortSignal.timeout(8000),
-            });
-            if (!r.ok) throw new Error(`HTTP ${r.status}`);
-            const data = await r.json();
-            setPortfolioRows(data);
-            setLastRefresh(new Date());
-
-            // Feed QuoteContext + localStorage so the Dashboard "wallet" card and
-            // the Funds/XIRR tab (both keyed off ticker -> currentPrice) keep
-            // working without needing their own price fetch.
-            const quoteMap = {};
-            data.forEach(p => {
-                if (p.symbol) quoteMap[p.symbol] = { currentPrice: Number(p.cur_price), name: p.stock_name };
-            });
-            setQuotes(quoteMap);
-
-            const totalUnrealizedNow = data.reduce(
-                (s, p) => s + (Number(p.cur_value) - Number(p.buy_price) * Number(p.shares)), 0
-            );
-            try {
-                localStorage.setItem(`tv_portfolio_table_${session.user.id}`, JSON.stringify(data));
-                localStorage.setItem(`tv_portfolio_timestamp_${session.user.id}`, new Date().toISOString());
-                localStorage.setItem(`tv_portfolio_quotes_${session.user.id}`, JSON.stringify(quoteMap));
-                localStorage.setItem(`tv_portfolio_unrealized_${session.user.id}`, JSON.stringify({ value: totalUnrealizedNow, ts: Date.now() }));
-                window.dispatchEvent(new CustomEvent("tv-portfolio-updated", { detail: { totalUnrealized: totalUnrealizedNow } }));
-            } catch { }
-        } catch (e) {
-            console.error("Portfolio fetch error", e);
-            setFetchError("Could not load the portfolio table. Showing last cached data.");
-        }
-        setLoading(false);
-    };
-
-    const rows = useMemo(() => portfolioRows.map(p => {
-        const curPrice = p.cur_price != null ? Number(p.cur_price) : null;
-        const buyPrice = Number(p.buy_price);
-        const openQty = Number(p.shares);
-        const curVal = p.cur_value != null ? Number(p.cur_value) : (curPrice || buyPrice) * openQty;
-        const invVal = buyPrice * openQty;
-        // prev_close isn't part of the `portfolio` view's current column set;
-        // read it defensively so today's-P&L support activates automatically
-        // once/if the view exposes it, without breaking on its absence.
-        const prevClose = p.prev_close != null ? Number(p.prev_close) : null;
-        const dayPnl = (prevClose != null && curPrice != null) ? (curPrice - prevClose) * openQty : null;
-        const dayPnlPct = (prevClose != null && curPrice != null && prevClose !== 0)
-            ? ((curPrice - prevClose) / prevClose) * 100 : null;
-        // The true "as of" timestamp for this row's price: the `portfolio`
-        // table's own `updated_at` column, not the moment this browser tab
-        // happened to fetch the row.
-        const priceUpdatedAt = p.updated_at ? new Date(p.updated_at) : null;
-        return {
-            ticker: p.symbol,
-            name: p.stock_name || p.symbol,
-            currentPrice: curPrice,
-            avgBuyPrice: buyPrice,
-            openQty,
-            curVal,
-            invVal,
-            apprc: p.apprc_percent != null ? Number(p.apprc_percent) : null,
-            alloc: p.alloc_percent != null ? Number(p.alloc_percent) : 0,
-            unrealPnl: curVal - invVal,
-            prevClose,
-            dayPnl,
-            dayPnlPct,
-            priceUpdatedAt,
-            loaded: curPrice != null,
-        };
-    }), [portfolioRows]);
-
-    const sorted = useMemo(() => [...rows].sort((a, b) => {
-        const av = a[sortCol] ?? (sortDir === "asc" ? Infinity : -Infinity);
-        const bv = b[sortCol] ?? (sortDir === "asc" ? Infinity : -Infinity);
-        return sortDir === "asc" ? av - bv : bv - av;
-    }), [rows, sortCol, sortDir]);
-
-    const totalInvested = rows.reduce((s, r) => s + r.invVal, 0);
-    const totalCurrent = rows.reduce((s, r) => s + r.curVal, 0);
-    const totalUnrealized = totalCurrent - totalInvested;
-    const hasDayData = rows.some(r => r.dayPnl != null);
-    const totalDayPnl = hasDayData ? rows.reduce((s, r) => s + (r.dayPnl || 0), 0) : null;
-    const totalDayPnlPct = hasDayData && totalCurrent - (totalDayPnl || 0) !== 0
-        ? (totalDayPnl / (totalCurrent - totalDayPnl)) * 100 : null;
-    // "Prices updated" should reflect actual data freshness (the oldest of
-    // each ticker's latest bhav_copy.created_at), not just when this tab
-    // last fetched from Supabase. Falls back to the client fetch time if
-    // the portfolio view doesn't expose updated_at yet.
-    const priceTimestamps = rows.map(r => r.priceUpdatedAt).filter(Boolean);
-    const pricesAsOf = priceTimestamps.length
-        ? new Date(Math.min(...priceTimestamps.map(d => d.getTime())))
-        : lastRefresh;
-    const fmtRefresh = ts => {
-        if (!ts) return null;
-        const d = ts instanceof Date ? ts : new Date(ts);
-        return `${d.toLocaleDateString("en-IN", { day: "2-digit", month: "short" })}, ${d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true })}`;
-    };
-
-    const toggleSort = col => {
-        if (sortCol === col) setSortDir(d => d === "asc" ? "desc" : "asc");
-        else { setSortCol(col); setSortDir("desc"); }
-    };
-    const pnlColor = v => v == null ? T.muted : v > 0 ? T.pos : v < 0 ? T.neg : T.muted;
-    const mono = { fontFamily: "'IBM Plex Mono', monospace", fontVariantNumeric: "tabular-nums" };
-
-    const thBase = {
-        padding: "10px 14px", fontSize: 11, fontWeight: 600, textTransform: "uppercase",
-        letterSpacing: ".08em", background: T.surface, whiteSpace: "nowrap", cursor: "pointer",
-        userSelect: "none", position: "sticky", top: 0
-    };
-    const Th = ({ col, label, left = false }) => (
-        <th onClick={() => toggleSort(col)} style={{
-            ...thBase, textAlign: left ? "left" : "right",
-            color: sortCol === col ? T.greenText : T.subtext,
-            borderBottom: `2px solid ${sortCol === col ? T.green : T.border}`
-        }}>
-            {label}{sortCol === col ? (sortDir === "asc" ? " " : " ") : ""}
-        </th>
-    );
-    const td = (extra = {}) => ({ padding: "10px 12px", fontSize: 13, borderTop: `1px solid ${T.border}`, verticalAlign: "middle", ...extra });
-
-    const Badge = ({ v, suffix = "%" }) => v == null ? <span style={{ color: T.muted }}></span> : (
-        <span style={{
-            display: "inline-flex", alignItems: "center", justifyContent: "center", padding: "2px 8px", borderRadius: 100,
-            fontSize: 11, fontWeight: 600, background: v >= 0 ? T.greenGlow : T.redGlow, color: pnlColor(v)
-        }}>
-            {v >= 0 ? "+" : ""}{v.toFixed(2)}{suffix}
-        </span>
-    );
-
-    if (embedded) {
-        return (
-            <div style={{ marginTop: 32 }}>
-                <div style={{
-                    display: "flex",
-                    alignItems: "end",
-                    justifyContent: "space-between",
-                    gap: 16,
-                    marginBottom: 14,
-                }}>
-                    <div>
-                        <div style={{ fontSize: 15, fontWeight: 600, letterSpacing: "-.02em", color: T.text, marginBottom: 4 }}>Open holdings</div>
-                        <div style={{ fontSize: 12, color: T.subtext }}>
-                            {rows.length} position{rows.length === 1 ? "" : "s"}{fmtRefresh(pricesAsOf) ? `, prices as of ${fmtRefresh(pricesAsOf)}` : ""}
-                        </div>
-                    </div>
-                    <button className="btn-add" onClick={fetchPortfolio} disabled={loading} style={{ opacity: loading ? 0.6 : 1 }}>
-                        {loading ? " Refreshing" : " Refresh"}
-                    </button>
-                </div>
-
-                {/* Summary strip — horizontally scrollable so cards don't get
-                    squeezed on narrow/mobile viewports, matching the table's
-                    own overflow-x pattern below. */}
-                {rows.length > 0 && (() => {
-                    const f0 = v => Math.abs(v).toLocaleString("en-IN", { maximumFractionDigits: 0 });
-                    const sg = v => `${v >= 0 ? "+" : "\u2212"}\u20B9${f0(v)}`;
-                    const top = rows.reduce((m, x) => (x.alloc ?? 0) > (m?.alloc ?? -1) ? x : m, null);
-                    const palette = [T.accent, "#3b6ea5", "#6f93bd", "#9db6d3", "#c3d1e2", T.muted];
-                    const segs = [...rows].filter(x => (x.alloc ?? 0) > 0).sort((x, y) => y.alloc - x.alloc);
-                    const shown = segs.slice(0, 5), rest = segs.slice(5).reduce((a, x) => a + x.alloc, 0);
-                    const cards = [
-                        { label: "Portfolio value", value: "\u20B9" + f0(totalCurrent), color: T.text },
-                        { label: "Invested", value: "\u20B9" + f0(totalInvested), color: T.text },
-                        ...(hasDayData ? [{
-                            label: "Today's P&L",
-                            value: sg(totalDayPnl),
-                            color: pnlColor(totalDayPnl),
-                            sub: totalDayPnlPct != null ? `${totalDayPnlPct >= 0 ? "+" : ""}${totalDayPnlPct.toFixed(2)}%` : null,
-                        }] : []),
-                        {
-                            label: "Unrealised P&L",
-                            value: sg(totalUnrealized),
-                            color: pnlColor(totalUnrealized),
-                            sub: totalInvested > 0 ? `${totalUnrealized >= 0 ? "+" : ""}${((totalUnrealized / totalInvested) * 100).toFixed(2)}%` : null,
-                        },
-                        ...(top ? [{ label: "Largest position", value: top.ticker, color: T.text, sub: `${top.alloc.toFixed(1)}% of portfolio`, subNeutral: true }] : []),
-                    ];
-                    return (
-                        <div style={{
-                            background: T.card,
-                            border: `1px solid ${T.border}`,
-                            borderRadius: 10,
-                            overflow: "hidden",
-                            marginBottom: 16,
-                            boxShadow: `0 1px 2px ${T.shadow}`,
-                        }}>
-                            <div className="pf-strip">
-                                {cards.map((c, idx) => (
-                                    <div key={c.label} className="pf-cell">
-                                        <div style={{ fontSize: 12, fontWeight: 500, color: T.subtext, marginBottom: 6, whiteSpace: "nowrap" }}>{c.label}</div>
-                                        <div style={{ ...mono, color: c.color }} className="pf-val">{c.value}</div>
-                                        {c.sub && (
-                                            <div style={{ fontSize: 12, fontWeight: 600, color: c.subNeutral ? T.subtext : c.color, marginTop: 3 }}>{c.sub}</div>
-                                        )}
-                                    </div>
-                                ))}
-                            </div>
-                            {segs.length > 1 && (
-                                <div style={{ padding: "14px 22px 16px", borderTop: `1px solid ${T.border}` }}>
-                                    <div style={{ display: "flex", height: 8, borderRadius: 999, overflow: "hidden", gap: 2 }}>
-                                        {shown.map((x, i) => <div key={x.ticker} title={`${x.ticker} ${x.alloc.toFixed(1)}%`} style={{ width: `${x.alloc}%`, background: palette[i] }} />)}
-                                        {rest > 0 && <div title={`Others ${rest.toFixed(1)}%`} style={{ width: `${rest}%`, background: palette[5] }} />}
-                                    </div>
-                                    <div style={{ display: "flex", gap: 16, flexWrap: "wrap", marginTop: 10, fontSize: 12, color: T.subtext }}>
-                                        {shown.map((x, i) => <span key={x.ticker} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><i style={{ width: 8, height: 8, borderRadius: 2, background: palette[i] }} />{x.ticker} <b style={{ ...mono, fontWeight: 600, color: T.text }}>{x.alloc.toFixed(1)}%</b></span>)}
-                                        {rest > 0 && <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><i style={{ width: 8, height: 8, borderRadius: 2, background: palette[5] }} />Others <b style={{ ...mono, fontWeight: 600, color: T.text }}>{rest.toFixed(1)}%</b></span>}
-                                    </div>
-                                </div>
-                            )}
-                        </div>
-                    );
-                })()}
-
-                {fetchError && (
-                    <div style={{ background: T.redGlow, border: `1px solid ${T.red}22`, borderRadius: 10, padding: "12px 16px", marginBottom: 16 }}>
-                        <div style={{ fontWeight: 600, fontSize: 13, color: T.redText }}>{fetchError}</div>
-                    </div>
-                )}
-
-                {rows.length === 0 ? (
-                    <div className="empty">
-                        <div className="empty-icon"></div>
-                        <div className="empty-text">No open positions</div>
-                        <div style={{ color: T.muted, fontSize: 13, marginTop: 6 }}>Add rows to the portfolio table to see holdings here.</div>
-                    </div>
-                ) : (
-                    <div style={{
-                        background: T.card,
-                        border: `1px solid ${T.border}`,
-                        borderRadius: 10,
-                        overflow: "hidden",
-                        boxShadow: `0 1px 2px ${T.shadow}`,
-                    }}>
-                        <div style={{ overflowX: "auto", overflowY: "hidden", WebkitOverflowScrolling: "touch", touchAction: "pan-x" }}>
-                            <table className="pf-table" style={{ width: "100%", borderCollapse: "separate", borderSpacing: 0, minWidth: 920 }}>
-                                <thead>
-                                    <tr>
-                                        {["Symbol", "Company", "LTP", "Avg cost", "Qty", "Market value", "Unrealised P&L", "Weight"].map((label, idx) => (
-                                            <th
-                                                key={label}
-                                                style={{
-                                                    padding: "12px 16px",
-                                                    fontSize: 12,
-                                                    color: T.subtext,
-                                                    fontWeight: 600,
-                                                    textAlign: idx < 2 ? "left" : "right",
-                                                    background: T.tableHead,
-                                                    borderBottom: `1px solid ${T.border}`,
-                                                    whiteSpace: "nowrap",
-                                                }}
-                                            >
-                                                {label}
-                                            </th>
-                                        ))}
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {sorted.map((r, i) => {
-                                        const rowBg = T.card;
-                                        const isExpanded = expandedTicker === r.ticker;
-                                        const tickerTrades = (trades || [])
-                                            .filter(t => (t.ticker || "").toUpperCase() === r.ticker.toUpperCase())
-                                            .sort((a, b) => new Date(a.entry_date) - new Date(b.entry_date));
-                                        return (
-                                            <Fragment key={r.ticker}>
-                                                <tr style={{ background: isExpanded ? T.tableHover : rowBg, transition: "background .12s ease", cursor: "pointer" }}
-                                                    onClick={() => setExpandedTicker(isExpanded ? null : r.ticker)}
-                                                    onMouseOver={e => {
-                                                        e.currentTarget.style.background = T.tableHover;
-                                                    }}
-                                                    onMouseOut={e => e.currentTarget.style.background = isExpanded ? T.tableHover : rowBg}>
-                                                    <td style={td({ textAlign: "left", padding: "14px 16px" })}>
-                                                        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                                                            <span style={{
-                                                                fontSize: 11,
-                                                                color: T.subtext,
-                                                                transform: isExpanded ? "rotate(90deg)" : "none",
-                                                                transition: "transform .12s ease",
-                                                                display: "inline-block",
-                                                                width: 8,
-                                                            }}>{"\u25B8"}</span>
-                                                            <span style={{ fontWeight: 600, color: T.text, ...mono, fontSize: 13, letterSpacing: ".01em" }}>{r.ticker}</span>
-                                                        </div>
-                                                    </td>
-                                                    <td style={td({ textAlign: "left", padding: "14px 16px", maxWidth: 180, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 12, color: T.text, fontWeight: 600 })}>{r.name}</td>
-                                                    <td style={td({ textAlign: "right", padding: "14px 16px", ...mono, fontWeight: 600, color: r.currentPrice != null ? T.text : T.muted })}>
-                                                        {r.currentPrice != null ? r.currentPrice.toLocaleString("en-IN", { maximumFractionDigits: 2 }) : "--"}
-                                                    </td>
-                                                    <td style={td({ textAlign: "right", padding: "14px 16px", ...mono, color: T.subtext })}>
-                                                        {r.avgBuyPrice != null ? r.avgBuyPrice.toLocaleString("en-IN", { maximumFractionDigits: 2 }) : "--"}
-                                                    </td>
-                                                    <td style={td({ textAlign: "right", padding: "14px 16px", ...mono })}>
-                                                        {r.openQty != null ? r.openQty.toLocaleString("en-IN") : "--"}
-                                                    </td>
-                                                    <td style={td({ textAlign: "right", padding: "14px 16px", ...mono, fontWeight: 600 })}>{r.curVal != null ? "\u20B9" + inr(r.curVal) : "--"}</td>
-                                                    <td style={td({ textAlign: "right", padding: "14px 16px" })}>
-                                                        {r.apprc == null ? (
-                                                            <span style={{ color: T.muted, fontSize: 11 }}>--</span>
-                                                        ) : (
-                                                            <div>
-                                                                <span style={{
-                                                                    display: "inline-flex",
-                                                                    alignItems: "center",
-                                                                    justifyContent: "center",
-                                                                    padding: "4px 10px",
-                                                                    borderRadius: 999,
-                                                                    background: r.apprc >= 0 ? T.posFill : T.negFill,
-                                                                    color: r.apprc >= 0 ? T.greenText : T.redText,
-                                                                    fontSize: 11,
-                                                                    fontWeight: 600,
-                                                                    letterSpacing: ".01em",
-                                                                }}>
-                                                                    {r.apprc >= 0 ? "+" : "\u2212"}{Math.abs(r.apprc).toFixed(2)}%
-                                                                </span>
-                                                                <div style={{ ...mono, fontSize: 11, fontWeight: 500, color: T.subtext, marginTop: 4 }}>
-                                                                    {r.unrealPnl >= 0 ? "+" : "\u2212"}{"\u20B9"}{inr(Math.abs(r.unrealPnl))}
-                                                                </div>
-                                                            </div>
-                                                        )}
-                                                    </td>
-                                                    <td style={td({ textAlign: "right", padding: "14px 16px" })}>
-                                                        <div style={{ display: "flex", alignItems: "center", gap: 6, justifyContent: "flex-end" }}>
-                                                            <div style={{ width: 56, height: 5, background: T.mutedFill, borderRadius: 999, overflow: "hidden", flexShrink: 0 }}>
-                                                                <div style={{ width: `${Math.min(Math.max(r.alloc ?? 0, 0), 100)}%`, height: "100%", background: T.accent, borderRadius: 999 }} />
-                                                            </div>
-                                                            <span style={{ ...mono, fontSize: 11, color: T.subtext, minWidth: 38, textAlign: "right" }}>{r.alloc != null ? `${r.alloc.toFixed(1)}%` : "--"}</span>
-                                                        </div>
-                                                    </td>
-                                                </tr>
-                                                {isExpanded && (
-                                                    <tr style={{ background: T.surface }}>
-                                                        <td colSpan={8} style={{ padding: "16px 24px 20px 42px", borderTop: `1px solid ${T.border}` }}>
-                                                            <div style={{ fontSize: 12, fontWeight: 600, color: T.text, marginBottom: 10 }}>
-                                                                Trade history
-                                                            </div>
-                                                            {tickerTrades.length === 0 ? (
-                                                                <div style={{ fontSize: 12, color: T.muted }}>No matching entries in your trade log for this ticker.</div>
-                                                            ) : (
-                                                                <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 12 }}>
-                                                                    {tickerTrades.map(t => (
-                                                                        <div key={t.id} style={{ display: "flex", gap: 14, fontSize: 12, ...mono, color: T.text }}>
-                                                                            <span style={{ color: T.subtext, minWidth: 90 }}>{new Date(t.entry_date).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}</span>
-                                                                            <span style={{ color: T.greenText, fontWeight: 600 }}>Buy</span>
-                                                                            <span>{Number(t.buy_qty).toLocaleString("en-IN")} @ {Number(t.buy_price).toLocaleString("en-IN", { maximumFractionDigits: 2 })}</span>
-                                                                            {t.exit_date && (
-                                                                                <span style={{ color: T.muted }}>
-                                                                                    &mdash; closed {new Date(t.exit_date).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })} @ {Number(t.sell_price).toLocaleString("en-IN", { maximumFractionDigits: 2 })}
-                                                                                </span>
-                                                                            )}
-                                                                        </div>
-                                                                    ))}
-                                                                </div>
-                                                            )}
-                                                            <div style={{ display: "flex", gap: 24, fontSize: 12, flexWrap: "wrap" }}>
-                                                                <div><span style={{ color: T.subtext }}>Position: </span><span style={{ ...mono, fontWeight: 600 }}>{r.openQty.toLocaleString("en-IN")} shares</span></div>
-                                                                <div><span style={{ color: T.subtext }}>Invested: </span><span style={{ ...mono, fontWeight: 600 }}>{inr(r.invVal)}</span></div>
-                                                                <div><span style={{ color: T.subtext }}>Current: </span><span style={{ ...mono, fontWeight: 600 }}>{inr(r.curVal)}</span></div>
-                                                                <div><span style={{ color: T.subtext }}>Unrealized: </span><span style={{ ...mono, fontWeight: 600, color: r.unrealPnl >= 0 ? T.greenText : T.redText }}>{r.unrealPnl >= 0 ? "+" : ""}{inr(r.unrealPnl)}{r.apprc != null ? ` (${r.apprc >= 0 ? "+" : ""}${r.apprc.toFixed(2)}%)` : ""}</span></div>
-                                                            </div>
-                                                        </td>
-                                                    </tr>
-                                                )}
-                                            </Fragment>
-                                        );
-                                    })}
-                                </tbody>
-                                <tfoot>
-                                    <tr style={{ background: T.tableHead }}>
-                                        <td colSpan={5} style={td({ padding: "13px 16px", fontWeight: 600, fontSize: 12, color: T.subtext })}>Total, {rows.length} positions</td>
-                                        <td style={td({ textAlign: "right", padding: "13px 16px", ...mono, fontWeight: 600 })}>{"\u20B9"}{inr(totalCurrent)}</td>
-                                        <td style={td({ textAlign: "right", padding: "13px 16px", ...mono, fontWeight: 600, color: pnlColor(totalUnrealized) })}>{totalUnrealized >= 0 ? "+" : "\u2212"}{"\u20B9"}{inr(Math.abs(totalUnrealized))}</td>
-                                        <td style={td({ textAlign: "right", padding: "13px 16px", ...mono, color: T.subtext })}>100%</td>
-                                    </tr>
-                                </tfoot>
-                            </table>
-                        </div>
-                    </div>
-                )}
-            </div>
-        );
-    }
-
-    return (
-        <div>
-            <JournalHero
-                T={T}
-                kicker="Journals / Portfolio"
-                title="Live holdings in one premium blotter"
-                metrics={[
-                    { label: "Portfolio value", value: inr(totalCurrent), tone: "positive", sub: `${rows.length} open holdings` },
-                    { label: "Unrealized P&L", value: `${totalUnrealized >= 0 ? "+" : ""}${inr(totalUnrealized)}`, tone: totalUnrealized >= 0 ? "positive" : "negative", sub: totalInvested > 0 ? `${((totalUnrealized / totalInvested) * 100).toFixed(2)}% on invested capital` : "Awaiting positions" },
-                ]}
-                actions={<button className="btn-add" onClick={fetchPortfolio} disabled={loading} style={{ opacity: loading ? 0.6 : 1 }}>{loading ? " Refreshing" : " Refresh"}</button>}
-
-            />
-
-            {/* Summary cards */}
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 14, marginBottom: 24 }}>
-                <div className="stat-card hero">
-                    <div className="stat-label">Portfolio Value</div>
-                    <div className="stat-value hero green" style={{ fontSize: 20 }}>{inr(totalCurrent)}</div>
-                    <div className="stat-sub">{rows.length} stocks held</div>
-                </div>
-                <div className="stat-card">
-                    <div className="stat-label">Invested Value</div>
-                    <div className="stat-value" style={{ fontSize: 20, ...mono }}>{inr(totalInvested)}</div>
-                    <div className="stat-sub">Avg cost basis</div>
-                </div>
-                <div className="stat-card" style={{ borderColor: totalUnrealized >= 0 ? T.green + "88" : T.red + "55" }}>
-                    <div className="stat-label">Unrealized P&amp;L</div>
-                    <div className="stat-value" style={{ fontSize: 20, color: pnlColor(totalUnrealized), ...mono }}>
-                        {totalUnrealized >= 0 ? "+" : ""}{inr(totalUnrealized)}
-                    </div>
-                    <div className="stat-sub" style={{ color: pnlColor(totalUnrealized) }}>
-                        {totalInvested > 0 ? ((totalUnrealized / totalInvested) * 100).toFixed(2) : 0}% overall
-                    </div>
-                </div>
-            </div>
-
-
-            {/* Fetch error banner */}
-            {fetchError && (
-                <div style={{ background: T.redGlow, border: `1px solid ${T.red}44`, borderRadius: 10, padding: "12px 16px", marginBottom: 16 }}>
-                    <div style={{ fontWeight: 600, fontSize: 13, color: T.redText }}>{fetchError}</div>
-                </div>
-            )}
-
-            {rows.length === 0 ? (
-                <div className="empty">
-                    <div className="empty-icon"></div>
-                    <div className="empty-text">No open positions</div>
-                    <div style={{ color: T.muted, fontSize: 13, marginTop: 6 }}>Add rows to the portfolio table to see holdings here.</div>
-                </div>
-            ) : (
-                <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, overflow: "hidden", boxShadow: `0 2px 8px ${T.shadow}` }}>
-                    <div style={{ overflowX: "auto", overflowY: "hidden", WebkitOverflowScrolling: "touch", touchAction: "pan-x" }}>
-                        <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 920 }}>
-                            <thead>
-                                <tr>
-                                    <Th col="ticker" label="Symbol" left />
-                                    <Th col="name" label="Stock Name" left />
-                                    <Th col="currentPrice" label="Cur Price" />
-                                    <Th col="avgBuyPrice" label="Buy Price" />
-                                    <Th col="openQty" label="Shares" />
-                                    <Th col="curVal" label="Cur Value" />
-                                    <Th col="apprc" label="Apprc %" />
-                                    <Th col="alloc" label="Alloc %" />
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {sorted.map((r, i) => {
-                                    const rowBg = i % 2 === 0 ? T.card : T.surface;
-                                    return (
-                                        <tr key={r.ticker} style={{ background: rowBg, transition: "background .1s" }}
-                                            onMouseOver={e => e.currentTarget.style.background = T.hover}
-                                            onMouseOut={e => e.currentTarget.style.background = rowBg}>
-                                            {/* Symbol */}
-                                            <td style={td({ textAlign: "left" })}>
-                                                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                                                    <span style={{ fontWeight: 600, color: T.greenText, ...mono, fontSize: 12 }}>{r.ticker}</span>
-                                                    {!r.loaded && <span style={{ fontSize: 11, color: T.redText, background: T.redGlow, padding: "1px 5px", borderRadius: 6 }}>!</span>}
-                                                </div>
-                                            </td>
-                                            {/* Name */}
-                                            <td style={td({ textAlign: "left", maxWidth: 180, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 12, color: T.subtext })}>
-                                                {r.name}
-                                            </td>
-                                            {/* Current Price */}
-                                            <td style={td({ textAlign: "right", ...mono, fontWeight: 600, color: r.currentPrice ? T.text : T.muted })}>
-                                                {r.currentPrice ? `${r.currentPrice.toFixed(2)}` : ""}
-                                            </td>
-                                            {/* Avg Buy Price */}
-                                            <td style={td({ textAlign: "right", ...mono, color: T.subtext })}>
-                                                {r.avgBuyPrice.toFixed(2)}
-                                            </td>
-                                            {/* Shares */}
-                                            <td style={td({ textAlign: "right", ...mono })}>{r.openQty.toLocaleString("en-IN")}</td>
-                                            {/* Current Value */}
-                                            <td style={td({ textAlign: "right", ...mono, fontWeight: 600 })}>{inr(r.curVal)}</td>
-                                            {/* Appreciation % badge */}
-                                            <td style={td({ textAlign: "right" })}><Badge v={r.apprc} /></td>
-                                            {/* Allocation mini bar */}
-                                            <td style={td({ textAlign: "right" })}>
-                                                <div style={{ display: "flex", alignItems: "center", gap: 6, justifyContent: "flex-end" }}>
-                                                    <div style={{ width: 44, height: 4, background: T.border, borderRadius: 2, overflow: "hidden", flexShrink: 0 }}>
-                                                        <div style={{ width: `${Math.min(r.alloc, 100)}%`, height: "100%", background: T.green, borderRadius: 2 }} />
-                                                    </div>
-                                                    <span style={{ ...mono, fontSize: 11, color: T.subtext, minWidth: 34, textAlign: "right" }}>
-                                                        {r.alloc.toFixed(1)}%
-                                                    </span>
-                                                </div>
-                                            </td>
-                                        </tr>
-                                    );
-                                })}
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-            )}
-
-        </div>
-    );
-}
-
-
-//  XIRR IMPLEMENTATION 
-// Standard Newton-Raphson XIRR matching Excel/Google Sheets behaviour exactly.
-// cashflows: [{date: Date, amount: number}]  (negative = outflow, positive = inflow)
-function xirr(cashflows, guess = 0.1) {
-    if (!cashflows || cashflows.length < 2) return null;
-    const DAYS_YEAR = 365;
-    const MAX_ITER = 200;
-    const TOLERANCE = 1e-7;
-
-    // Anchor: first cashflow date
-    const t0 = cashflows[0].date.getTime();
-
-    const npv = (rate) =>
-        cashflows.reduce((sum, cf) => {
-            const t = (cf.date.getTime() - t0) / (1000 * 60 * 60 * 24 * DAYS_YEAR);
-            return sum + cf.amount / Math.pow(1 + rate, t);
-        }, 0);
-
-    const dnpv = (rate) =>
-        cashflows.reduce((sum, cf) => {
-            const t = (cf.date.getTime() - t0) / (1000 * 60 * 60 * 24 * DAYS_YEAR);
-            return sum - (t * cf.amount) / Math.pow(1 + rate, t + 1);
-        }, 0);
-
-    let rate = guess;
-    for (let i = 0; i < MAX_ITER; i++) {
-        const f = npv(rate);
-        const df = dnpv(rate);
-        if (Math.abs(df) < 1e-12) break;
-        const newRate = rate - f / df;
-        if (Math.abs(newRate - rate) < TOLERANCE) return newRate;
-        rate = newRate;
-        if (rate <= -1) rate = -0.999; // guard against divergence
-    }
-    return Math.abs(npv(rate)) < 1 ? rate : null; // return null if not converged
-}
-
-//  FUNDS & XIRR PAGE 
-const DP_OPTIONS = ["ZERODHA", "ICICI DIRECT", "GROWW", "UPSTOX", "HDFC SKY", "ANGEL ONE", "5PAISA", "KOTAK", "OTHER"];
-
 const DEMO_FUNDS = [
     { id: 1, date: "2018-03-12", amount: 100000, type: "deposit", dp: "ZERODHA", note: "Initial capital" },
     { id: 2, date: "2018-03-21", amount: 50000, type: "deposit", dp: "ZERODHA", note: "" },
     { id: 3, date: "2018-04-02", amount: 30000, type: "deposit", dp: "ZERODHA", note: "" },
     { id: 4, date: "2018-05-01", amount: 20000, type: "deposit", dp: "ZERODHA", note: "" },
 ];
-
-function FundModal({ fund, onClose, onSave, T }) {
-    const [form, setForm] = useState(
-        fund || { date: new Date().toISOString().slice(0, 10), amount: "", type: "deposit", dp: "ZERODHA", note: "" }
-    );
-    const set = k => e => setForm(f => ({ ...f, [k]: e.target.value }));
-
-    const inputStyle = {
-        width: "100%", padding: "11px 14px", background: T.inputBg, border: `1px solid ${T.border}`,
-        borderRadius: 6, color: T.text, fontSize: 13, fontFamily: "inherit", outline: "none",
-    };
-    const selectStyle = { ...inputStyle };
-
-    return (
-        <div className="modal-overlay" onClick={e => e.target === e.currentTarget && onClose()}>
-            <div className="modal" style={{ width: 460 }}>
-                <div className="modal-title">{fund ? "Edit Entry" : "Add Fund Entry"}</div>
-                <div className="form-row">
-                    <div className="field">
-                        <label>Date</label>
-                        <input type="date" style={inputStyle} value={form.date} onChange={set("date")} />
-                    </div>
-                    <div className="field">
-                        <label>Type</label>
-                        <select style={selectStyle} value={form.type} onChange={set("type")}>
-                            <option value="deposit"> Deposit</option>
-                            <option value="withdrawal"> Withdrawal</option>
-                            <option value="charge"> Charges &amp; Taxes</option>
-                        </select>
-                    </div>
-                </div>
-                <div className="form-row">
-                    <div className="field">
-                        <label>Amount ()</label>
-                        <input type="number" step="1" style={inputStyle} value={form.amount}
-                            onChange={set("amount")} placeholder="50000" />
-                    </div>
-                    <div className="field">
-                        <label>Demat / Broker</label>
-                        <select style={selectStyle} value={form.dp} onChange={set("dp")}>
-                            {DP_OPTIONS.map(d => <option key={d} value={d}>{d}</option>)}
-                        </select>
-                    </div>
-                </div>
-                <div className="field">
-                    <label>Note (optional)</label>
-                    <input style={inputStyle} value={form.note} onChange={set("note")} placeholder="e.g. Monthly SIP, Emergency withdrawal" />
-                </div>
-                <div className="modal-actions">
-                    <button className="btn-secondary" onClick={onClose}>Cancel</button>
-                    <button className="btn-save" onClick={() => {
-                        if (!form.date || !form.amount) return alert("Date and amount are required");
-                        onSave({ ...form, amount: parseFloat(form.amount) });
-                    }}>Save</button>
-                </div>
-            </div>
-        </div>
-    );
-}
-
-function Funds({ funds, onAdd, onEdit, onDelete, onBulkDelete, trades, onSave, onImportCSV, T, session }) {
-    const { quotes, setQuotes } = useContext(QuoteContext);
-    const uid = session?.user?.id || null;
-    const [filterDP, setFilterDP] = useState("ALL");
-    const [showModal, setShowModal] = useState(false);
-    const [editFund, setEditFund] = useState(null);
-    const [importStatus, setImportStatus] = useState(null);
-    const [selectedIds, setSelectedIds] = useState(new Set());
-    const [deleting, setDeleting] = useState(false);
-    const [cachedUnrealized, setCachedUnrealized] = useState(() => {
-        if (!uid) return null;
-        try {
-            const s = localStorage.getItem(`tv_portfolio_unrealized_${uid}`);
-            return s ? JSON.parse(s) : null;
-        } catch { return null; }
-    });
-
-    // Keep cachedUnrealized in sync whenever Portfolio saves a fresh value
-    useEffect(() => {
-        const onStorage = (e) => {
-            if (uid && e.key === `tv_portfolio_unrealized_${uid}`) {
-                try { setCachedUnrealized(JSON.parse(e.newValue)); } catch { }
-            }
-        };
-        const onPortfolioUpdate = (e) => {
-            if (e?.detail?.totalUnrealized !== undefined) {
-                setCachedUnrealized({ value: e.detail.totalUnrealized, ts: Date.now() });
-            } else if (uid) {
-                try {
-                    const s = localStorage.getItem(`tv_portfolio_unrealized_${uid}`);
-                    if (s) setCachedUnrealized(JSON.parse(s));
-                } catch { }
-            }
-        };
-        window.addEventListener("storage", onStorage);
-        window.addEventListener("tv-portfolio-updated", onPortfolioUpdate);
-        return () => {
-            window.removeEventListener("storage", onStorage);
-            window.removeEventListener("tv-portfolio-updated", onPortfolioUpdate);
-        };
-    }, [uid]);
-    const sorted = useMemo(() =>
-        [...funds].sort((a, b) => new Date(a.date) - new Date(b.date)),
-        [funds]);
-
-    const filtered = useMemo(() =>
-        filterDP === "ALL" ? sorted : sorted.filter(f => f.dp === filterDP),
-        [sorted, filterDP]);
-
-    const uniqueDPs = useMemo(() => ["ALL", ...new Set(funds.map(f => f.dp))], [funds]);
-
-    //  Running balance 
-    const withBalance = useMemo(() => {
-        let bal = 0;
-        return filtered.map(f => {
-            bal += f.type === "deposit" ? f.amount : -f.amount;
-            return { ...f, runningBalance: bal };
-        });
-    }, [filtered]);
-
-    //  Summary stats 
-    const totalDeposited = sorted.filter(f => f.type === "deposit").reduce((s, f) => s + f.amount, 0);
-    const totalWithdrawn = sorted.filter(f => f.type === "withdrawal").reduce((s, f) => s + f.amount, 0);
-    const totalCharges = sorted.filter(f => f.type === "charge").reduce((s, f) => s + f.amount, 0);
-    const netInvested = totalDeposited - totalWithdrawn - totalCharges;
-
-    //  XIRR computation 
-    // Cashflows: deposits as negative (money going out of pocket into market),
-    // withdrawals as positive (money coming back), final portfolio value as positive today.
-    const xirrResult = useMemo(() => {
-        if (funds.length < 1) return null;
-
-        // Realised P&L  same as Dashboard calcStats().totalPnl
-        const realisedPnl = trades
-            .filter(t => t.exit_date)
-            .reduce((s, t) => s + ((t.sell_qty || 0) * (t.sell_price || 0)) - (t.buy_qty * t.buy_price), 0);
-
-        // Unrealised P&L  compute LIVE from QuoteContext, same formula as Dashboard's
-        // combinedPnl (buy_qty * live price, per open trade row). This keeps the XIRR
-        // terminal value in sync with whatever "current value" is shown elsewhere,
-        // since both now read from the same live quotes instead of a stale snapshot.
-        const openTrades = trades.filter(t => !t.exit_date);
-        const hasLiveQuotes = openTrades.some(t => quotes[t.ticker]?.currentPrice);
-        const liveUnrealisedPnl = hasLiveQuotes
-            ? openTrades.reduce((s, t) => {
-                const live = quotes[t.ticker]?.currentPrice;
-                return live ? s + (live - t.buy_price) * t.buy_qty : s;
-            }, 0)
-            : null;
-
-        // Fall back to the cached snapshot from the holdings section only when this
-        // session has no live quotes loaded at all (e.g. Funds & XIRR opened first).
-        const unrealisedPnl = liveUnrealisedPnl !== null ? liveUnrealisedPnl : (cachedUnrealized?.value ?? 0);
-        const usingLivePrices = liveUnrealisedPnl !== null || cachedUnrealized != null;
-
-        // Terminal value = Net Invested + Realised P&L + Unrealised P&L
-        const terminalValue = netInvested + realisedPnl + unrealisedPnl;
-        if (terminalValue <= 0) return null;
-
-        // Charges & Taxes aren't a cashflow to/from the investor  they're already
-        // netted out of terminalValue via netInvested  so only deposit/withdrawal
-        // entries become XIRR cashflow points.
-        const cfs = [
-            ...sorted.filter(f => f.type !== "charge").map(f => ({
-                date: new Date(f.date),
-                amount: f.type === "deposit" ? -f.amount : f.amount,
-            })),
-            { date: new Date(), amount: terminalValue },
-        ];
-
-        const hasNeg = cfs.some(c => c.amount < 0);
-        const hasPos = cfs.some(c => c.amount > 0);
-        if (!hasNeg || !hasPos) return null;
-
-        return { rate: xirr(cfs), terminalValue, realisedPnl, unrealisedPnl, usingLivePrices };
-    }, [funds, trades, netInvested, cachedUnrealized, quotes]);
-
-    //  Deposit by DP (for breakdown) 
-    const dpBreakdown = useMemo(() => {
-        const map = {};
-        sorted.forEach(f => {
-            if (!map[f.dp]) map[f.dp] = { deposit: 0, withdrawal: 0, charges: 0 };
-            if (f.type === "deposit") map[f.dp].deposit += f.amount;
-            else if (f.type === "charge") map[f.dp].charges += f.amount;
-            else map[f.dp].withdrawal += f.amount;
-        });
-        return Object.entries(map).map(([dp, v]) => ({ dp, net: v.deposit - v.withdrawal - v.charges, ...v }));
-    }, [sorted]);
-
-    const handleAdd = () => { setEditFund(null); setShowModal(true); };
-    const handleEdit = (f) => { setEditFund(f); setShowModal(true); };
-
-    const handleCSVImport = (e) => {
-        const file = e.target.files[0];
-        if (!file) return;
-        e.target.value = "";
-        const reader = new FileReader();
-        reader.onload = async (ev) => {
-            const text = ev.target.result;
-
-            //  robust CSV parser: handles CRLF line endings and quoted fields with commas inside 
-            const parseCSV = (raw) => {
-                const rows = [];
-                // normalise line endings
-                const str = raw.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-                let i = 0;
-                while (i < str.length) {
-                    const row = [];
-                    while (i < str.length && str[i] !== "\n") {
-                        if (str[i] === '"') {
-                            // quoted field
-                            let field = ""; i++;
-                            while (i < str.length) {
-                                if (str[i] === '"' && str[i + 1] === '"') { field += '"'; i += 2; }
-                                else if (str[i] === '"') { i++; break; }
-                                else { field += str[i++]; }
-                            }
-                            row.push(field.trim());
-                            if (str[i] === ",") i++;
-                        } else {
-                            // unquoted field
-                            let start = i;
-                            while (i < str.length && str[i] !== "," && str[i] !== "\n") i++;
-                            row.push(str.slice(start, i).trim());
-                            if (str[i] === ",") i++;
-                        }
-                    }
-                    if (str[i] === "\n") i++;
-                    if (row.length > 0 && !(row.length === 1 && row[0] === "")) rows.push(row);
-                }
-                return rows;
-            };
-
-            // normalise date to YYYY-MM-DD regardless of DD/MM/YYYY or MM/DD/YYYY input
-            const normaliseDate = (raw) => {
-                if (!raw) return "";
-                // already ISO
-                if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
-                // DD/MM/YYYY or DD-MM-YYYY
-                const dmy = raw.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})$/);
-                if (dmy) return `${dmy[3]}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`;  // group1=day, group2=month
-                // try native parse as fallback
-                const d = new Date(raw);
-                if (!isNaN(d)) return d.toISOString().slice(0, 10);
-                return raw;
-            };
-
-            const parsed = parseCSV(text);
-            if (parsed.length < 2) { setImportStatus({ type: "error", msg: "CSV has no data rows." }); return; }
-
-            const header = parsed[0].map(h => h.toLowerCase().replace(/"/g, "").trim());
-            const required = ["date", "amount", "type", "dp"];
-            const missing = required.filter(r => !header.includes(r));
-            if (missing.length) { setImportStatus({ type: "error", msg: `Missing columns: ${missing.join(", ")}` }); return; }
-
-            const validRows = [];
-            let errors = 0;
-            const skippedReasons = [];
-
-            for (let i = 1; i < parsed.length; i++) {
-                const cols = parsed[i];
-                const row = {};
-                header.forEach((h, idx) => row[h] = (cols[idx] ?? "").trim());
-
-                const typeVal = (row.type || "").toLowerCase().trim();
-                if (!["deposit", "withdrawal", "charge"].includes(typeVal)) {
-                    skippedReasons.push(`Row ${i + 1}: invalid type "${row.type}"`);
-                    errors++; continue;
-                }
-                const dateVal = normaliseDate(row.date);
-                if (!dateVal || !/^\d{4}-\d{2}-\d{2}$/.test(dateVal)) {
-                    skippedReasons.push(`Row ${i + 1}: invalid date "${row.date}"`);
-                    errors++; continue;
-                }
-                if (!row.dp) {
-                    skippedReasons.push(`Row ${i + 1}: missing dp/broker`);
-                    errors++; continue;
-                }
-                // strip currency symbols and commas from amount e.g. 1,000  1000
-                const rawAmt = (row.amount || "").replace(/[$,\s]/g, "");
-                const amount = parseFloat(rawAmt);
-                if (isNaN(amount) || amount <= 0) {
-                    skippedReasons.push(`Row ${i + 1}: invalid amount "${row.amount}"`);
-                    errors++; continue;
-                }
-                validRows.push({ date: dateVal, amount, type: typeVal, dp: row.dp, note: row.note || "" });
-            }
-
-            if (validRows.length === 0) {
-                setImportStatus({ type: "error", msg: `No valid rows found. ${errors} row(s) skipped.` });
-                console.warn("Skipped reasons:", skippedReasons);
-                setTimeout(() => setImportStatus(null), 6000);
-                return;
-            }
-            try {
-                await onImportCSV(validRows);
-                setImportStatus({
-                    type: "success",
-                    msg: `${validRows.length} row(s) imported${errors > 0 ? `, ${errors} skipped  check console for details` : ""}.`
-                });
-                if (skippedReasons.length) console.warn("Skipped rows:", skippedReasons);
-            } catch (err) {
-                console.error("Import error:", err);
-                setImportStatus({ type: "error", msg: `Import failed: ${err.message || "check browser console for details"}` });
-            }
-            setTimeout(() => setImportStatus(null), 6000);
-        };
-        reader.readAsText(file);
-    };
-
-    const downloadTemplate = () => {
-        const csv = `date,amount,type,dp,note\n2024-01-15,50000,deposit,Zerodha,Initial capital\n2024-02-01,25000,deposit,Groww,Monthly SIP\n2024-03-10,10000,withdrawal,Zerodha,Partial withdrawal\n2024-03-31,450,charge,Zerodha,Quarterly STT & DP charges\n`;
-        const blob = new Blob([csv], { type: "text/csv" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url; a.download = "funds_template.csv"; a.click();
-        URL.revokeObjectURL(url);
-    };
-
-    const allFilteredIds = withBalance.map(f => f.id);
-    const allSelected = allFilteredIds.length > 0 && allFilteredIds.every(id => selectedIds.has(id));
-    const someSelected = allFilteredIds.some(id => selectedIds.has(id));
-
-    const toggleSelectAll = () => {
-        if (allSelected) {
-            setSelectedIds(prev => { const s = new Set(prev); allFilteredIds.forEach(id => s.delete(id)); return s; });
-        } else {
-            setSelectedIds(prev => new Set([...prev, ...allFilteredIds]));
-        }
-    };
-
-    const toggleSelectOne = (id) => {
-        setSelectedIds(prev => { const s = new Set(prev); s.has(id) ? s.delete(id) : s.add(id); return s; });
-    };
-
-    const handleBulkDelete = async () => {
-        const ids = [...selectedIds];
-        if (!ids.length) return;
-        if (!window.confirm(`Delete ${ids.length} selected entr${ids.length === 1 ? "y" : "ies"}? This cannot be undone.`)) return;
-        setDeleting(true);
-        await onBulkDelete(ids);
-        setSelectedIds(new Set());
-        setDeleting(false);
-    };
-
-    const mono = { fontFamily: 'inherit' };
-    const xirrRate = xirrResult?.rate ?? null;
-    const xirrPct = xirrRate != null ? (xirrRate * 100).toFixed(2) : null;
-    const xirrColor = xirrRate == null ? T.muted : xirrRate >= 0 ? T.pos : T.neg;
-    const xirrUsesLive = xirrResult?.usingLivePrices ?? false;
-    const xirrTerminal = xirrResult?.terminalValue ?? null;
-
-    //  Windowed XIRR helper 
-    // For a given window (e.g. 3 years), slice cashflows to that period.
-    // Deposits/withdrawals before the window are collapsed into a single opening
-    // cashflow = net-invested-before-window (treated as a deposit on cutoff date).
-    const calcWindowedXirr = (years) => {
-        if (!xirrResult || sorted.length < 1) return null;
-        const cutoff = new Date();
-        cutoff.setFullYear(cutoff.getFullYear() - years);
-
-        const before = sorted.filter(f => new Date(f.date) < cutoff);
-        const after = sorted.filter(f => new Date(f.date) >= cutoff);
-
-        // Net invested before the window = opening position cost on cutoff date
-        // (charges reduce it, same as withdrawal, via the else branch)
-        const openingBalance = before.reduce((s, f) => f.type === "deposit" ? s + f.amount : s - f.amount, 0);
-
-        const cfs = [];
-        // Opening balance as a deposit on the cutoff date (if any capital was already deployed)
-        if (openingBalance > 0) cfs.push({ date: cutoff, amount: -openingBalance });
-        // Cashflows within the window (charges excluded  see note in xirrResult above)
-        after.filter(f => f.type !== "charge").forEach(f => cfs.push({ date: new Date(f.date), amount: f.type === "deposit" ? -f.amount : f.amount }));
-        // Terminal value (same as all-time)
-        cfs.push({ date: new Date(), amount: xirrResult.terminalValue });
-
-        if (cfs.length < 2) return null;
-        const hasNeg = cfs.some(c => c.amount < 0);
-        const hasPos = cfs.some(c => c.amount > 0);
-        if (!hasNeg || !hasPos) return null;
-
-        try { return xirr(cfs); } catch { return null; }
-    };
-
-    const xirr3yr = calcWindowedXirr(3);
-    const xirr5yr = calcWindowedXirr(5);
-    const fmtXirr = (r) => r == null ? "" : `${r >= 0 ? "+" : ""}${(r * 100).toFixed(2)}%`;
-    const xirrRateColor = (r) => r == null ? T.muted : r >= 0 ? T.pos : T.neg;
-
-    return (
-        <div>
-            <JournalHero
-                T={T}
-                kicker="Journals / Funds & XIRR"
-                title="Capital flow cockpit"
-                metrics={[
-                    { label: "XIRR (Annualised)", value: xirrPct != null ? `${parseFloat(xirrPct) >= 0 ? "+" : ""}${xirrPct}%` : "--", tone: xirrRate == null ? "neutral" : xirrRate >= 0 ? "positive" : "negative", sub: xirrTerminal != null ? `${inr(xirrTerminal)} terminal value` : "Add fund entries to compute XIRR" },
-                    { label: "XIRR \u2014 Last 3 Years", value: fmtXirr(xirr3yr) || "--", tone: xirr3yr == null ? "neutral" : xirr3yr >= 0 ? "positive" : "negative", sub: xirr3yr == null ? "Not enough data" : "Annualised return \u00b7 3yr window" },
-                    { label: "XIRR \u2014 Last 5 Years", value: fmtXirr(xirr5yr) || "--", tone: xirr5yr == null ? "neutral" : xirr5yr >= 0 ? "positive" : "negative", sub: xirr5yr == null ? "Not enough data" : "Annualised return \u00b7 5yr window" },
-                    { label: "Net Invested", value: inr(netInvested), tone: netInvested >= 0 ? "positive" : "negative", sub: "Deposits minus withdrawals & charges" },
-                ]}
-                actions={
-                    <>
-                        <button className="journal-btn-ghost" onClick={downloadTemplate} title="Download CSV template">Template</button>
-                        <label className="journal-btn-ghost" title="Import fund entries from CSV">
-                            Import CSV
-                            <input type="file" accept=".csv" onChange={handleCSVImport} style={{ display: "none" }} />
-                        </label>
-                        <button className="btn-add" onClick={handleAdd}> Add Entry</button>
-                    </>
-                }
-            />
-            {importStatus && (
-                <div style={{
-                    marginBottom: 14, padding: "10px 16px", borderRadius: 6, fontSize: 13, fontWeight: 500, margintop: 12,
-                    background: importStatus.type === "success" ? T.greenGlow : T.redGlow,
-                    border: `1px solid ${importStatus.type === "success" ? T.green + "55" : T.red + "44"}`,
-                    color: importStatus.type === "success" ? T.greenText : T.redText,
-                    display: "flex", alignItems: "center", gap: 8,
-                }}>
-                    {importStatus.type === "success" ? "" : ""} {importStatus.msg}
-                </div>
-            )}
-
-            {/* DP Breakdown */}
-            {dpBreakdown.length > 0 && (
-                <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, padding: "18px 20px", marginBottom: 20, boxShadow: `0 2px 8px ${T.shadow}` }}>
-                    <div style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: ".08em", color: T.subtext, marginBottom: 14 }}>Broker-wise Breakdown</div>
-                    <div style={{ display: "flex", gap: 24, flexWrap: "wrap" }}>
-                        {dpBreakdown.map(({ dp, deposit, withdrawal, charges, net }) => (
-                            <div key={dp} style={{ minWidth: 140 }}>
-                                <div style={{ fontSize: 12, fontWeight: 600, color: T.text, marginBottom: 4 }}>{dp}</div>
-                                <div style={{ fontSize: 11, color: T.subtext, marginBottom: 2 }}>Deposited: <span style={{ color: T.greenText, ...mono }}>{inr(deposit)}</span></div>
-                                {withdrawal > 0 && <div style={{ fontSize: 11, color: T.subtext, marginBottom: 2 }}>Withdrawn: <span style={{ color: T.redText, ...mono }}>{inr(withdrawal)}</span></div>}
-                                {charges > 0 && <div style={{ fontSize: 11, color: T.subtext, marginBottom: 2 }}>Charges & Taxes: <span style={{ color: T.amber, ...mono }}>{inr(charges)}</span></div>}
-                                <div style={{ fontSize: 11, color: T.subtext }}>Net: <span style={{ fontWeight: 600, ...mono, color: net >= 0 ? T.pos : T.neg }}>{inr(net)}</span></div>
-                                <div style={{ marginTop: 6, height: 3, background: T.border, borderRadius: 2, overflow: "hidden" }}>
-                                    <div style={{ height: "100%", width: `${Math.min((net / netInvested) * 100, 100)}%`, background: T.green, borderRadius: 2 }} />
-                                </div>
-                            </div>
-                        ))}
-                    </div>
-                </div>
-            )}
-
-            {/* Filter by DP */}
-            <div className="journal-toolbar" style={{ marginBottom: 14 }}>
-                <span style={{ fontSize: 12, color: T.subtext, fontWeight: 600 }}>Filter:</span>
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                    {uniqueDPs.map(dp => (
-                        <button key={dp} onClick={() => setFilterDP(dp)} className={`journal-pill-filter${filterDP === dp ? " active" : ""}`}>{dp}</button>
-                    ))}
-                </div>
-            </div>
-
-            {/* Fund entries table */}
-            {filtered.length === 0 ? (
-                <div className="empty">
-                    <div className="empty-icon"></div>
-                    <div className="empty-text">No fund entries yet</div>
-                    <div style={{ color: T.muted, fontSize: 13, marginTop: 6 }}>Add your first deposit, withdrawal, or charge to start tracking XIRR.</div>
-                </div>
-            ) : (
-                <>
-                    {/* Bulk-action toolbar */}
-                    {someSelected && (
-                        <div style={{
-                            display: "flex", alignItems: "center", gap: 12, marginBottom: 10,
-                            padding: "10px 16px", borderRadius: 6,
-                            background: T.redGlow, border: `1px solid ${T.red + "44"}`,
-                        }}>
-                            <span style={{ fontSize: 13, color: T.redText, fontWeight: 600 }}>
-                                {selectedIds.size} row{selectedIds.size !== 1 ? "s" : ""} selected
-                            </span>
-                            <button
-                                onClick={handleBulkDelete}
-                                disabled={deleting}
-                                style={{
-                                    padding: "6px 14px", borderRadius: 6, cursor: "pointer", fontFamily: "inherit",
-                                    fontSize: 12, fontWeight: 600, background: T.red, border: "none", color: "#fff",
-                                    opacity: deleting ? 0.6 : 1, transition: ".15s", display: "flex", alignItems: "center", gap: 6,
-                                }}>
-                                {deleting ? "Deleting" : "Delete Selected"}
-                            </button>
-                            <button
-                                onClick={() => setSelectedIds(new Set())}
-                                style={{
-                                    padding: "6px 14px", borderRadius: 6, cursor: "pointer", fontFamily: "inherit",
-                                    fontSize: 12, fontWeight: 600, background: "transparent",
-                                    border: `1px solid ${T.border}`, color: T.subtext, transition: ".15s",
-                                }}>
-                                Clear Selection
-                            </button>
-                        </div>
-                    )}
-                    <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, overflow: "auto", boxShadow: `0 2px 8px ${T.shadow}` }}>
-                        <table style={{ width: "100%", borderCollapse: "collapse" }}>
-                            <thead>
-                                <tr>
-                                    {/* Checkbox select-all */}
-                                    <th style={{ padding: "11px 12px 11px 16px", background: T.surface, borderBottom: `2px solid ${T.border}`, width: 36, position: "sticky", top: 0 }}>
-                                        <input
-                                            type="checkbox"
-                                            checked={allSelected}
-                                            ref={el => { if (el) el.indeterminate = someSelected && !allSelected; }}
-                                            onChange={toggleSelectAll}
-                                            style={{ cursor: "pointer", accentColor: T.green, width: 15, height: 15 }}
-                                        />
-                                    </th>
-                                    {["#", "Date", "Type", "Amount ()", "Broker / DP", "Running Balance", "Note", ""].map((h, i) => (
-                                        <th key={i} style={{
-                                            padding: "11px 16px", fontSize: 11, fontWeight: 600, textTransform: "uppercase",
-                                            letterSpacing: ".08em", color: T.subtext, background: T.surface,
-                                            textAlign: i <= 1 || i === 4 || i === 6 ? "left" : "right",
-                                            borderBottom: `2px solid ${T.border}`, whiteSpace: "nowrap", position: "sticky", top: 0
-                                        }}>
-                                            {h}
-                                        </th>
-                                    ))}
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {withBalance.map((f, i) => {
-                                    const isDeposit = f.type === "deposit";
-                                    const isCharge = f.type === "charge";
-                                    const typeColor = isDeposit ? T.greenText : isCharge ? T.amber : T.redText;
-                                    const typeBg = isDeposit ? T.greenGlow : isCharge ? T.amberFill : T.redGlow;
-                                    const typeBorder = isDeposit ? T.green + "55" : isCharge ? T.amber + "55" : T.red + "44";
-                                    const typeLabel = isDeposit ? " Deposit" : isCharge ? " Charges & Taxes" : " Withdrawal";
-                                    const amountColor = isDeposit ? T.pos : isCharge ? T.amber : T.neg;
-                                    const isChecked = selectedIds.has(f.id);
-                                    const rowBg = isChecked ? T.redGlow : (i % 2 === 0 ? T.card : T.surface);
-                                    return (
-                                        <tr key={f.id} style={{ background: rowBg, borderTop: `1px solid ${T.border}`, transition: "background .1s" }}
-                                            onMouseOver={e => { if (!isChecked) e.currentTarget.style.background = T.hover; }}
-                                            onMouseOut={e => { if (!isChecked) e.currentTarget.style.background = rowBg; }}>
-                                            <td style={{ padding: "10px 12px 10px 16px" }}>
-                                                <input
-                                                    type="checkbox"
-                                                    checked={isChecked}
-                                                    onChange={() => toggleSelectOne(f.id)}
-                                                    style={{ cursor: "pointer", accentColor: T.green, width: 15, height: 15 }}
-                                                />
-                                            </td>
-                                            <td style={{ padding: "10px 16px", fontSize: 12, color: T.muted, ...mono }}>{i + 1}</td>
-                                            <td style={{ padding: "10px 16px", fontSize: 13, color: T.subtext, ...mono }}>
-                                                {new Date(f.date + "T00:00:00").toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}
-                                            </td>
-                                            <td style={{ padding: "10px 16px" }}>
-                                                <span style={{
-                                                    display: "inline-flex", alignItems: "center", gap: 6, padding: "3px 10px", borderRadius: 100, fontSize: 11, fontWeight: 600,
-                                                    background: typeBg,
-                                                    color: typeColor,
-                                                    border: `1px solid ${typeBorder}`
-                                                }}>
-                                                    {typeLabel}
-                                                </span>
-                                            </td>
-                                            <td style={{
-                                                padding: "10px 16px", textAlign: "right", ...mono, fontSize: 13, fontWeight: 600,
-                                                color: amountColor
-                                            }}>
-                                                {isDeposit ? "+" : "-"}{inr(f.amount)}
-                                            </td>
-                                            <td style={{ padding: "10px 16px", fontSize: 12, color: T.text, fontWeight: 500 }}>{f.dp}</td>
-                                            <td style={{
-                                                padding: "10px 16px", textAlign: "right", ...mono, fontSize: 13,
-                                                color: f.runningBalance >= 0 ? T.text : T.neg
-                                            }}>
-                                                {inr(f.runningBalance)}
-                                            </td>
-                                            <td style={{ padding: "10px 16px", fontSize: 12, color: T.muted, maxWidth: 200, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                                                {f.note || <span style={{ color: T.border }}></span>}
-                                            </td>
-                                            <td style={{ padding: "10px 10px" }}>
-                                                <span style={{ display: "flex", gap: 2 }}>
-                                                    <button className="action-btn" onClick={() => handleEdit(f)}></button>
-                                                    <button className="action-btn" onClick={() => onDelete(f.id)}></button>
-                                                </span>
-                                            </td>
-                                        </tr>
-                                    );
-                                })}
-                            </tbody>
-                            {/* Totals footer */}
-                            <tfoot>
-                                <tr style={{ background: T.greenGlow, borderTop: `2px solid ${T.green}` }}>
-                                    <td />
-                                    <td colSpan={3} style={{ padding: "10px 16px", fontSize: 12, fontWeight: 600, color: T.greenText }}>TOTAL</td>
-                                    <td style={{ padding: "10px 16px", textAlign: "right", ...mono, fontSize: 13, fontWeight: 600, color: T.greenText }}>
-                                        {inr(netInvested)}
-                                    </td>
-                                    <td colSpan={4} />
-                                </tr>
-                            </tfoot>
-                        </table>
-                    </div>
-                </>
-            )}
-
-            {/* XIRR explanation */}
-            <div style={{ marginTop: 14, padding: "12px 16px", background: T.pill, border: `1px solid ${T.border}`, borderRadius: 6, fontSize: 12, color: T.subtext, lineHeight: 1.7 }}>
-                <strong style={{ color: T.text }}>How XIRR is calculated:</strong> Each deposit is a negative cashflow and each withdrawal is positive. Charges & Taxes aren't a separate cashflow  they reduce Net Invested directly, the same way brokerage or STT quietly eats into your capital. The terminal cashflow is <em>Net Invested + Realised P&L (Dashboard) + Unrealised P&L (holdings section)</em>  i.e. what you put in, plus everything you've made. Live prices from the holdings section are used for unrealised P&L when available, otherwise cost basis is used. The rate is solved identically to Excel's <code style={{ background: T.surface, padding: "1px 5px", borderRadius: 6 }}>=XIRR()</code>.
-            </div>
-
-            {showModal && (
-                <FundModal
-                    fund={editFund}
-                    T={T}
-                    onClose={() => { setShowModal(false); setEditFund(null); }}
-                    onSave={(data) => { onSave(data, editFund); setShowModal(false); setEditFund(null); }}
-                />
-            )}
-        </div>
-    );
-}
-
-//  AUTH SCREEN 
-//  DIVIDEND MODAL 
-function DividendModal({ dividend, onClose, onSave, T }) {
-    const [form, setForm] = useState({
-        ticker: dividend?.ticker || "",
-        date: dividend?.date || "",
-        amount: dividend?.amount || "",
-        note: dividend?.note || "",
-    });
-    const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
-    const mono = { fontFamily: 'inherit' };
-
-    const getFY = (dateStr) => {
-        if (!dateStr) return "";
-        const d = new Date(dateStr + "T00:00:00");
-        const y = d.getFullYear(), m = d.getMonth() + 1;
-        return m >= 4 ? `${y}-${String(y + 1).slice(2)}` : `${y - 1}-${String(y).slice(2)}`;
-    };
-
-    const handleSave = () => {
-        if (!form.ticker || !form.date || !form.amount) return;
-        onSave({ ...form, ticker: form.ticker.toUpperCase().trim(), amount: parseFloat(form.amount), fy: getFY(form.date) });
-    };
-
-    const ovStyle = { position: "fixed", inset: 0, background: "rgba(0,0,0,0.7)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000 };
-    const cardStyle = { background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, padding: 28, width: 420, maxWidth: "95vw", boxShadow: `0 8px 40px ${T.shadow}` };
-    const labelStyle = { display: "block", fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: ".06em", color: T.subtext, marginBottom: 6 };
-    const inputStyle = { width: "100%", background: T.inputBg, border: `1px solid ${T.border}`, borderRadius: 6, padding: "9px 12px", color: T.text, fontSize: 13, fontFamily: "inherit", boxSizing: "border-box", outline: "none" };
-
-    return (
-        <div style={ovStyle} onClick={e => e.target === e.currentTarget && onClose()}>
-            <div style={cardStyle}>
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 20 }}>
-                    <div style={{ fontSize: 15, fontWeight: 600, color: T.text }}>{dividend ? "Edit Dividend" : "Add Dividend"}</div>
-                    <button onClick={onClose} style={{ background: "none", border: "none", color: T.muted, fontSize: 20, cursor: "pointer", lineHeight: 1 }}>x</button>
-                </div>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, marginBottom: 14 }}>
-                    <div>
-                        <label style={labelStyle}>Ticker</label>
-                        <input style={{ ...inputStyle, ...mono, textTransform: "uppercase" }} value={form.ticker} onChange={e => set("ticker", e.target.value)} placeholder="RELIANCE" />
-                    </div>
-                    <div>
-                        <label style={labelStyle}>Date of Credit</label>
-                        <input type="date" style={{ ...inputStyle, ...mono }} value={form.date} onChange={e => set("date", e.target.value)} />
-                    </div>
-                    <div>
-                        <label style={labelStyle}>Amount ()</label>
-                        <input type="number" style={{ ...inputStyle, ...mono }} value={form.amount} onChange={e => set("amount", e.target.value)} placeholder="0.00" min="0" step="0.01" />
-                    </div>
-                    <div>
-                        <label style={labelStyle}>FY (auto)</label>
-                        <input style={{ ...inputStyle, ...mono, color: T.muted }} value={getFY(form.date) || ""} readOnly />
-                    </div>
-                </div>
-                <div style={{ marginBottom: 20 }}>
-                    <label style={labelStyle}>Note (optional)</label>
-                    <input style={inputStyle} value={form.note} onChange={e => set("note", e.target.value)} placeholder="e.g. Final dividend" />
-                </div>
-                <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
-                    <button onClick={onClose} style={{ padding: "9px 20px", borderRadius: 6, border: `1px solid ${T.border}`, background: "transparent", color: T.subtext, cursor: "pointer", fontFamily: "inherit", fontSize: 13 }}>Cancel</button>
-                    <button onClick={handleSave} style={{ padding: "9px 20px", borderRadius: 6, border: "none", background: T.green, color: "#fff", cursor: "pointer", fontFamily: "inherit", fontSize: 13, fontWeight: 600 }}>
-                        {dividend ? "Save Changes" : "Add Dividend"}
-                    </button>
-                </div>
-            </div>
-        </div>
-    );
-}
-
-//  DIVIDENDS 
-function Dividends({ dividends, onSave, onDelete, onImportCSV, T }) {
-    const [showModal, setShowModal] = useState(false);
-    const [editDiv, setEditDiv] = useState(null);
-    const [filterFY, setFilterFY] = useState("ALL");
-    const [importStatus, setImportStatus] = useState(null);
-    const [selectedIds, setSelectedIds] = useState(new Set());
-    const [deleting, setDeleting] = useState(false);
-    const mono = { fontFamily: 'inherit' };
-
-    const getFY = (dateStr) => {
-        if (!dateStr) return "";
-        const d = new Date(dateStr + "T00:00:00");
-        const y = d.getFullYear(), m = d.getMonth() + 1;
-        return m >= 4 ? `${y}-${String(y + 1).slice(2)}` : `${y - 1}-${String(y).slice(2)}`;
-    };
-
-    const sorted = useMemo(() =>
-        [...dividends].sort((a, b) => new Date(a.date) - new Date(b.date)),
-        [dividends]);
-
-    const uniqueFYs = useMemo(() => ["ALL", ...new Set(sorted.map(d => d.fy || getFY(d.date)))], [sorted]);
-
-    const filtered = useMemo(() =>
-        filterFY === "ALL" ? sorted : sorted.filter(d => (d.fy || getFY(d.date)) === filterFY),
-        [sorted, filterFY]);
-
-    const totalDividend = sorted.reduce((s, d) => s + Number(d.amount), 0);
-    const filteredTotal = filtered.reduce((s, d) => s + Number(d.amount), 0);
-
-    // FY breakdown
-    const fyBreakdown = useMemo(() => {
-        const map = {};
-        sorted.forEach(d => {
-            const fy = d.fy || getFY(d.date);
-            if (!map[fy]) map[fy] = 0;
-            map[fy] += Number(d.amount);
-        });
-        return Object.entries(map).sort((a, b) => a[0].localeCompare(b[0]));
-    }, [sorted]);
-
-    // Selection helpers
-    const allIds = filtered.map(d => d.id);
-    const allSelected = allIds.length > 0 && allIds.every(id => selectedIds.has(id));
-    const someSelected = allIds.some(id => selectedIds.has(id));
-    const toggleAll = () => allSelected
-        ? setSelectedIds(p => { const s = new Set(p); allIds.forEach(id => s.delete(id)); return s; })
-        : setSelectedIds(p => new Set([...p, ...allIds]));
-    const toggleOne = (id) => setSelectedIds(p => { const s = new Set(p); s.has(id) ? s.delete(id) : s.add(id); return s; });
-
-    const handleBulkDelete = async () => {
-        const ids = [...selectedIds];
-        if (!ids.length) return;
-        if (!window.confirm(`Delete ${ids.length} selected entr${ids.length === 1 ? "y" : "ies"}?`)) return;
-        setDeleting(true);
-        for (const id of ids) await onDelete(id, true); // true = skip confirm
-        setSelectedIds(new Set());
-        setDeleting(false);
-    };
-
-    // CSV import  same robust parser as Funds
-    const parseCSVRaw = (raw) => {
-        const rows = [];
-        const str = raw.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-        let i = 0;
-        while (i < str.length) {
-            const row = [];
-            while (i < str.length && str[i] !== "\n") {
-                if (str[i] === '"') {
-                    let field = ""; i++;
-                    while (i < str.length) {
-                        if (str[i] === '"' && str[i + 1] === '"') { field += '"'; i += 2; }
-                        else if (str[i] === '"') { i++; break; }
-                        else field += str[i++];
-                    }
-                    row.push(field.trim());
-                    if (str[i] === ",") i++;
-                } else {
-                    let start = i;
-                    while (i < str.length && str[i] !== "," && str[i] !== "\n") i++;
-                    row.push(str.slice(start, i).trim());
-                    if (str[i] === ",") i++;
-                }
-            }
-            if (str[i] === "\n") i++;
-            if (row.length > 0 && !(row.length === 1 && row[0] === "")) rows.push(row);
-        }
-        return rows;
-    };
-
-    const normaliseDate = (raw) => {
-        if (!raw) return "";
-        if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
-        const dmy = raw.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
-        if (dmy) return `${dmy[3]}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`;
-        const d = new Date(raw);
-        if (!isNaN(d)) return d.toISOString().slice(0, 10);
-        return raw;
-    };
-
-    const handleCSVImport = (e) => {
-        const file = e.target.files[0];
-        if (!file) return;
-        e.target.value = "";
-        const reader = new FileReader();
-        reader.onload = async (ev) => {
-            const parsed = parseCSVRaw(ev.target.result);
-            if (parsed.length < 2) { setImportStatus({ type: "error", msg: "CSV has no data rows." }); return; }
-            const header = parsed[0].map(h => h.toLowerCase().trim());
-            const missing = ["ticker", "date", "amount"].filter(r => !header.includes(r));
-            if (missing.length) { setImportStatus({ type: "error", msg: `Missing columns: ${missing.join(", ")}` }); return; }
-            const validRows = []; let errors = 0;
-            for (let i = 1; i < parsed.length; i++) {
-                const cols = parsed[i];
-                const row = {};
-                header.forEach((h, idx) => row[h] = (cols[idx] ?? "").trim());
-                const dateVal = normaliseDate(row.date);
-                if (!dateVal || !/^\d{4}-\d{2}-\d{2}$/.test(dateVal)) { errors++; continue; }
-                if (!row.ticker) { errors++; continue; }
-                const amount = parseFloat((row.amount || "").replace(/[$,\s]/g, ""));
-                if (isNaN(amount) || amount <= 0) { errors++; continue; }
-                validRows.push({ ticker: row.ticker.toUpperCase().trim(), date: dateVal, amount, fy: getFY(dateVal), note: row.note || "" });
-            }
-            if (!validRows.length) { setImportStatus({ type: "error", msg: `No valid rows. ${errors} skipped.` }); setTimeout(() => setImportStatus(null), 5000); return; }
-            try {
-                await onImportCSV(validRows);
-                setImportStatus({ type: "success", msg: `${validRows.length} row(s) imported${errors ? `, ${errors} skipped` : ""}.` });
-            } catch (err) {
-                setImportStatus({ type: "error", msg: `Import failed: ${err.message}` });
-            }
-            setTimeout(() => setImportStatus(null), 5000);
-        };
-        reader.readAsText(file);
-    };
-
-    const downloadTemplate = () => {
-        const csv = `ticker,date,amount,note\nRELIANCE,2024-07-15,5000,Interim dividend\nINFY,2024-08-20,3200,Final dividend\n`;
-        const blob = new Blob([csv], { type: "text/csv" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url; a.download = "dividends_template.csv"; a.click();
-        URL.revokeObjectURL(url);
-    };
-
-    return (
-        <div>
-            <JournalHero
-                T={T}
-                kicker="Journals / Dividends"
-                title="Dividend income ledger"
-                metrics={[
-                    { label: "Total Dividend Received", value: inr(totalDividend), tone: "positive", sub: `${sorted.length} entries \u00b7 ${uniqueFYs.length - 1} FY${uniqueFYs.length - 1 !== 1 ? "s" : ""}` },
-                    { label: filterFY === "ALL" ? "This View" : `FY ${filterFY}`, value: inr(filteredTotal), sub: `${filtered.length} entries` },
-                ]}
-                actions={
-                    <>
-                        <button className="journal-btn-ghost" onClick={downloadTemplate}>Template</button>
-                        <label className="journal-btn-ghost">
-                            Import CSV
-                            <input type="file" accept=".csv" onChange={handleCSVImport} style={{ display: "none" }} />
-                        </label>
-                        <button className="btn-add" onClick={() => { setEditDiv(null); setShowModal(true); }}> Add Dividend</button>
-                    </>
-                }
-                asideTitle="Best financial year"
-                asideValue={fyBreakdown.length ? `FY ${fyBreakdown.reduce((a, b) => b[1] > a[1] ? b : a)[0]}` : "--"}
-                asideBody={fyBreakdown.length ? `Highest dividend income recorded was ${inr(fyBreakdown.reduce((a, b) => b[1] > a[1] ? b : a)[1])}.` : "Add dividend credits to unlock yearly income comparisons."}
-            />
-
-            {importStatus && (
-                <div style={{
-                    marginBottom: 14, padding: "10px 16px", borderRadius: 6, fontSize: 13, fontWeight: 500,
-                    background: importStatus.type === "success" ? T.greenGlow : T.redGlow,
-                    border: `1px solid ${importStatus.type === "success" ? T.green + "55" : T.red + "44"}`,
-                    color: importStatus.type === "success" ? T.greenText : T.redText, display: "flex", alignItems: "center", gap: 8
-                }}>
-                    {importStatus.type === "success" ? "" : ""} {importStatus.msg}
-                </div>
-            )}
-
-            {/* FY Breakdown bar chart */}
-            {fyBreakdown.length > 0 && (
-                <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, padding: "18px 20px", marginBottom: 20, boxShadow: `0 2px 8px ${T.shadow}` }}>
-                    <div style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: ".08em", color: T.subtext, marginBottom: 14 }}>Year-wise Breakdown</div>
-                    <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "flex-end" }}>
-                        {fyBreakdown.map(([fy, amt]) => {
-                            const max = Math.max(...fyBreakdown.map(x => x[1]));
-                            const pct = max > 0 ? (amt / max) * 100 : 0;
-                            const isSelected = filterFY === fy;
-                            return (
-                                <div key={fy} onClick={() => setFilterFY(isSelected ? "ALL" : fy)}
-                                    style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 6, cursor: "pointer", opacity: filterFY !== "ALL" && !isSelected ? 0.4 : 1, transition: ".15s" }}>
-                                    <div style={{ fontSize: 11, ...mono, color: T.greenText, fontWeight: 600 }}>{inr(amt)}</div>
-                                    <div style={{ width: 44, height: 80, background: T.border, borderRadius: 6, overflow: "hidden", display: "flex", alignItems: "flex-end" }}>
-                                        <div style={{ width: "100%", height: `${pct}%`, background: T.green, opacity: isSelected || filterFY === "ALL" ? 0.9 : 0.5, borderRadius: 6, transition: ".2s" }} />
-                                    </div>
-                                    <div style={{ fontSize: 11, color: T.subtext, fontWeight: 600, whiteSpace: "nowrap" }}>{fy}</div>
-                                </div>
-                            );
-                        })}
-                    </div>
-                    {filterFY !== "ALL" && <div style={{ marginTop: 10, fontSize: 11, color: T.muted }}>Click a bar to filter  click again to clear</div>}
-                </div>
-            )}
-
-            {/* Filter pills */}
-            <div className="journal-toolbar" style={{ marginBottom: 14 }}>
-                <span style={{ fontSize: 12, color: T.subtext, fontWeight: 600 }}>FY:</span>
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                    {uniqueFYs.map(fy => (
-                        <button key={fy} onClick={() => setFilterFY(fy)} className={`journal-pill-filter${filterFY === fy ? " active" : ""}`}>{fy}</button>
-                    ))}
-                </div>
-            </div>
-
-            {/* Bulk delete toolbar */}
-            {someSelected && (
-                <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 10, padding: "10px 16px", borderRadius: 6, background: T.redGlow, border: `1px solid ${T.red + "44"}` }}>
-                    <span style={{ fontSize: 13, color: T.redText, fontWeight: 600 }}>{selectedIds.size} row{selectedIds.size !== 1 ? "s" : ""} selected</span>
-                    <button onClick={handleBulkDelete} disabled={deleting} style={{ padding: "6px 14px", borderRadius: 6, cursor: "pointer", fontFamily: "inherit", fontSize: 12, fontWeight: 600, background: T.red, border: "none", color: "#fff", opacity: deleting ? 0.6 : 1 }}>
-                        {deleting ? "Deleting" : "Delete Selected"}
-                    </button>
-                    <button onClick={() => setSelectedIds(new Set())} style={{ padding: "6px 14px", borderRadius: 6, cursor: "pointer", fontFamily: "inherit", fontSize: 12, fontWeight: 600, background: "transparent", border: `1px solid ${T.border}`, color: T.subtext }}>
-                        Clear
-                    </button>
-                </div>
-            )}
-
-            {/* Table */}
-            {filtered.length === 0 ? (
-                <div className="empty">
-                    <div className="empty-icon"></div>
-                    <div className="empty-text">No dividend entries yet</div>
-                    <div style={{ color: T.muted, fontSize: 13, marginTop: 6 }}>Add your first dividend or import from CSV.</div>
-                </div>
-            ) : (
-                <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, overflow: "auto", boxShadow: `0 2px 8px ${T.shadow}` }}>
-                    <table style={{ width: "100%", borderCollapse: "collapse" }}>
-                        <thead>
-                            <tr>
-                                <th style={{ padding: "11px 12px 11px 16px", background: T.surface, borderBottom: `2px solid ${T.border}`, width: 36, position: "sticky", top: 0 }}>
-                                    <input type="checkbox" checked={allSelected} onChange={toggleAll}
-                                        ref={el => { if (el) el.indeterminate = someSelected && !allSelected; }}
-                                        style={{ cursor: "pointer", accentColor: T.green, width: 15, height: 15 }} />
-                                </th>
-                                {["#", "Ticker", "Date of Credit", "Amount ()", "FY", "Note", ""].map((h, i) => (
-                                    <th key={i} style={{
-                                        padding: "11px 16px", fontSize: 11, fontWeight: 600, textTransform: "uppercase",
-                                        letterSpacing: ".08em", color: T.subtext, background: T.surface,
-                                        textAlign: i === 3 ? "right" : "left",
-                                        borderBottom: `2px solid ${T.border}`, whiteSpace: "nowrap", position: "sticky", top: 0
-                                    }}>{h}</th>
-                                ))}
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {filtered.map((d, i) => {
-                                const isChecked = selectedIds.has(d.id);
-                                const rowBg = isChecked ? T.redGlow : (i % 2 === 0 ? T.card : T.surface);
-                                return (
-                                    <tr key={d.id} style={{ background: rowBg, borderTop: `1px solid ${T.border}`, transition: "background .1s" }}
-                                        onMouseOver={e => { if (!isChecked) e.currentTarget.style.background = T.hover; }}
-                                        onMouseOut={e => { if (!isChecked) e.currentTarget.style.background = rowBg; }}>
-                                        <td style={{ padding: "10px 12px 10px 16px" }}>
-                                            <input type="checkbox" checked={isChecked} onChange={() => toggleOne(d.id)}
-                                                style={{ cursor: "pointer", accentColor: T.green, width: 15, height: 15 }} />
-                                        </td>
-                                        <td style={{ padding: "10px 16px", fontSize: 12, color: T.muted, ...mono }}>{i + 1}</td>
-                                        <td style={{ padding: "10px 16px", fontSize: 13, fontWeight: 600, color: T.text, ...mono }}>{d.ticker}</td>
-                                        <td style={{ padding: "10px 16px", fontSize: 13, color: T.subtext, ...mono }}>
-                                            {new Date(d.date + "T00:00:00").toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}
-                                        </td>
-                                        <td style={{ padding: "10px 16px", textAlign: "right", fontWeight: 600, fontSize: 13, color: Number(d.amount) >= 0 ? T.pos : T.neg, ...mono }}>
-                                            {Number(d.amount) >= 0 ? "+" : ""}{inr(Number(d.amount))}
-                                        </td>
-                                        <td style={{ padding: "10px 16px" }}>
-                                            <span style={{ padding: "3px 10px", borderRadius: 100, fontSize: 11, fontWeight: 600, background: T.greenGlow, color: T.greenText, border: `1px solid ${T.green}44` }}>
-                                                {d.fy || getFY(d.date)}
-                                            </span>
-                                        </td>
-                                        <td style={{ padding: "10px 16px", fontSize: 12, color: T.muted, maxWidth: 200, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                                            {d.note || <span style={{ color: T.border }}></span>}
-                                        </td>
-                                        <td style={{ padding: "10px 10px" }}>
-                                            <span style={{ display: "flex", gap: 2 }}>
-                                                <button className="action-btn" onClick={() => { setEditDiv(d); setShowModal(true); }}></button>
-                                                <button className="action-btn" onClick={() => onDelete(d.id)}></button>
-                                            </span>
-                                        </td>
-                                    </tr>
-                                );
-                            })}
-                        </tbody>
-                        <tfoot>
-                            <tr style={{ background: T.greenGlow, borderTop: `2px solid ${T.green}` }}>
-                                <td /><td />
-                                <td colSpan={2} style={{ padding: "10px 16px", fontSize: 12, fontWeight: 600, color: T.greenText }}>TOTAL ({filterFY})</td>
-                                <td style={{ padding: "10px 16px", textAlign: "right", ...mono, fontSize: 13, fontWeight: 600, color: T.greenText }}>
-                                    +{inr(filteredTotal)}
-                                </td>
-                                <td colSpan={3} />
-                            </tr>
-                        </tfoot>
-                    </table>
-                </div>
-            )}
-
-            {showModal && (
-                <DividendModal
-                    dividend={editDiv}
-                    T={T}
-                    onClose={() => { setShowModal(false); setEditDiv(null); }}
-                    onSave={(data) => { onSave(data, editDiv); setShowModal(false); setEditDiv(null); }}
-                />
-            )}
-        </div>
-    );
-}
 
 //  NSE / BSE ANNOUNCEMENTS 
 
@@ -14781,6 +11616,7 @@ function TopNavItem({
             return;
         }
         clearTickerRoute?.();
+        if (item.id === "learn") openLearnHome();
         setProductTab(item.id);
         if (item.id === "financial" && financialSubPage === STOCK_SUBPAGE) {
             setFinancialSubPage(item.subItems?.[0]?.id || "screener");
@@ -14804,6 +11640,7 @@ function TopNavItem({
     const handleMouseEnter = () => {
         openHoverDropdown();
         if (item.id === "financial") prefetchFinancialTabs?.();
+        if (item.id === "learn") warmLearn();
     };
     const scheduleCloseDropdown = () => {
         if (!item.subItems || !isDesktopViewport()) return;
@@ -15114,6 +11951,7 @@ function TopNavMore({ items, active, shared }) {
     const goItem = (item) => {
         if (!isAuthenticated && PROTECTED_TABS.has(item.id)) { onAuthRequired?.(); return false; }
         clearTickerRoute?.();
+        if (item.id === "learn") openLearnHome();
         setProductTab(item.id);
         if (item.id === "financial") {
             prefetchFinancialTabs?.();
@@ -15194,6 +12032,7 @@ function TopNavMore({ items, active, shared }) {
                                     aria-current={isActive ? "page" : undefined}
                                     aria-expanded={hasSub ? isExpanded : undefined}
                                     onKeyDown={keyActivate}
+                                    onMouseEnter={item.id === "learn" ? warmLearn : undefined}
                                     onClick={() => {
                                         if (item.soon) return;
                                         if (!goItem(item)) { close(); return; }
@@ -16040,6 +12879,9 @@ function LegalPage({ T, onClose, initialTab = "disclaimer" }) {
     );
 }
 
+// Pieces the Journal borrows from this file.
+const JOURNAL_UI = { CSVImportModal, Sparkline, Donut, StatCardHead };
+
 export default function App() {
     const initialRoute = parseAppRoute(typeof window !== "undefined" ? window.location.pathname : "/");
     const restoringHistoryRef = useRef(false);
@@ -16197,7 +13039,7 @@ export default function App() {
     const [showProfileMenu, setShowProfileMenu] = useState(false);
     const [showLoginModal, setShowLoginModal] = useState(false);
     const [paletteOpen, setPaletteOpen] = useState(false);
-    const journalPortfolioRefreshIdRef = useRef(0);
+    const shpRefreshedRef = useRef(false);
     const moversWarmupRef = useRef(false);
 
     //  NSE Bhav Copy 
@@ -16248,8 +13090,6 @@ export default function App() {
     }, [session]);
     const T = THEMES[theme];
     const journalTradeRows = useMemo(() => buildTradeRows(trades), [trades]);
-    const journalStats = useMemo(() => calcStatsFromRows(journalTradeRows), [journalTradeRows]);
-    const journalCapitalGainsRows = useMemo(() => calcCapitalGainsFromRows(journalTradeRows), [journalTradeRows]);
 
     useEffect(() => {
         if (checking) return;
@@ -16277,7 +13117,9 @@ export default function App() {
                 // Checks DB freshness first (7-day threshold)  only fetches stale ones.
                 // Fires sequentially with 1s gap to avoid hammering IndianAPI rate limits.
                 const tickers = [...new Set(data.map(t => t.ticker).filter(Boolean))];
-                if (tickers.length > 0) {
+                // Once per visit: this used to run again after every trade saved.
+                if (tickers.length > 0 && !shpRefreshedRef.current) {
+                    shpRefreshedRef.current = true;
                     (async () => {
                         // Check which tickers have stale/missing shareholding data
                         try {
@@ -16679,6 +13521,14 @@ export default function App() {
         const sell_price = form.sell_price ? parseFloat(form.sell_price) : null;
         const exit_date = form.exit_date || null;
 
+        // A sale needs a date, a quantity and a price. Without this check an empty quantity was
+        // saved as zero shares sold, which booked the whole purchase as a loss.
+        if (_tab === "sell" && (exit_date || sell_qty || sell_price)) {
+            if (!exit_date || !(sell_qty > 0) || !(sell_price > 0)) { alert("To record a sale, enter the sell date, quantity and price."); return; }
+            if (exit_date < form.entry_date) { alert("The sell date is before the buy date."); return; }
+        }
+        if (!ticker.trim() || !form.entry_date || !(buy_qty > 0) || !(buy_price > 0)) { alert("Enter the stock, buy date, quantity and buy price."); return; }
+
         //  GUARD: cannot sell more than the available open qty 
         if (_tab === "sell" && sell_qty && sell_qty > buy_qty) {
             alert(`Sell qty (${sell_qty}) exceeds available open qty (${buy_qty}). Please enter a valid quantity.`);
@@ -16783,8 +13633,19 @@ export default function App() {
     const handleDelete = async (id) => {
         if (!window.confirm("Delete this trade?")) return;
         if (isDemo) { setTrades(t => t.filter(tr => tr.id !== id)); return; }
-        const db = await supabase.db("trades", session.access_token);
-        await db.delete(id); setTrades(t => t.filter(tr => tr.id !== id));
+        if (!(await journalWrite(`trades?id=eq.${id}`, { method: "DELETE" }))) return;
+        setTrades(t => t.filter(tr => tr.id !== id));
+    };
+
+    // Shows why a save or delete failed instead of pretending it worked.
+    const journalWrite = async (path, options) => {
+        try {
+            const r = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, { ...options, headers: { ...supabase._h(session.access_token), Prefer: "return=minimal" } });
+            if (r.ok) return true;
+            const e = await r.json().catch(() => ({}));
+            alert(`That change was not saved: ${e.message || `error ${r.status}`}`);
+        } catch { alert("That change was not saved. Check your connection and try again."); }
+        return false;
     };
 
     const handleFundSave = async (data, existing) => {
@@ -16794,27 +13655,21 @@ export default function App() {
             else setFunds(f => [...f, { ...payload, id: Date.now() }]);
             return;
         }
-        const h = supabase._h(session.access_token);
-        if (existing) {
-            await fetch(`${SUPABASE_URL}/rest/v1/funds?id=eq.${existing.id}`, { method: "PATCH", headers: { ...h, Prefer: "return=representation" }, body: JSON.stringify(payload) });
-        } else {
-            await fetch(`${SUPABASE_URL}/rest/v1/funds`, { method: "POST", headers: { ...h, Prefer: "return=representation" }, body: JSON.stringify({ ...payload, user_id: session.user?.id }) });
-        }
+        if (existing) await journalWrite(`funds?id=eq.${existing.id}`, { method: "PATCH", body: JSON.stringify(payload) });
+        else await journalWrite("funds", { method: "POST", body: JSON.stringify({ ...payload, user_id: session.user?.id }) });
         loadFunds(session);
     };
 
     const handleFundDelete = async (id) => {
         if (!window.confirm("Delete this entry?")) return;
         if (isDemo) { setFunds(f => f.filter(x => x.id !== id)); return; }
-        const h = supabase._h(session.access_token);
-        await fetch(`${SUPABASE_URL}/rest/v1/funds?id=eq.${id}`, { method: "DELETE", headers: h });
+        if (!(await journalWrite(`funds?id=eq.${id}`, { method: "DELETE" }))) return;
         setFunds(f => f.filter(x => x.id !== id));
     };
 
     const handleFundBulkDelete = async (ids) => {
         if (isDemo) { setFunds(f => f.filter(x => !ids.includes(x.id))); return; }
-        const h = supabase._h(session.access_token);
-        await Promise.all(ids.map(id => fetch(`${SUPABASE_URL}/rest/v1/funds?id=eq.${id}`, { method: "DELETE", headers: h })));
+        if (!(await journalWrite(`funds?id=in.(${ids.join(",")})`, { method: "DELETE" }))) return;
         setFunds(f => f.filter(x => !ids.includes(x.id)));
     };
 
@@ -16826,9 +13681,7 @@ export default function App() {
         }
         const h = supabase._h(session.access_token);
         const payload = rows.map(r => ({ ...r, user_id: session.user?.id }));
-        console.log("Importing rows:", payload.length, "Sample:", payload[0]);
         const res = await fetch(`${SUPABASE_URL}/rest/v1/funds`, { method: "POST", headers: { ...h, Prefer: "return=minimal" }, body: JSON.stringify(payload) });
-        console.log("Supabase response status:", res.status, res.statusText);
         if (!res.ok) {
             const err = await res.text();
             console.error("Bulk insert error:", err);
@@ -16844,20 +13697,15 @@ export default function App() {
             else setDividends(d => [...d, { ...payload, id: Date.now() }]);
             return;
         }
-        const h = supabase._h(session.access_token);
-        if (existing) {
-            await fetch(`${SUPABASE_URL}/rest/v1/dividends?id=eq.${existing.id}`, { method: "PATCH", headers: { ...h, Prefer: "return=representation" }, body: JSON.stringify(payload) });
-        } else {
-            await fetch(`${SUPABASE_URL}/rest/v1/dividends`, { method: "POST", headers: { ...h, Prefer: "return=representation" }, body: JSON.stringify({ ...payload, user_id: session.user?.id }) });
-        }
+        if (existing) await journalWrite(`dividends?id=eq.${existing.id}`, { method: "PATCH", body: JSON.stringify(payload) });
+        else await journalWrite("dividends", { method: "POST", body: JSON.stringify({ ...payload, user_id: session.user?.id }) });
         loadDividends(session);
     };
 
     const handleDividendDelete = async (id, skipConfirm = false) => {
         if (!skipConfirm && !window.confirm("Delete this dividend entry?")) return;
         if (isDemo) { setDividends(d => d.filter(x => x.id !== id)); return; }
-        const h = supabase._h(session.access_token);
-        await fetch(`${SUPABASE_URL}/rest/v1/dividends?id=eq.${id}`, { method: "DELETE", headers: h });
+        if (!(await journalWrite(`dividends?id=eq.${id}`, { method: "DELETE" }))) return;
         setDividends(d => d.filter(x => x.id !== id));
     };
 
@@ -16875,7 +13723,7 @@ export default function App() {
     };
 
     const handleImportCSV = async (row) => {
-        const data = { ticker: row.ticker, entry_date: row.entry_date, buy_qty: row.buy_qty, buy_price: row.buy_price, exit_date: row.exit_date || null, sell_qty: row.sell_qty || null, sell_price: row.sell_price || null };
+        const data = { ticker: row.ticker, entry_date: row.entry_date, buy_qty: row.buy_qty, buy_price: row.buy_price, exit_date: row.exit_date || null, sell_qty: row.sell_qty || (row.exit_date && row.sell_price ? row.buy_qty : null), sell_price: row.sell_price || null };
         if (isDemo) { setTrades(t => [...t, { ...data, id: Date.now() + Math.random() }]); return; }
         const db = await supabase.db("trades", session.access_token);
         const res = await db.insert({ ...data, user_id: session.user?.id });
@@ -16910,6 +13758,7 @@ export default function App() {
                 { id: "compare", label: "Compare", description: "Put 2–4 stocks side by side: ratios, growth, ownership, RS and price." },
                 { id: "fiidii", label: "FII / DII Flow", description: "Track institutional cash and derivatives participation." },
                 { id: "ownership", label: "Ownership Scans", description: "Review promoter, fund, and shareholder positioning." },
+                { id: "insiders", label: "Insider Activity", description: "See where promoters and directors are buying, selling and pledging." },
                 { id: "investors", label: "Big Investors", description: "See what well-known investors hold, added and cut each quarter." },
                 { id: "concalls", label: "Concall Search", description: "Find what companies said on earnings calls, and which topics are rising." },
                 { id: "announcements", label: "Announcements", description: "Track corporate disclosures and regulatory filings in real time." },
@@ -16929,12 +13778,12 @@ export default function App() {
             id: "tradevault", label: "Journal", section: "My Portfolio",
             icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>,
             subItems: [
-                { id: "dashboard", label: "Dashboard", description: "Open your portfolio summary and recent activity." },
+                { id: "dashboard", label: "Dashboard", description: "Total P&L, holdings, what needs attention and recent activity." },
                 { id: "health", label: "Portfolio Health", description: "Concentration, trend, industry and valuation checks on what you hold." },
-                { id: "trades", label: "Trade Journal", description: "Record entries, exits, and execution notes." },
-                { id: "fut-trades", label: "Trade Journal-FUT", description: "Log futures trades; marked to NSE F&O bhavcopy." },
+                { id: "trades", label: "Trade Journal", description: "Every cash trade with its plan, setup and result in R." },
+                { id: "fut-trades", label: "Futures Journal", description: "Log futures trades, marked to the NSE F&O bhavcopy." },
                 { id: "analytics", label: "Analytics", description: "Review win rate, expectancy, and trading patterns." },
-                { id: "capital-gains", label: "Capital Gains", description: "Inspect realized P&L across Indian financial years." },
+                { id: "capital-gains", label: "Capital Gains", description: "Gains and estimated tax by financial year." },
                 { id: "funds", label: "Funds & XIRR", description: "Track capital flows, cash, and return efficiency." },
                 { id: "dividends", label: "Dividends", description: "Audit dividend receipts and income history." },
             ]
@@ -16973,6 +13822,7 @@ export default function App() {
 
     const goToPath = (path) => {
         clearTickerRoute();
+        if (path === APP_ROUTE_MAP.learn) openLearnHome();
         applyAppRouteState(parseAppRoute(path));
     };
     const runPaletteItem = (item) => {
@@ -17033,7 +13883,8 @@ export default function App() {
             retireOldPaths();
             const parsed = parseAppRoute(window.location.pathname);
             // Stock pages skip the URL effect below, so the flag would stay set and swallow the next navigation.
-            restoringHistoryRef.current = parsed.kind === "app";
+            // Learn moves between its own pages without touching that effect, so it must not set the flag either.
+            restoringHistoryRef.current = parsed.kind === "app" && parsed.productTab !== "learn";
             setRoute(parsed);
             // Clear stale ticker state when back-navigating away from a ticker route
             if (parsed.kind === "app") {
@@ -17049,7 +13900,7 @@ export default function App() {
     useEffect(() => {
         if (route.kind === "ticker") return;
         const nextPath = appPathFromState({ productTab, page, financialSubPage, technicalSubPage, legalInitialTab });
-        if (typeof window === "undefined" || window.location.pathname === nextPath) {
+        if (typeof window === "undefined" || window.location.pathname === nextPath || (productTab === "learn" && isLearnPath(window.location.pathname))) {
             restoringHistoryRef.current = false;
             return;
         }
@@ -17488,6 +14339,7 @@ export default function App() {
                                             }
                                             if (item.subItems) setMobileExpandedNav(item.id);
                                             clearTickerRoute();
+                                            if (item.id === "learn") openLearnHome();
                                             setProductTab(item.id);
                                             if (item.id === "financial") {
                                                 prefetchFiiDiiData();
@@ -17697,30 +14549,53 @@ export default function App() {
 
                                 {/* JOURNAL MODULE */}
                                 {productTab === "tradevault" && (
-                                    <div className="journal-layout">
-                                        {!session ? (
+                                    !session ? (
+                                        <div className="journal-layout">
                                             <main className="journal-main">
                                                 <div className="journal-main-inner">
                                                     <JournalLandingPromo T={T} onLogin={() => setShowLoginModal(true)} />
                                                 </div>
                                             </main>
-                                        ) : (
+                                        </div>
+                                    ) : (
+                                        <ModuleErrorBoundary
+                                            T={T}
+                                            moduleName="Journal"
+                                            resetKey={`journal-${page}-${theme}`}
+                                            onRecover={() => { setProductTab(SAFE_PRODUCT_TAB); setPage("dashboard"); }}
+                                        >
                                             <QuoteContext.Provider value={{ quotes, setQuotes }}>
-                                                <main className="journal-main">
-                                                    <div className="journal-main-inner">
-                                                        {page === "dashboard" && <Dashboard trades={trades} tradeRows={journalTradeRows} stats={journalStats} isDemo={isDemo} T={T} session={session} />}
-                                                        {page === "health" && <PortfolioHealth T={T} session={session} isDemo={isDemo} trades={trades} getToken={async () => (await supabase.getValidToken()) || session?.access_token} Hero={JournalHero} />}
-                                                        {page === "trades" && <Trades trades={trades} tradeRows={journalTradeRows} onAdd={() => setModal({ mode: "add" })} onEdit={t => setModal({ mode: "edit", trade: t })} onDelete={handleDelete} onImportCSV={handleImportCSV} T={T} />}
-                                                                                                                {page === "fut-trades" && <FuturesJournal T={T} session={session} isDemo={isDemo} getToken={async () => (await supabase.getValidToken()) || session?.access_token} Hero={JournalHero} />}
-                                                        {page === "analytics" && <Analytics trades={trades} tradeRows={journalTradeRows} stats={journalStats} journal={{ ready: jReady, tags: jTags, entries: jEntries }} T={T} />}
-                                                        {page === "capital-gains" && <CapitalGains trades={trades} tradeRows={journalTradeRows} rows={journalCapitalGainsRows} T={T} session={session} isDemo={isDemo} />}
-                                                        {page === "funds" && <Funds funds={funds} trades={trades} onSave={handleFundSave} onDelete={handleFundDelete} onBulkDelete={handleFundBulkDelete} onImportCSV={handleFundImportCSV} T={T} session={session} />}
-                                                        {page === "dividends" && <Dividends dividends={dividends} onSave={handleDividendSave} onDelete={handleDividendDelete} onImportCSV={handleDividendImportCSV} T={T} />}
-                                                    </div>
-                                                </main>
+                                                <Suspense fallback={<PageLoading T={T} />}>
+                                                    <JournalSuite
+                                                        T={T}
+                                                        session={session}
+                                                        isDemo={isDemo}
+                                                        page={page}
+                                                        onNavigate={setPage}
+                                                        getToken={async () => (await supabase.getValidToken()) || session?.access_token}
+                                                        trades={trades}
+                                                        tradeRows={journalTradeRows}
+                                                        journal={{ ready: jReady, tags: jTags, entries: jEntries }}
+                                                        funds={funds}
+                                                        dividends={dividends}
+                                                        ui={JOURNAL_UI}
+                                                        onOpenStock={(sym) => navigateToTicker(sym)}
+                                                        onAddTrade={() => setModal({ mode: "add" })}
+                                                        onEditTrade={t => setModal({ mode: "edit", trade: t })}
+                                                        onDeleteTrade={handleDelete}
+                                                        onImportTrade={handleImportCSV}
+                                                        onSaveFund={handleFundSave}
+                                                        onDeleteFund={handleFundDelete}
+                                                        onBulkDeleteFunds={handleFundBulkDelete}
+                                                        onImportFunds={handleFundImportCSV}
+                                                        onSaveDividend={handleDividendSave}
+                                                        onDeleteDividend={handleDividendDelete}
+                                                        onImportDividends={handleDividendImportCSV}
+                                                    />
+                                                </Suspense>
                                             </QuoteContext.Provider>
-                                        )}
-                                    </div>
+                                        </ModuleErrorBoundary>
+                                    )
                                 )}
 
                                 {/* WATCHLIST */}
@@ -17829,6 +14704,13 @@ export default function App() {
                                                 <OwnershipScansModule T={T} />
                                             </div>
                                         )}
+                                        {financialSubPage === "insiders" && (
+                                            <div style={{ display: "flex", flex: 1, minHeight: 0, overflow: "hidden", width: "100%" }}>
+                                                <ModuleErrorBoundary T={T} moduleName="Insider Activity">
+                                                    <InsiderMarket T={T} />
+                                                </ModuleErrorBoundary>
+                                            </div>
+                                        )}
                                         {financialSubPage === "investors" && (
                                             <div style={{ display: "flex", flex: 1, minHeight: 0, overflow: "hidden", width: "100%" }}>
                                                 <ModuleErrorBoundary T={T} moduleName="Big Investors">
@@ -17909,8 +14791,8 @@ export default function App() {
                                         resetKey={`learn-${theme}`}
                                         onRecover={() => { setProductTab(SAFE_PRODUCT_TAB); setPage("dashboard"); }}
                                     >
-                                        <Suspense fallback={<div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: T.subtext, fontSize: 13 }}>Loading lessons...</div>}>
-                                            <LearnModule T={T} />
+                                        <Suspense fallback={<div style={{ flex: 1, background: T.surface }} />}>
+                                            <LearnModule T={T} onPageView={trackPage} />
                                         </Suspense>
                                     </ModuleErrorBoundary>
                                 )}

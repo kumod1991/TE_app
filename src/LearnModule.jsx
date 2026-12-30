@@ -1,402 +1,674 @@
-import { useState, useEffect, useMemo, useRef, useCallback, createContext, useContext } from "react";
-import { useLearnCatalog, useLessonBody, prefetchLessonBody } from "./learnData";
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, createContext } from "react";
+import { useLearnCatalog, useLessonBody, useTerms, loadTerms, prefetchLearn, prefetchLessonBodies } from "./learnData";
 
 /*
- * LearnModule — structured courses on fundamental and technical analysis, plus case studies and a glossary.
- * Props: T (theme tokens). All styling is inline with theme tokens.
- * Progress is stored in localStorage (guarded) under LS_KEY.
+ * LearnModule — courses, case studies and explained terms (term pages live in LearnTerms.jsx).
+ * Props: T (theme tokens), onPageView(path) (optional, usage tracking).
+ *
+ * URLs:  /learn                    course contents (last section used)
+ *        /learn/fundamentals …     contents of one section
+ *        /learn/terms              all terms (the old /learn/glossary address also lands here)
+ *        /learn/terms/<slug>       one term explained
+ *        /learn/<lesson id>        one lesson
+ *
+ * Styling: one static stylesheet (CSS) driven by CSS variables set on the root, so a theme change or a
+ * lesson change never rebuilds styles. Progress is kept in localStorage under LS_KEY.
  */
 
-const SANS = "'IBM Plex Sans', -apple-system, BlinkMacSystemFont, sans-serif";
-const MONO = "'IBM Plex Mono', monospace";
 const LS_KEY = "te_learn_progress_v1";
-const SHELL_MAX = 1440;   // same centered container width as the other TradeEdge pages
-const TEXT_MAX = 860;     // one reading column for text, tables, formulas and the quiz
+const BASE = "/learn";
+const SLUG_OF = { course: "fundamentals", tech: "technicals", fno: "fno", cases: "case-studies" };
+const TAB_LABEL = { course: "Fundamentals", tech: "Technicals", fno: "F&O", cases: "Case studies" };
+const slugOf = (sid) => SLUG_OF[sid] || sid;
 
-/* Catalog (tracks, lessons, groups, glossary) now comes from the backend via learnData.js. */
-const CatalogCtx = createContext(null);
+/* The term pages (text, charts, calculators) are a separate download, fetched on first need or when idle. */
+let termsUi = null;
+const importTermsUi = () => import("./LearnTerms").then(m => { termsUi = m; return m; });
 
-function loadProgress(lessonIndex) {
+/* Start the data request while the rest of the app is still rendering, when the page opens on /learn. */
+if (typeof window !== "undefined" && window.location.pathname.startsWith(BASE)) {
+    const [seg] = segments(window.location.pathname);
+    if (seg === "terms" || seg === "glossary") { importTermsUi().catch(() => { }); loadTerms(); }
+    const known = !seg || seg === "terms" || seg === "glossary" || Object.values(SLUG_OF).includes(seg);
+    prefetchLearn(known ? null : seg);
+}
+export { prefetchLearn };
+
+function segments(pathname) {
+    try { return pathname.slice(BASE.length).split("/").filter(Boolean).map(decodeURIComponent); } catch { return []; }
+}
+
+/* ── Progress ────────────────────────────────────────────────────────────── */
+const isObj = (o) => !!o && typeof o === "object" && !Array.isArray(o);
+function loadProgress() {
     try {
-        const raw = localStorage.getItem(LS_KEY);
-        if (!raw) return { done: {}, last: null };
-        const p = JSON.parse(raw);
+        const p = JSON.parse(localStorage.getItem(LS_KEY) || "null");
         return {
-            done: p && typeof p.done === "object" && p.done ? p.done : {},
-            last: p && typeof p.last === "string" && lessonIndex[p.last] != null ? p.last : null,
+            done: isObj(p?.done) ? p.done : {},
+            quiz: isObj(p?.quiz) ? p.quiz : {},
+            last: typeof p?.last === "string" ? p.last : null,
         };
-    } catch {
-        return { done: {}, last: null };
-    }
+    } catch { return { done: {}, quiz: {}, last: null }; }
 }
-
 function saveProgress(p) {
-    try { localStorage.setItem(LS_KEY, JSON.stringify(p)); } catch { }
+    try { localStorage.setItem(LS_KEY, JSON.stringify(p)); } catch { /* private mode */ }
 }
 
-function useIsMobile(breakpoint = 860) {
-    const [mobile, setMobile] = useState(() => typeof window !== "undefined" && !!window.matchMedia && window.matchMedia(`(max-width: ${breakpoint}px)`).matches);
+function useMedia(query) {
+    const [on, setOn] = useState(() => typeof window !== "undefined" && !!window.matchMedia && window.matchMedia(query).matches);
     useEffect(() => {
-        if (typeof window === "undefined" || !window.matchMedia) return undefined;
-        const mq = window.matchMedia(`(max-width: ${breakpoint}px)`);
-        const apply = () => setMobile(mq.matches);
+        if (!window.matchMedia) return undefined;
+        const mq = window.matchMedia(query);
+        const apply = () => setOn(mq.matches);
         apply();
-        if (mq.addEventListener) mq.addEventListener("change", apply);
-        else mq.addListener(apply);
-        return () => {
-            if (mq.removeEventListener) mq.removeEventListener("change", apply);
-            else mq.removeListener(apply);
-        };
-    }, [breakpoint]);
-    return mobile;
+        if (mq.addEventListener) mq.addEventListener("change", apply); else mq.addListener(apply);
+        return () => { if (mq.removeEventListener) mq.removeEventListener("change", apply); else mq.removeListener(apply); };
+    }, [query]);
+    return on;
 }
+const scrollBehavior = () => (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth");
+const whenIdle = (fn) => {
+    if (window.requestIdleCallback) { const id = window.requestIdleCallback(fn, { timeout: 1500 }); return () => window.cancelIdleCallback(id); }
+    const id = setTimeout(fn, 250);
+    return () => clearTimeout(id);
+};
+const readingTime = (min) => {
+    if (min < 60) return `${min} min`;
+    const h = Math.floor(min / 60), m = min % 60;
+    return m ? `${h} h ${m} min` : `${h} h`;
+};
+const minutesOf = (l) => Number(l.minutes) || 0;
 
-/* ── Theme: same token system as StockDashboard's buildDashboardTheme ────── */
+/* ── Theme → CSS variables ───────────────────────────────────────────────── */
 function hexToRgb(hex) {
     const v = String(hex || "").replace("#", "").trim();
     const n = v.length === 3 ? v.split("").map(c => c + c).join("") : v;
     if (!/^[0-9a-fA-F]{6}$/.test(n)) return null;
-    const num = parseInt(n, 16);
-    return { r: (num >> 16) & 255, g: (num >> 8) & 255, b: num & 255 };
+    const i = parseInt(n, 16);
+    return [(i >> 16) & 255, (i >> 8) & 255, i & 255];
 }
-
-function withAlpha(color, alpha) {
-    if (!color || typeof color !== "string") return `rgba(15, 23, 42, ${alpha})`;
-    if (color.startsWith("rgba")) return color.replace(/rgba\(([^,]+),([^,]+),([^,]+),[^)]+\)/, `rgba($1,$2,$3,${alpha})`);
-    if (color.startsWith("rgb(")) return color.replace("rgb(", "rgba(").replace(")", `, ${alpha})`);
+function alpha(color, a) {
     const rgb = hexToRgb(color);
-    return rgb ? `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${alpha})` : color;
+    return rgb ? `rgba(${rgb.join(",")},${a})` : color;
 }
-
-function luminance(color) {
+function isDarkColor(color) {
     const rgb = hexToRgb(color);
-    if (!rgb) return 1;
-    const ch = c => { const v = c / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
-    return 0.2126 * ch(rgb.r) + 0.7152 * ch(rgb.g) + 0.0722 * ch(rgb.b);
+    return !!rgb && (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255 < 0.45;
 }
-
-function buildLearnTheme(T = {}) {
-    const bg = T.bg || "#f6f7f5";
-    const isDark = luminance(bg) < 0.32;
-    const accent = T.accent || (isDark ? "#7fa8db" : "#1e3a5f");
-    const surface = T.surface || (isDark ? "#12161d" : "#ffffff");
-    const card = T.card || surface;
-    const text = T.text || (isDark ? "#f4f5f3" : "#14181f");
-    const muted = T.muted || (isDark ? "#9aa1ab" : "#6b7280");
-    const subtext = T.subtext || muted;
-    const pos = T.posMid || T.pos || "#0e7a53";
-    const neg = T.negMid || T.neg || "#c23b3b";
-    const amber = T.amber || (isDark ? "#e0a33a" : "#b7791f");
-    const gold = T.gold || (isDark ? "#d4b15a" : "#a67c1a");
+function themeVars(T = {}) {
+    const dark = isDarkColor(T.bg || "#f2f2f0");
+    const accent = T.accent || (dark ? "#60a5fa" : "#1e3a63");
+    const pos = T.posMid || T.pos || "#0f9d75";
+    const neg = T.negMid || T.neg || "#d63e58";
+    const amber = T.amber || (dark ? "#fbbf24" : "#b4650a");
+    const gold = T.gold || (dark ? "#d4af6a" : "#96721f");
+    const ink = T.text || (dark ? "#e2eaf4" : "#12161f");
+    const tint = dark ? 0.12 : 0.07;
     return {
-        ...T,
-        bg, surface, card, text, muted, subtext, accent, pos, neg, amber, gold, isDark,
-        posText: T.posText || pos,
-        negText: T.negText || neg,
-        onAccent: luminance(accent) > 0.5 ? "#14181f" : "#ffffff",
-        panelBorder: isDark ? withAlpha("#e2e8f0", 0.12) : withAlpha("#0f172a", 0.08),
-        softFill: isDark ? withAlpha("#94a3b8", 0.08) : withAlpha("#e2e8f0", 0.45),
-        hoverBg: isDark ? withAlpha(accent, 0.1) : withAlpha(accent, 0.05),
-        tableHeadBg: isDark ? withAlpha("#0b0e13", 0.9) : "#fafaf8",
-        shadowSm: isDark ? "0 1px 2px rgba(0,0,0,0.4)" : "0 1px 2px rgba(15,23,42,0.08)",
-        shadowMd: isDark ? "0 8px 20px rgba(0,0,0,0.28)" : "0 1px 2px rgba(15,23,42,0.03), 0 8px 20px rgba(15,23,42,0.04)",
-        shadowLg: isDark ? "0 12px 32px rgba(0,0,0,0.34)" : "0 1px 2px rgba(15,23,42,0.04), 0 12px 28px rgba(15,23,42,0.05)",
-        ring: withAlpha(accent, isDark ? 0.32 : 0.18),
-        pillBg: isDark ? "#181d26" : "#f1f2ef",
-        accentSoft: withAlpha(accent, isDark ? 0.16 : 0.08),
-        posSoft: withAlpha(pos, isDark ? 0.15 : 0.08),
-        negSoft: withAlpha(neg, isDark ? 0.15 : 0.07),
-        amberSoft: withAlpha(amber, isDark ? 0.15 : 0.09),
-        goldSoft: withAlpha(gold, isDark ? 0.15 : 0.09),
+        "--paper": T.surface || (dark ? "#0b1220" : "#ffffff"),
+        "--raise": T.card || (dark ? "#0f1a2b" : "#ffffff"),
+        "--ink": ink,
+        "--sub": dark ? "#a3b3c5" : (T.subtext || "#5c6270"),
+        "--mute": dark ? "#7f93a9" : (T.muted || "#6b6d66"),
+        "--line": T.border || (dark ? "#1e293b" : "#e3e1da"),
+        "--line2": T.borderStrong || (dark ? "#2d3f55" : "#c7c3b6"),
+        "--fill": dark ? "rgba(148,163,184,.07)" : "#f7f7f4",
+        "--hover": dark ? "rgba(148,163,184,.08)" : "#f4f3ef",
+        "--track": dark ? "rgba(148,163,184,.26)" : "#d5d3ca",
+        "--accent": accent, "--onaccent": isDarkColor(accent) ? "#ffffff" : "#0b1220", "--accent-soft": alpha(accent, dark ? 0.13 : 0.07),
+        "--ring": alpha(accent, dark ? 0.45 : 0.3),
+        "--pos": pos, "--postxt": T.posText || pos, "--pos-soft": alpha(pos, tint),
+        "--neg": neg, "--negtxt": T.negText || neg, "--neg-soft": alpha(neg, tint),
+        "--amber": amber, "--amber-soft": alpha(amber, tint),
+        "--gold": gold, "--gold-soft": alpha(gold, tint + 0.02),
+        "--pop": dark ? "0 12px 36px rgba(0,0,0,.55)" : "0 2px 6px rgba(18,22,31,.06), 0 16px 40px rgba(18,22,31,.14)",
+        colorScheme: dark ? "dark" : "light",
     };
 }
 
+const CSS = `
+.lm{--sans:'IBM Plex Sans',-apple-system,BlinkMacSystemFont,sans-serif;--mono:'IBM Plex Mono',ui-monospace,monospace;
+  display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;width:100%;background:var(--paper);color:var(--ink);font-family:var(--sans);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased}
+.lm button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:pointer;text-align:left;min-height:0}
+.lm button:disabled{cursor:default}
+.lm :focus{outline:none}
+.lm button:focus-visible,.lm [role=button]:focus-visible,.lm input:focus-visible{box-shadow:0 0 0 3px var(--ring);border-radius:6px}
+:where(.lm) :where(h1,h2,h3,p,dl,dd,figure,pre,ul,ol){margin:0;padding:0}
+.lm-num{font-variant-numeric:tabular-nums}
 
-function buildCss(T) {
-    return `
-        .lm-root, .lm-root * { box-sizing: border-box; }
-        .lm-root { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
-        .lm-root button { outline: none; font-family: inherit; }
-        .lm-root button:focus-visible, .lm-root input:focus-visible { box-shadow: 0 0 0 3px ${T.ring}; }
-        .lm-root ::-webkit-scrollbar { height: 9px; width: 9px; }
-        .lm-root ::-webkit-scrollbar-thumb { background: ${withAlpha(T.muted, 0.34)}; border-radius: 999px; }
-        .lm-root ::-webkit-scrollbar-track { background: transparent; }
-        .lm-out, .lm-opt, .lm-nav, .lm-seg, .lm-ghost, .lm-input, .lm-done { transition: background .16s ease, border-color .16s ease, color .16s ease, box-shadow .16s ease; }
-        .lm-out:hover { background: ${T.hoverBg}; }
-        .lm-opt:not(:disabled):hover { border-color: ${withAlpha(T.accent, 0.5)}; background: ${T.hoverBg}; }
-        .lm-nav:not(:disabled):hover { border-color: ${withAlpha(T.accent, 0.45)}; box-shadow: ${T.shadowMd}; }
-        .lm-ghost:not(:disabled):hover { border-color: ${withAlpha(T.accent, 0.45)}; }
-        .lm-done:hover { box-shadow: ${T.shadowMd}; }
-        .lm-input:focus { border-color: ${T.accent}; box-shadow: 0 0 0 3px ${T.ring}; outline: none; }
-        .lm-article { animation: lmIn .28s ease; }
-        .lm-hscroll { contain: inline-size; min-width: 0; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
-        .lm-hscroll::-webkit-scrollbar { display: none; }
-        .lm-toc { transition: color .15s ease, border-color .15s ease; }
-        .lm-toc:hover { color: ${T.text} !important; }
-        .lm-root h3[id] { scroll-margin-top: 16px; }
-        .lm-bar { transition: width .5s cubic-bezier(.2,.7,.2,1); }
-        .lm-skel { animation: lmPulse 1.2s ease-in-out infinite; }
-        @keyframes lmPulse { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
-        @keyframes lmIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
-        @media (prefers-reduced-motion: reduce) {
-            .lm-article, .lm-skel { animation: none; }
-            .lm-root *, .lm-bar { transition: none !important; }
-        }
-    `;
+/* top bar */
+.lm-top{position:relative;z-index:30;flex:0 0 auto;border-bottom:1px solid var(--line);background:var(--paper)}
+.lm-topin{max-width:1360px;margin:0 auto;padding:0 28px;height:52px;display:flex;align-items:stretch;gap:20px}
+.lm-tabs{display:flex;gap:24px;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none}
+.lm-tabs::-webkit-scrollbar{display:none}
+.lm .lm-tab{position:relative;flex:0 0 auto;padding:0 1px;font-size:14px;font-weight:500;color:var(--mute);white-space:nowrap;transition:color .12s}
+.lm-tab:hover{color:var(--ink)}
+.lm .lm-tab[aria-current=page]{color:var(--ink);font-weight:600}
+.lm-tab[aria-current=page]::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;background:var(--ink)}
+.lm-read{position:absolute;left:0;right:0;top:0;height:2px;transform:scaleX(0);transform-origin:0 50%;background:var(--accent);pointer-events:none;will-change:transform}
+
+/* search */
+.lm-find{position:relative;flex:0 0 268px;align-self:center}
+.lm-findbox{position:relative;display:block;color:var(--mute)}
+.lm-findbox svg{position:absolute;left:11px;top:50%;margin-top:-8px;pointer-events:none}
+.lm .lm-input{width:100%;height:36px;padding:0 12px 0 35px;border:1px solid var(--line);border-radius:8px;background:var(--fill);color:var(--ink);font:inherit;font-size:13.5px;transition:border-color .12s,background .12s}
+.lm .lm-input::placeholder{color:var(--mute)}
+.lm .lm-input:focus{border-color:var(--accent);background:var(--raise);box-shadow:0 0 0 3px var(--ring);border-radius:8px}
+.lm-input::-webkit-search-cancel-button{display:none}
+.lm-hits{position:absolute;right:0;top:calc(100% + 8px);width:min(460px,calc(100vw - 24px));max-height:min(60vh,520px);overflow-y:auto;padding:6px;border:1px solid var(--line);border-radius:12px;background:var(--raise);box-shadow:var(--pop)}
+.lm-hitcap{padding:8px 10px 4px;font-size:12px;font-weight:600;color:var(--mute)}
+.lm .lm-hit{display:block;width:100%;padding:8px 10px;border-radius:7px}
+.lm-hit[aria-selected=true]{background:var(--hover)}
+.lm-hit b{display:block;font-size:14px;font-weight:550;line-height:1.4}
+.lm-hit span{display:block;font-size:12.5px;color:var(--mute);line-height:1.45;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lm-none{padding:18px 12px;font-size:13.5px;color:var(--sub)}
+
+/* frame */
+.lm-body{display:flex;flex:1;min-height:0;width:100%;max-width:1360px;margin:0 auto}
+.lm-main{position:relative;flex:1;min-width:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
+
+/* contents page */
+.lm-home{max-width:1120px;margin:0 auto;padding:44px 28px 80px}
+.lm-home h1{font-size:34px;line-height:1.15;font-weight:600;letter-spacing:-.025em;text-wrap:balance}
+.lm-lede{margin-top:10px;max-width:68ch;font-size:16px;line-height:1.6;color:var(--sub);text-wrap:pretty}
+.lm-strip{margin-top:36px}
+.lm-readout{display:flex;align-items:baseline;justify-content:space-between;gap:16px;height:22px;font-size:13.5px;color:var(--sub)}
+.lm-readout>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lm-readout b{font-weight:600;color:var(--ink)}
+.lm-bars{position:relative;display:flex;align-items:flex-end;height:92px;margin-top:10px;border-bottom:1px solid var(--line2);cursor:pointer;touch-action:pan-y}
+.lm-seg{display:flex;align-items:flex-end;height:100%;min-width:0}
+.lm-seg+.lm-seg{margin-left:clamp(3px,.8%,10px)}
+.lm-bar{flex:1 1 0;min-width:0;height:100%;display:flex;align-items:flex-end}
+.lm-bar i{display:block;width:74%;margin:0 auto;border-radius:1.5px 1.5px 0 0;background:var(--track);transition:background .12s}
+.lm-bar.d i{background:var(--accent)}
+.lm-bar.n i{background:var(--gold)}
+.lm-bar.h i{background:var(--ink)}
+.lm-resume{display:flex;align-items:center;gap:20px;margin-top:24px;flex-wrap:wrap}
+.lm .lm-cta{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:44px;padding:0 20px;border-radius:9px;background:var(--accent);color:var(--onaccent);font-size:14.5px;font-weight:600;transition:opacity .12s}
+.lm-cta:hover{opacity:.9}
+.lm .lm-cta:focus-visible{border-radius:9px}
+.lm-resume p{flex:1;min-width:200px;font-size:14px;color:var(--sub);line-height:1.5}
+.lm-resume p b{color:var(--ink);font-weight:600}
+.lm-level{margin-top:56px}
+.lm-level>h2{display:flex;align-items:baseline;justify-content:space-between;gap:16px;padding-bottom:12px;border-bottom:2px solid var(--ink);font-size:20px;font-weight:600;letter-spacing:-.015em;line-height:1.3}
+.lm-level>h2 span{font-size:13px;font-weight:500;letter-spacing:0;color:var(--mute)}
+.lm-track{display:grid;grid-template-columns:minmax(0,260px) minmax(0,1fr);gap:0 40px;padding:22px 0 18px;border-bottom:1px solid var(--line);content-visibility:auto;contain-intrinsic-size:auto 300px}
+.lm-track h3{font-size:15.5px;font-weight:600;line-height:1.4;letter-spacing:-.005em;padding-top:9px}
+.lm-track>div>p{margin-top:4px;font-size:13px;color:var(--mute)}
+.lm-track>div>p.ok{color:var(--postxt)}
+.lm .lm-row{display:flex;align-items:center;gap:14px;width:100%;padding:9px 12px;border-radius:8px}
+.lm-row:hover{background:var(--hover)}
+.lm-row>span.t{flex:1;min-width:0}
+.lm-row b{display:block;font-size:15px;font-weight:500;line-height:1.4}
+.lm-row small{display:block;font-size:13px;line-height:1.45;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lm-row>span.m{flex:0 0 auto;font-size:13px;color:var(--mute)}
+.lm-dot{flex:0 0 auto;width:18px;height:18px;border-radius:50%;border:1.5px solid var(--line2);display:inline-flex;align-items:center;justify-content:center;color:var(--paper)}
+.lm-dot.d{background:var(--pos);border-color:var(--pos)}
+.lm-dot.n{border-color:var(--gold);border-width:5px}
+.lm-foot{margin-top:40px;max-width:75ch;font-size:12.5px;line-height:1.6;color:var(--mute)}
+
+/* outline */
+.lm-side{flex:0 0 288px;overflow-y:auto;overscroll-behavior:contain;padding:20px 14px 32px 18px;border-right:1px solid var(--line);scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
+.lm .lm-all{display:flex;align-items:center;gap:8px;width:100%;padding:7px 10px;border-radius:7px;font-size:13.5px;font-weight:600}
+.lm-all:hover,.lm-tr:hover,.lm-ln:hover{background:var(--hover)}
+.lm-prog{padding:6px 10px 14px;font-size:12.5px;color:var(--mute)}
+.lm-prog i{display:block;height:3px;margin-top:7px;border-radius:2px;background:var(--track);overflow:hidden}
+.lm-prog i u{display:block;height:100%;background:var(--accent);transition:width .3s}
+.lm-gt{padding:16px 10px 6px;font-size:12.5px;font-weight:600;color:var(--mute)}
+.lm .lm-tr{display:flex;align-items:center;gap:8px;width:100%;padding:8px 10px;border-radius:7px;font-size:13.5px;font-weight:600;line-height:1.35}
+.lm-tr>span:first-child{flex:1;min-width:0}
+.lm-tr em{font-style:normal;font-size:12px;font-weight:500;color:var(--mute)}
+.lm-tr em.ok{color:var(--postxt)}
+.lm-tr svg{color:var(--mute);transition:transform .15s}
+.lm-tr[aria-expanded=true] svg{transform:rotate(180deg)}
+.lm-lns{position:relative;margin:2px 0 8px 10px;padding-left:8px;border-left:1px solid var(--line)}
+.lm .lm-ln{display:flex;align-items:flex-start;gap:8px;width:100%;padding:6px 10px;border-radius:7px;font-size:13.5px;line-height:1.4;color:var(--sub)}
+.lm .lm-ln[aria-current=page]{background:var(--accent-soft);color:var(--ink);font-weight:600}
+.lm-ln>span{flex:1;min-width:0}
+.lm-ln>svg{margin-top:3px;color:var(--pos)}
+
+/* lesson */
+.lm-lesson{display:grid;grid-template-columns:minmax(0,720px);justify-content:center;gap:0 56px;padding:34px 40px 88px}
+.lm-lesson.rail{grid-template-columns:minmax(0,720px) 208px}
+.lm-art{position:relative;min-width:0}
+.lm-crumb{font-size:13.5px;color:var(--mute);line-height:1.5}
+.lm .lm-crumb button{color:var(--sub)}
+.lm-crumb button:hover{color:var(--ink);text-decoration:underline;text-underline-offset:3px}
+.lm-art h1{margin-top:10px;font-size:34px;line-height:1.16;font-weight:600;letter-spacing:-.025em;text-wrap:balance}
+.lm-sum{text-wrap:pretty;margin-top:14px;font-size:18px;line-height:1.55;color:var(--sub)}
+.lm-meta{margin-top:18px;padding-bottom:22px;border-bottom:1px solid var(--line);display:flex;gap:18px;flex-wrap:wrap;font-size:13.5px;color:var(--mute)}
+.lm-meta .ok{color:var(--postxt);display:inline-flex;align-items:center;gap:5px}
+.lm-txt{padding-top:26px;font-size:17px;line-height:1.72}
+.lm-txt p{margin-bottom:18px}
+.lm-txt strong{font-weight:600}
+.lm-txt h2{margin:40px 0 12px;font-size:22px;line-height:1.3;font-weight:600;letter-spacing:-.015em;scroll-margin-top:20px}
+.lm-txt>h2:first-child{margin-top:0}
+.lm-txt ul,.lm-txt ol{margin:0 0 20px;padding-left:24px}
+.lm-txt li{margin-bottom:8px;padding-left:4px}
+.lm-txt li::marker{color:var(--mute);font-variant-numeric:tabular-nums}
+.lm-term{cursor:help;text-decoration:underline dotted var(--line2);text-decoration-thickness:1.5px;text-underline-offset:4px}
+.lm-term:hover,.lm-term[aria-expanded=true]{text-decoration-color:var(--gold)}
+.lm-def{position:absolute;z-index:15;width:min(330px,100%);padding:14px 16px;border:1px solid var(--line);border-radius:11px;background:var(--raise);box-shadow:var(--pop);font-size:14px;line-height:1.55;color:var(--sub)}
+.lm .lm-def button{display:flex;align-items:center;gap:4px;margin-top:9px;font-size:14px;font-weight:600;color:var(--accent)}
+.lm-def b{display:block;margin-bottom:3px;font-size:14.5px;font-weight:600;color:var(--ink)}
+.lm-formula{margin:26px 0 28px;padding:18px 0;border-top:1px solid var(--line2);border-bottom:1px solid var(--line2)}
+.lm-formula figcaption{font-size:14px;font-weight:600;line-height:1.4;color:var(--sub)}
+.lm-formula pre{margin:10px 0 0;font-family:var(--mono);font-size:16px;font-weight:500;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink)}
+.lm-formula p{margin:10px 0 0;font-size:14.5px;line-height:1.6;color:var(--sub)}
+.lm-tbl{margin:26px 0 28px}
+.lm-tbl figcaption{margin-bottom:10px;font-size:14.5px;font-weight:600;line-height:1.45}
+.lm-scroll{overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
+.lm-tbl table{width:100%;border-collapse:separate;border-spacing:0;font-size:14.5px;line-height:1.5}
+.lm-tbl table.w{min-width:580px}
+.lm-tbl th{padding:8px 16px 8px 0;border-bottom:1.5px solid var(--ink);text-align:left;vertical-align:bottom;font-size:13px;font-weight:600;color:var(--sub)}
+.lm-tbl td{padding:10px 16px 10px 0;border-bottom:1px solid var(--line);vertical-align:top}
+.lm-tbl th:last-child,.lm-tbl td:last-child{padding-right:0}
+.lm-tbl td:first-child{font-weight:550;min-width:116px}
+.lm-tbl .n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.lm-stack{border-top:1.5px solid var(--ink)}
+.lm-stack>div{padding:13px 0;border-bottom:1px solid var(--line);font-size:15px;line-height:1.5}
+.lm-stack b{display:block;font-weight:600}
+.lm-stack span{display:block;margin-top:5px;color:var(--sub)}
+.lm-stack span em{display:block;font-style:normal;font-size:12.5px;color:var(--mute)}
+.lm-note{display:flex;gap:14px;margin:26px 0 28px;padding:16px 18px;border-radius:10px;background:var(--nb)}
+.lm-note>svg{margin-top:3px;color:var(--nc)}
+.lm-note>div{min-width:0;flex:1;font-size:15.5px;line-height:1.62}
+.lm-note b.h{display:block;margin-bottom:2px;font-weight:600;color:var(--nc)}
+.lm-skel{padding-top:28px;animation:lmShow .01s linear .16s both}
+.lm-skel i{display:block;height:15px;margin-bottom:15px;border-radius:4px;background:var(--fill);animation:lmPulse 1.3s ease-in-out infinite}
+@keyframes lmShow{from{opacity:0}to{opacity:1}}
+@keyframes lmPulse{50%{opacity:.45}}
+.lm-msg{margin:28px 0;padding:18px 20px;border-radius:10px;background:var(--amber-soft);display:flex;align-items:center;gap:16px;flex-wrap:wrap;font-size:15px}
+.lm-msg span{flex:1;min-width:200px}
+.lm .lm-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:38px;padding:0 15px;border:1px solid var(--line2);border-radius:8px;background:var(--raise);font-size:14px;font-weight:550;white-space:nowrap;transition:border-color .12s}
+.lm-btn:hover:not(:disabled){border-color:var(--ink)}
+.lm .lm-btn[aria-pressed=true]{border-color:var(--ink);background:var(--ink);color:var(--paper)}
+
+/* quiz */
+.lm-quiz{margin-top:52px;padding-top:26px;border-top:2px solid var(--ink);scroll-margin-top:8px}
+.lm-quiz>header{display:flex;align-items:baseline;justify-content:space-between;gap:16px}
+.lm-quiz h2{font-size:22px;font-weight:600;letter-spacing:-.015em}
+.lm-quiz>header span{font-size:14px;color:var(--mute)}
+.lm-q{padding:24px 0 6px}
+.lm-q>p{font-size:17px;font-weight:600;line-height:1.5;margin-bottom:12px}
+.lm-opts{border-top:1px solid var(--line)}
+.lm .lm-opt{display:flex;align-items:flex-start;gap:12px;width:100%;padding:12px 10px;border-bottom:1px solid var(--line);font-size:15.5px;line-height:1.5;transition:background .1s}
+.lm-opt:not(:disabled):hover{background:var(--hover)}
+.lm-opt>span:last-child{flex:1;min-width:0}
+.lm-mark{flex:0 0 auto;width:22px;height:22px;margin-top:1px;border-radius:6px;border:1.5px solid var(--line2);display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;color:var(--sub)}
+.lm-opt.r{background:var(--pos-soft)}
+.lm-opt.w{background:var(--neg-soft)}
+.lm-opt.r .lm-mark{background:var(--pos);border-color:var(--pos);color:#fff}
+.lm-opt.w .lm-mark{background:var(--neg);border-color:var(--neg);color:#fff}
+.lm .lm-opt.o{color:var(--mute)}
+.lm-why{padding:14px 10px 4px;font-size:15px;line-height:1.62;color:var(--sub)}
+.lm-why b{font-weight:600}
+.lm-score{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-top:22px;font-size:16px}
+
+/* end of lesson */
+.lm-end{margin-top:52px;padding:24px;border-radius:12px;background:var(--fill)}
+.lm-end>div:first-child{display:flex;align-items:center;justify-content:space-between;gap:16px 24px;flex-wrap:wrap}
+.lm-end p{flex:1;min-width:220px;font-size:14px;line-height:1.5;color:var(--sub)}
+.lm-end p b{display:block;font-size:16.5px;font-weight:600;line-height:1.4;color:var(--ink)}
+.lm-pips{display:flex;gap:3px;margin-top:20px}
+.lm-pips i{flex:1;height:4px;border-radius:2px;background:var(--track);transition:background .25s}
+.lm-pips i.d{background:var(--pos)}
+.lm-pips i.c{background:var(--gold)}
+.lm-links{display:flex;justify-content:space-between;gap:16px;margin-top:16px;font-size:14px}
+.lm .lm-links button{display:inline-flex;align-items:center;gap:6px;min-width:0;color:var(--sub);padding:4px 0}
+.lm-links button:hover{color:var(--ink)}
+.lm-links button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* rail */
+.lm-rail{position:sticky;top:34px;align-self:start}
+.lm-rail p{padding:0 0 8px 14px;font-size:13px;font-weight:600}
+.lm-rail nav{border-left:1px solid var(--line)}
+.lm .lm-toc{display:block;width:100%;margin-left:-1px;padding:5px 0 5px 14px;border-left:2px solid transparent;font-size:13px;line-height:1.45;color:var(--mute)}
+.lm-toc:hover{color:var(--ink)}
+.lm .lm-toc[aria-current=true]{border-left-color:var(--ink);color:var(--ink)}
+
+/* phone lesson bar */
+.lm-pick{position:relative;z-index:20;flex:0 0 auto;border-bottom:1px solid var(--line);background:var(--paper)}
+.lm .lm-pickb{display:flex;align-items:center;gap:12px;width:100%;padding:10px 16px;font-size:14px}
+.lm-pickb>span:first-child{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.lm-pickb>span.c{color:var(--mute);font-size:13px}
+.lm-pickb svg{color:var(--mute);transition:transform .15s}
+.lm-pickb[aria-expanded=true] svg{transform:rotate(180deg)}
+.lm-sheet{position:absolute;left:0;right:0;top:100%;max-height:66vh;overflow-y:auto;overscroll-behavior:contain;padding:10px 8px 20px;background:var(--paper);border-bottom:1px solid var(--line);box-shadow:var(--pop)}
+.lm-veil{position:fixed;inset:0;z-index:15;background:rgba(8,12,20,.45)}
+
+.lm-empty{padding:56px 0;font-size:15.5px;color:var(--sub)}
+
+/* ratio lab */
+.lm-lab{margin:26px 0 32px;font-size:14px;line-height:1.5}
+.lm-lab>header{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding-bottom:14px;border-bottom:2px solid var(--ink)}
+.lm-lab>header b{display:block;font-size:18px;font-weight:600;letter-spacing:-.01em}
+.lm-lab>header span{color:var(--sub)}
+.lm-lab>header>div:last-child{display:flex;gap:8px}
+.lm-lab fieldset{border:0;margin:20px 0 0;padding:0;min-width:0}
+.lm-lab legend{padding:0;margin-bottom:10px;font-size:14.5px;font-weight:600}
+.lm-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:12px}
+.lm-grid label{display:flex;flex-direction:column;justify-content:flex-end;gap:5px;font-size:13px;line-height:1.35;color:var(--sub)}
+.lm .lm-grid .lm-input{padding:0 11px;text-align:right;font-family:var(--mono);font-size:14px}
+.lm-bal{display:flex;gap:10px;margin:22px 0 0;padding:11px 14px;border-radius:9px;font-size:14px}
+.lm-bal svg{margin-top:3px}
+.lm-figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:12px;margin:22px 0 4px}
+.lm-figs span{display:block;font-size:12.5px;color:var(--mute)}
+.lm-figs b{font-size:18px;font-weight:600;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+.lm-rat{margin-top:22px}
+.lm-rat>b{display:block;padding-bottom:7px;border-bottom:1px solid var(--line2);font-size:14.5px;font-weight:600}
+.lm-rat>div{display:grid;grid-template-columns:minmax(0,1fr) 76px 84px;gap:12px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.lm-rat>div>span:first-child{font-size:14.5px}
+.lm-rat small{display:block;font-size:12.5px;color:var(--mute)}
+.lm-rat>div>b{text-align:right;font-size:15.5px;font-weight:600;font-variant-numeric:tabular-nums}
+.lm-rat em{justify-self:end;font-style:normal;font-size:13px;font-weight:550}
+.lm-lab>p{margin-top:16px;font-size:13px;line-height:1.6;color:var(--mute)}
+.lm-center{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;font-size:15px;color:var(--sub);text-align:center}
+
+@media (max-width:1100px){.lm-side{flex-basis:256px}.lm-lesson{padding-left:28px;padding-right:28px}.lm-track{gap:0 24px;grid-template-columns:minmax(0,210px) minmax(0,1fr)}}
+@media (max-width:860px){
+  .lm-topin{height:46px;padding:0 4px 0 16px;gap:4px}
+  .lm-tabs{gap:20px}
+  .lm-find{flex:0 0 auto;position:static}
+  .lm .lm-findopen{width:44px;height:44px;display:flex;align-items:center;justify-content:center;color:var(--sub)}
+  .lm-findfull{position:absolute;inset:0;display:flex;align-items:center;gap:4px;padding:0 4px 0 12px;background:var(--paper);z-index:2}
+  .lm-findfull .lm-findbox{flex:1}
+  .lm-hits{left:8px;right:8px;width:auto;top:calc(100% + 6px)}
+  .lm-home{padding:26px 16px 64px}
+  .lm-home h1,.lm-art h1{font-size:27px}
+  .lm-lede{font-size:15.5px}
+  .lm-strip{margin-top:26px}
+  .lm-bars{height:68px}
+  .lm-crumb{display:none}
+  .lm-art h1{margin-top:0}
+  .lm-readout>span:last-child{display:none}
+  .lm-resume .lm-cta{width:100%}
+  .lm-level{margin-top:40px}
+  .lm-track{display:block;padding:14px 0 10px}
+  .lm-track h3{padding-top:0}
+  .lm-track>div:first-child{margin-bottom:6px}
+  .lm .lm-row{padding:10px 0;gap:12px}
+  .lm-lesson{display:block;padding:20px 16px 64px}
+  .lm-sum{font-size:16.5px}
+  .lm-txt{font-size:16.5px;line-height:1.68}
+  .lm-txt h2,.lm-quiz h2{font-size:20px}
+  .lm-formula pre{font-size:14px}
+  .lm-end{padding:18px 16px}
+  .lm-end .lm-cta{width:100%}
+  .lm-tbl table.w th:first-child,.lm-tbl table.w td:first-child{position:sticky;left:0;background:var(--paper)}
+  .lm-rat>div{grid-template-columns:minmax(0,1fr) 68px 64px;gap:8px}
 }
+@media (prefers-reduced-motion:reduce){.lm *{transition:none!important;animation-duration:.01s!important;animation-iteration-count:1!important}}
+`;
 
+const ICONS = {
+    check: <polyline points="20 6 9 17 4 12" />,
+    x: <><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></>,
+    left: <polyline points="15 18 9 12 15 6" />,
+    right: <polyline points="9 18 15 12 9 6" />,
+    down: <polyline points="6 9 12 15 18 9" />,
+    search: <><circle cx="11" cy="11" r="7" /><line x1="20" y1="20" x2="16.5" y2="16.5" /></>,
+    list: <><line x1="4" y1="6" x2="20" y2="6" /><line x1="4" y1="12" x2="20" y2="12" /><line x1="4" y1="18" x2="14" y2="18" /></>,
+    bulb: <><path d="M9 18h6" /><path d="M10 21h4" /><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z" /></>,
+    alert: <><path d="M10.3 3.9L2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /><line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" /></>,
+    pin: <><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0z" /><circle cx="12" cy="10" r="3" /></>,
+    tip: <path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" />,
+};
 function Icon({ name, size = 16, stroke = 2 }) {
-    const p = {
-        width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: stroke,
-        strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true, focusable: "false", style: { flex: "0 0 auto", display: "block" },
-    };
-    switch (name) {
-        case "check": return <svg {...p}><polyline points="20 6 9 17 4 12" /></svg>;
-        case "bulb": return <svg {...p}><path d="M9 18h6" /><path d="M10 21h4" /><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z" /></svg>;
-        case "alert": return <svg {...p}><path d="M10.3 3.9L2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /><line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" /></svg>;
-        case "pin": return <svg {...p}><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0z" /><circle cx="12" cy="10" r="3" /></svg>;
-        case "spark": return <svg {...p}><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" /></svg>;
-        case "book": return <svg {...p}><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5v-16z" /><path d="M4 21.5A2.5 2.5 0 0 1 6.5 19H20" /></svg>;
-        case "clock": return <svg {...p}><circle cx="12" cy="12" r="9" /><polyline points="12 7 12 12 15 14" /></svg>;
-        case "left": return <svg {...p}><polyline points="15 18 9 12 15 6" /></svg>;
-        case "right": return <svg {...p}><polyline points="9 18 15 12 9 6" /></svg>;
-        case "down": return <svg {...p}><polyline points="6 9 12 15 18 9" /></svg>;
-        case "search": return <svg {...p}><circle cx="11" cy="11" r="7" /><line x1="20" y1="20" x2="16.5" y2="16.5" /></svg>;
-        case "sigma": return <svg {...p}><path d="M18 4H6l6 8-6 8h12" /></svg>;
-        case "flask": return <svg {...p}><path d="M9 3h6" /><path d="M10 3v6L4.5 19a2 2 0 0 0 1.8 3h11.4a2 2 0 0 0 1.8-3L14 9V3" /></svg>;
-        case "x": return <svg {...p}><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>;
-        case "reset": return <svg {...p}><polyline points="1 4 1 10 7 10" /><path d="M3.5 15a9 9 0 1 0 2.1-9.4L1 10" /></svg>;
-        default: return null;
-    }
-}
-
-/* Small rounded-square icon tile, same shape language as StockAvatar. */
-function Tile({ color, size = 28, children, radius }) {
     return (
-        <span aria-hidden="true" style={{
-            width: size, height: size, minWidth: size, borderRadius: radius ?? Math.round(size * 0.32),
-            background: withAlpha(color, 0.14), color, display: "inline-flex", alignItems: "center", justifyContent: "center", flex: "0 0 auto",
-        }}>{children}</span>
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={stroke} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false" style={{ flex: "0 0 auto", display: "block" }}>{ICONS[name]}</svg>
     );
 }
-
-/* ── Inline **bold** ─────────────────────────────────────────────────────── */
-function Inline({ x, T }) {
-    const parts = String(x ?? "").split(/(\*\*[^*]+\*\*)/g);
-    return (
-        <>
-            {parts.map((p, i) =>
-                p.length > 4 && p.startsWith("**") && p.endsWith("**")
-                    ? <strong key={i} style={{ fontWeight: 650, color: T.text }}>{p.slice(2, -2)}</strong>
-                    : <span key={i}>{p}</span>
-            )}
-        </>
-    );
+function Dot({ done, now }) {
+    return <span className={`lm-dot${done ? " d" : now ? " n" : ""}`} aria-hidden="true">{done && <Icon name="check" size={11} stroke={3.4} />}</span>;
 }
 
+const Ctx = createContext(null);        // { catalog, go }
+
+/* ── Glossary words inside lessons ───────────────────────────────────────── */
+/* Everyday words that are also glossary entries: linking them would mark the wrong sense too often. */
+const TOO_COMMON = new Set(["put", "call", "gap", "base", "strike", "spread", "long", "short", "premium", "lot", "range", "trend", "support", "resistance", "volume", "margin", "return", "risk", "price", "value", "tax", "cash", "debt", "profit", "revenue", "equity", "expiry", "option", "options", "future", "futures", "stock", "share", "shares", "market", "capital", "hedge", "cover", "pledge", "moat", "peers", "signal", "stop", "target", "breakout", "pe", "yield", "basis", "new high", "futures contract", "gap up", "gap down", "leverage ratio", "candle", "fair value", "net worth", "earnings", "working capital ratio"]);
+const MAX_TERMS = 10;
+const matcherCache = new WeakMap();
+function termMatcher(dict) {
+    let m = matcherCache.get(dict);
+    if (m) return m;
+    const byAlias = new Map();
+    dict.all.forEach(t => {
+        [...nameParts(t.term).slice(1), ...(t.aka || [])].flatMap(s => s.split(/\s+\/\s+|,/)).forEach(s => {
+            const a = s.replace(/\s+/g, " ").trim();
+            const key = a.toLowerCase();
+            if (a.length < 2 || TOO_COMMON.has(key) || byAlias.has(key)) return;
+            const acronym = (a.match(/[A-Z]/g) || []).length >= 2 && !a.includes(" ");
+            if (!acronym && a.length < 4) return;
+            byAlias.set(key, { term: t, exact: acronym ? a : null });
+        });
+    });
+    const alts = [...byAlias.keys()].sort((a, b) => b.length - a.length).map(s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    m = { byAlias, re: alts.length ? new RegExp(`(^|[^A-Za-z0-9/&-])(${alts.join("|")})(?=s?(?:[^A-Za-z0-9/&-]|$))`, "gi") : null };
+    matcherCache.set(dict, m);
+    return m;
+}
+
+/* "**bold** text" → [{ s, b?, term? }]. `ctx` carries the terms already linked in this lesson. */
+function tokenize(x, ctx) {
+    const out = [];
+    String(x ?? "").split(/(\*\*[^*]+\*\*)/g).forEach(part => {
+        if (!part) return;
+        if (part.length > 4 && part.startsWith("**") && part.endsWith("**")) { out.push({ s: part.slice(2, -2), b: true }); return; }
+        if (!ctx || !ctx.m.re || ctx.used.size >= MAX_TERMS) { out.push({ s: part }); return; }
+        let from = 0, hit;
+        ctx.m.re.lastIndex = 0;
+        while ((hit = ctx.m.re.exec(part)) && ctx.used.size < MAX_TERMS) {
+            const e = ctx.m.byAlias.get(hit[2].toLowerCase());
+            const at = hit.index + hit[1].length;
+            if (!e || ctx.used.has(e.term.term) || (e.exact && e.exact !== hit[2])) continue;
+            ctx.used.add(e.term.term);
+            if (at > from) out.push({ s: part.slice(from, at) });
+            out.push({ s: hit[2], term: e.term });
+            from = at + hit[2].length;
+        }
+        if (from < part.length) out.push({ s: part.slice(from) });
+    });
+    return out;
+}
+function prepare(blocks, dict, title) {
+    const m = termMatcher(dict);
+    const used = new Set();
+    // The lesson's own subject is explained in the lesson, so it needs no pop-up.
+    if (m.re) { m.re.lastIndex = 0; let h; while ((h = m.re.exec(title))) used.add(m.byAlias.get(h[2].toLowerCase())?.term.term); }
+    const ctx = { m, used };
+    return blocks.map(b => {
+        if (b.t === "p" || b.t === "callout") return { ...b, rich: tokenize(b.x, ctx) };
+        if (b.t === "ul" || b.t === "ol") return { ...b, rich: (b.items || []).map(it => tokenize(it, ctx)) };
+        return b;
+    });
+}
+function Rich({ tokens }) {
+    return tokens.map((k, i) => k.b ? <strong key={i}>{k.s}</strong>
+        : k.term ? <span key={i} className="lm-term" role="button" tabIndex={0} aria-expanded="false" data-term={k.term.term}>{k.s}</span>
+            : k.s);
+}
+const Inline = ({ x }) => <Rich tokens={tokenize(x)} />;
+
+/* One pop-up for the whole article. Opens on hover, tap or Enter; positioned inside the article so it scrolls with the text. */
+function TermPopup({ artRef, terms }) {
+    const { go } = useContext(Ctx);
+    const [open, setOpen] = useState(null);      // { term, left, top }
+    useEffect(() => {
+        const art = artRef.current;
+        if (!art) return undefined;
+        let timer = 0, el = null;
+        const close = () => { clearTimeout(timer); if (el) el.setAttribute("aria-expanded", "false"); el = null; setOpen(null); };
+        const show = (node) => {
+            clearTimeout(timer);
+            if (el === node) return;
+            if (el) el.setAttribute("aria-expanded", "false");
+            const term = terms.get(node.dataset.term);
+            if (!term) return;
+            el = node;
+            el.setAttribute("aria-expanded", "true");
+            const a = art.getBoundingClientRect(), rects = node.getClientRects(), r = rects[rects.length - 1];
+            const w = Math.min(330, a.width);
+            setOpen({ term, left: Math.max(0, Math.min(r.left - a.left - 8, a.width - w)), top: r.bottom - a.top + 8 });
+        };
+        const at = (e) => e.target.closest?.(".lm-term");
+        const over = (e) => {
+            if (e.pointerType === "touch") return;
+            const n = at(e);
+            if (n) { clearTimeout(timer); timer = setTimeout(show, 120, n); }
+            else if (e.target.closest?.(".lm-def")) clearTimeout(timer);
+            else if (el) { clearTimeout(timer); timer = setTimeout(close, 180); } else clearTimeout(timer);
+        };
+        const click = (e) => { const n = at(e); if (n) { if (el === n && e.pointerType === "touch") close(); else show(n); } };
+        const key = (e) => {
+            if (e.key === "Escape" && el) { close(); return; }
+            const n = (e.key === "Enter" || e.key === " ") && at(e);
+            if (n) { e.preventDefault(); if (el === n) close(); else show(n); }
+        };
+        const away = (e) => { if (el && !at(e) && !e.target.closest?.(".lm-def")) close(); };
+        const leave = () => { clearTimeout(timer); if (el) timer = setTimeout(close, 180); };
+        art.addEventListener("pointerover", over);
+        art.addEventListener("pointerleave", leave);
+        art.addEventListener("click", click);
+        art.addEventListener("keydown", key);
+        document.addEventListener("pointerdown", away);
+        return () => {
+            clearTimeout(timer);
+            art.removeEventListener("pointerover", over);
+            art.removeEventListener("pointerleave", leave);
+            art.removeEventListener("click", click);
+            art.removeEventListener("keydown", key);
+            document.removeEventListener("pointerdown", away);
+        };
+    }, [artRef, terms]);
+    if (!open) return null;
+    return <div className="lm-def" role="status" style={{ left: open.left, top: open.top }}><b>{open.term.term}</b>{open.term.def}{open.term.slug && <button type="button" onClick={() => go({ kind: "term", id: open.term.slug })}>Read the full explanation<Icon name="right" size={14} stroke={2.4} /></button>}</div>;
+}
+
+/* ── Lesson blocks ───────────────────────────────────────────────────────── */
 const NUMERIC_CELL = /^[()₹\d.,x%\s−+-]+$/;
-const isNumericCell = (s) => {
-    const clean = String(s ?? "").replace(/\*\*/g, "").trim();
-    return clean.length > 0 && NUMERIC_CELL.test(clean);
+const isNumericCell = (s) => { const c = String(s ?? "").replace(/\*\*/g, "").trim(); return c.length > 0 && NUMERIC_CELL.test(c); };
+const NOTE = {
+    warn: { c: "amber", icon: "alert", label: "Watch out" },
+    india: { c: "gold", icon: "pin", label: "India context" },
+    tip: { c: "pos", icon: "tip", label: "Tip" },
+    idea: { c: "accent", icon: "bulb", label: "Key idea" },
 };
 
-/* ── Callouts ────────────────────────────────────────────────────────────── */
-function calloutStyle(kind, T) {
-    switch (kind) {
-        case "warn": return { color: T.amber, soft: T.amberSoft, label: "Watch out", icon: "alert" };
-        case "india": return { color: T.gold, soft: T.goldSoft, label: "India context", icon: "pin" };
-        case "tip": return { color: T.pos, soft: T.posSoft, label: "Tip", icon: "spark" };
-        default: return { color: T.accent, soft: T.accentSoft, label: "Key idea", icon: "bulb" };
+function TableBlock({ b, mobile }) {
+    const cols = b.head.length;
+    const num = b.head.map((_, c) => c > 0 && b.rows.every(r => !r[c] || isNumericCell(r[c])) && b.rows.some(r => r[c]));
+    const caption = b.caption && <figcaption>{b.caption}</figcaption>;
+    if (mobile && cols <= 3 && !num.slice(1).every(Boolean)) {
+        return (
+            <figure className="lm-tbl">
+                {caption}
+                <div className="lm-stack">
+                    {b.rows.map((r, i) => (
+                        <div key={i}>
+                            <b><Inline x={r[0]} /></b>
+                            {r.slice(1).map((cell, k) => cell ? <span key={k}><em>{b.head[k + 1]}</em><Inline x={cell} /></span> : null)}
+                        </div>
+                    ))}
+                </div>
+            </figure>
+        );
     }
+    return (
+        <figure className="lm-tbl">
+            {caption}
+            <div className="lm-scroll">
+                <table className={cols > 3 ? "w" : undefined}>
+                    <thead><tr>{b.head.map((h, c) => <th key={c} scope="col" className={num[c] ? "n" : undefined}>{h}</th>)}</tr></thead>
+                    <tbody>{b.rows.map((r, i) => <tr key={i}>{r.map((cell, c) => <td key={c} className={num[c] ? "n" : undefined}><Inline x={cell} /></td>)}</tr>)}</tbody>
+                </table>
+            </div>
+        </figure>
+    );
 }
 
-/* ── Block renderer ──────────────────────────────────────────────────────── */
-function Block({ b, T, mobile, hid }) {
+function Block({ b, hid, mobile }) {
     switch (b.t) {
-        case "p":
-            return <p style={{ margin: "0 0 16px", fontSize: mobile ? 15.5 : 16, lineHeight: 1.78, color: T.text }}><Inline x={b.x} T={T} /></p>;
-        case "h":
-            return <h3 id={hid} style={{ margin: mobile ? "28px 0 10px" : "32px 0 12px", fontSize: mobile ? 17 : 18.5, fontWeight: 650, letterSpacing: "-0.015em", lineHeight: 1.35, color: T.text }}>{b.x}</h3>;
+        case "p": return <p><Rich tokens={b.rich} /></p>;
+        case "h": return <h2 id={hid}>{b.x}</h2>;
         case "ul":
-        case "ol": {
-            const Tag = b.t;
-            return (
-                <Tag style={{ margin: "0 0 18px", paddingLeft: 22, color: T.text, fontSize: mobile ? 15.5 : 16, lineHeight: 1.72 }}>
-                    {b.items.map((it, i) => <li key={i} style={{ marginBottom: 8, paddingLeft: 3 }}><Inline x={it} T={T} /></li>)}
-                </Tag>
-            );
-        }
-        case "formula":
-            return (
-                <div style={{ margin: "6px 0 22px", border: `1px solid ${T.panelBorder}`, borderLeft: `3px solid ${T.accent}`, borderRadius: 12, background: T.card, boxShadow: T.shadowSm, overflow: "hidden" }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 14px", borderBottom: `1px solid ${T.panelBorder}` }}>
-                        <span style={{ color: T.accent, display: "flex" }}><Icon name="sigma" size={14} /></span>
-                        <span style={{ fontSize: 13, fontWeight: 650, color: T.text, letterSpacing: "-0.005em" }}>{b.label}</span>
-                    </div>
-                    <div style={{ padding: mobile ? "12px 14px" : "14px 18px", background: T.tableHeadBg }}>
-                        <pre style={{ margin: 0, fontFamily: MONO, fontSize: mobile ? 13 : 14, fontWeight: 500, lineHeight: 1.7, color: T.text, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{b.expr}</pre>
-                        </div>
-                    {b.note && <div style={{ padding: mobile ? "10px 14px" : "11px 18px", borderTop: `1px solid ${T.panelBorder}`, fontSize: 13.5, lineHeight: 1.65, color: T.subtext }}><Inline x={b.note} T={T} /></div>}
-                </div>
-            );
-        case "table": {
-            const cols = b.head.length;
-            const numericCol = b.head.map((_, c) => c > 0 && b.rows.every(r => !r[c] || isNumericCell(r[c])) && b.rows.some(r => r[c]));
-            const stackable = mobile && cols <= 3 && !numericCol.slice(1).every(Boolean);
-            if (stackable) {
-                return (
-                    <figure style={{ margin: "6px 0 22px" }}>
-                        {b.caption && <figcaption style={{ fontSize: 13, fontWeight: 650, color: T.subtext, marginBottom: 8 }}>{b.caption}</figcaption>}
-                        <div style={{ border: `1px solid ${T.panelBorder}`, borderRadius: 12, background: T.card, boxShadow: T.shadowSm, overflow: "hidden" }}>
-                            {b.rows.map((r, ri) => (
-                                <div key={ri} style={{ padding: "12px 14px", borderBottom: ri === b.rows.length - 1 ? "none" : `1px solid ${T.panelBorder}` }}>
-                                    <div style={{ fontSize: 14.5, fontWeight: 700, color: T.text, lineHeight: 1.45, marginBottom: 6 }}><Inline x={r[0]} T={T} /></div>
-                                    {r.slice(1).map((cell, k) => cell ? (
-                                        <div key={k} style={{ marginTop: k ? 6 : 0 }}>
-                                            <div style={{ fontSize: 11.5, fontWeight: 700, color: T.muted, letterSpacing: "0.04em", marginBottom: 1 }}>{b.head[k + 1]}</div>
-                                            <div style={{ fontSize: 14, lineHeight: 1.55, color: T.subtext, fontFamily: numericCol[k + 1] ? MONO : SANS }}><Inline x={cell} T={T} /></div>
-                                        </div>
-                                    ) : null)}
-                                </div>
-                            ))}
-                        </div>
-                    </figure>
-                );
-            }
-            const stickyFirst = mobile ? { position: "sticky", left: 0, zIndex: 1 } : null;
-            return (
-                <figure style={{ margin: "6px 0 22px" }}>
-                    {b.caption && <figcaption style={{ fontSize: 13, fontWeight: 650, color: T.subtext, marginBottom: 8, letterSpacing: "-0.005em" }}>{b.caption}</figcaption>}
-                    <div className="lm-hscroll" style={{ border: `1px solid ${T.panelBorder}`, borderRadius: 12, background: T.card, boxShadow: T.shadowSm, overscrollBehavior: "contain" }}>
-                        <table style={{ width: "100%", borderCollapse: "separate", borderSpacing: 0, fontSize: mobile ? 13.5 : 14, minWidth: cols > 3 ? 560 : 0 }}>
-                            <thead>
-                                <tr>
-                                    {b.head.map((h, c) => (
-                                        <th key={c} style={{
-                                            textAlign: numericCol[c] ? "right" : "left", padding: "9px 14px", fontWeight: 600, color: T.muted, fontSize: 11,
-                                            fontFamily: MONO, letterSpacing: "0.06em", textTransform: "uppercase", background: T.tableHeadBg, borderBottom: `1px solid ${T.panelBorder}`, whiteSpace: "nowrap",
-                                            ...(c === 0 ? stickyFirst : null),
-                                        }}>{h}</th>
-                                    ))}
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {b.rows.map((r, ri) => (
-                                    <tr key={ri}>
-                                        {r.map((cell, c) => (
-                                            <td key={c} style={{
-                                                padding: "10px 14px", verticalAlign: "top", color: T.text, lineHeight: 1.55,
-                                                textAlign: numericCol[c] ? "right" : "left",
-                                                fontFamily: numericCol[c] ? MONO : SANS,
-                                                fontWeight: c === 0 ? 600 : 400,
-                                                fontVariantNumeric: "tabular-nums",
-                                                borderBottom: ri === b.rows.length - 1 ? "none" : `1px solid ${T.panelBorder}`,
-                                                minWidth: c === 0 ? 120 : 0,
-                                                ...(c === 0 && stickyFirst ? { ...stickyFirst, background: T.card, boxShadow: `1px 0 0 ${T.panelBorder}` } : null),
-                                            }}><Inline x={cell} T={T} /></td>
-                                        ))}
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    </div>
-                </figure>
-            );
-        }
+        case "ol": { const Tag = b.t; return <Tag>{b.rich.map((it, i) => <li key={i}><Rich tokens={it} /></li>)}</Tag>; }
+        case "formula": return (
+            <figure className="lm-formula">
+                <figcaption>{b.label}</figcaption>
+                <pre>{b.expr}</pre>
+                {b.note && <p><Inline x={b.note} /></p>}
+            </figure>
+        );
+        case "table": return <TableBlock b={b} mobile={mobile} />;
         case "callout": {
-            const s = calloutStyle(b.kind, T);
+            const n = NOTE[b.kind] || NOTE.idea;
             return (
-                <aside style={{
-                    margin: "6px 0 22px", display: "flex", gap: 12, alignItems: "flex-start", padding: mobile ? "12px 14px" : "14px 16px", borderRadius: 12,
-                    background: s.soft, border: `1px solid ${withAlpha(s.color, 0.24)}`,
-                }}>
-                    <Tile color={s.color} size={28}><Icon name={s.icon} size={15} /></Tile>
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                        <div style={{ fontSize: 13.5, fontWeight: 650, color: s.color, marginBottom: 3, letterSpacing: "-0.005em" }}>{b.title || s.label}</div>
-                        <div style={{ fontSize: mobile ? 14.5 : 15, lineHeight: 1.68, color: T.text }}><Inline x={b.x} T={T} /></div>
-                    </div>
+                <aside className="lm-note" style={{ "--nb": `var(--${n.c}-soft)`, "--nc": n.c === "pos" ? "var(--postxt)" : `var(--${n.c})` }}>
+                    <Icon name={n.icon} size={18} />
+                    <div><b className="h">{b.title || n.label}</b><Rich tokens={b.rich} /></div>
                 </aside>
             );
         }
-        case "lab":
-            return <RatioLab T={T} />;
-        default:
-            return null;
+        case "lab": return <RatioLab />;
+        default: return null;
     }
 }
+const LessonText = memo(function LessonText({ blocks, lessonId, mobile }) {
+    return <div className="lm-txt">{blocks.map((b, i) => <Block key={i} b={b} mobile={mobile} hid={b.t === "h" ? `lm-h-${lessonId}-${i}` : undefined} />)}</div>;
+});
 
 /* ── Quiz ────────────────────────────────────────────────────────────────── */
-function Quiz({ items, T }) {
+const Quiz = memo(function Quiz({ items, lessonId, last, onScore }) {
     const [picked, setPicked] = useState({});
-    if (!items || !items.length) return null;
+    const n = items.length;
     const answered = Object.keys(picked).length;
     const correct = items.filter((q, i) => picked[i] === q.answer).length;
-    const allDone = answered === items.length;
-    const scoreColor = correct === items.length ? T.pos : T.amber;
+    const all = answered === n;
+    const choose = (qi, oi) => {
+        const np = { ...picked, [qi]: oi };
+        setPicked(np);
+        if (Object.keys(np).length === n) onScore(lessonId, items.filter((q, i) => np[i] === q.answer).length, n);
+    };
     return (
-        <section id="lm-quiz" style={{ marginTop: 34, border: `1px solid ${T.panelBorder}`, borderRadius: 14, background: T.card, boxShadow: T.shadowMd, overflow: "hidden", scrollMarginTop: 16 }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "14px 18px", background: T.tableHeadBg, borderBottom: `1px solid ${T.panelBorder}`, flexWrap: "wrap" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                    <Tile color={T.accent} size={28}><Icon name="check" size={15} /></Tile>
-                    <h3 style={{ margin: 0, fontSize: 15.5, fontWeight: 650, letterSpacing: "-0.01em", color: T.text }}>Check yourself</h3>
-                </div>
-                {allDone ? (
-                    <span role="status" style={{ fontSize: 12.5, fontWeight: 700, fontFamily: MONO, padding: "3px 10px", borderRadius: 999, color: scoreColor, background: withAlpha(scoreColor, 0.12), border: `1px solid ${withAlpha(scoreColor, 0.26)}` }}>
-                        {correct} of {items.length} correct
-                    </span>
-                ) : (
-                    <span style={{ fontSize: 12.5, fontWeight: 700, fontFamily: MONO, color: T.muted }}>{answered}/{items.length} answered</span>
-                )}
-            </div>
-            <div style={{ padding: "6px 18px 8px" }}>
-                {items.map((q, qi) => {
-                    const sel = picked[qi];
-                    const done = sel != null;
-                    return (
-                        <div key={qi} style={{ padding: "16px 0", borderBottom: qi === items.length - 1 ? "none" : `1px solid ${T.panelBorder}` }}>
-                            <div style={{ display: "flex", gap: 10, fontSize: 15, fontWeight: 600, lineHeight: 1.55, color: T.text, marginBottom: 12, letterSpacing: "-0.005em" }}><span style={{ fontFamily: MONO, fontSize: 12.5, color: T.muted, paddingTop: 2 }}>Q{qi + 1}</span><span style={{ minWidth: 0 }}>{q.q}</span></div>
-                            <div role="group" aria-label={q.q} style={{ display: "grid", gap: 8 }}>
-                                {q.options.map((opt, oi) => {
-                                    const isRight = oi === q.answer;
-                                    const isPicked = sel === oi;
-                                    let border = T.panelBorder, bg = T.pillBg, color = T.text, opacity = 1, badgeBg = withAlpha(T.muted, 0.14), badgeColor = T.subtext;
-                                    if (done && isRight) { border = withAlpha(T.pos, 0.5); bg = T.posSoft; color = T.text; badgeBg = T.pos; badgeColor = "#fff"; }
-                                    else if (done && isPicked) { border = withAlpha(T.neg, 0.5); bg = T.negSoft; color = T.text; badgeBg = T.neg; badgeColor = "#fff"; }
-                                    else if (done) { opacity = 0.6; }
-                                    return (
-                                        <button
-                                            key={oi}
-                                            type="button"
-                                            className="lm-opt"
-                                            disabled={done}
-                                            onClick={() => setPicked(p => ({ ...p, [qi]: oi }))}
-                                            style={{
-                                                display: "flex", alignItems: "center", gap: 12, textAlign: "left", padding: "9px 12px", borderRadius: 10,
-                                                border: `1px solid ${border}`, background: bg, color, opacity, fontSize: 14.5, lineHeight: 1.5,
-                                                cursor: done ? "default" : "pointer",
-                                            }}
-                                        >
-                                            <span aria-hidden="true" style={{ width: 24, height: 24, minWidth: 24, borderRadius: 8, display: "inline-flex", alignItems: "center", justifyContent: "center", fontFamily: MONO, fontSize: 12, fontWeight: 700, background: badgeBg, color: badgeColor }}>
-                                                {done && isRight ? <Icon name="check" size={13} stroke={3} /> : done && isPicked ? <Icon name="x" size={13} stroke={3} /> : String.fromCharCode(65 + oi)}
-                                            </span>
-                                            <span style={{ flex: 1, minWidth: 0 }}>{opt}</span>
-                                        </button>
-                                    );
-                                })}
-                            </div>
-                            {done && (
-                                <div style={{ marginTop: 12, padding: "11px 14px", borderRadius: 12, background: T.softFill, fontSize: 14, lineHeight: 1.65, color: T.subtext }}>
-                                    <strong style={{ color: sel === q.answer ? T.posText : T.negText, fontWeight: 700 }}>{sel === q.answer ? "Correct. " : "Not quite. "}</strong>
-                                    {q.why}
-                                </div>
-                            )}
+        <section id="lm-quiz" className="lm-quiz" aria-label="Check yourself">
+            <header>
+                <h2>Check yourself</h2>
+                <span className="lm-num">{answered ? `${answered} of ${n} answered` : last ? `Last score ${last[0]} of ${last[1]}` : `${n} ${n === 1 ? "question" : "questions"}`}</span>
+            </header>
+            {items.map((q, qi) => {
+                const sel = picked[qi];
+                const done = sel != null;
+                return (
+                    <div key={qi} className="lm-q">
+                        <p id={`lm-q-${qi}`}>{q.q}</p>
+                        <div className="lm-opts" role="group" aria-labelledby={`lm-q-${qi}`}>
+                            {q.options.map((opt, oi) => {
+                                const st = !done ? "" : oi === q.answer ? " r" : sel === oi ? " w" : " o";
+                                return (
+                                    <button key={oi} type="button" className={`lm-opt${st}`} disabled={done} onClick={() => choose(qi, oi)}>
+                                        <span className="lm-mark" aria-hidden="true">{st === " r" ? <Icon name="check" size={13} stroke={3} /> : st === " w" ? <Icon name="x" size={13} stroke={3} /> : String.fromCharCode(65 + oi)}</span>
+                                        <span>{opt}</span>
+                                    </button>
+                                );
+                            })}
                         </div>
-                    );
-                })}
-            </div>
+                        <div role="status">
+                            {done && <div className="lm-why"><b style={{ color: sel === q.answer ? "var(--postxt)" : "var(--negtxt)" }}>{sel === q.answer ? "Correct." : "Not quite."}</b> {q.why}</div>}
+                        </div>
+                    </div>
+                );
+            })}
+            {all && (
+                <div className="lm-score">
+                    <span><b>{correct} of {n} correct.</b>{correct < n ? " The explanations above show what to reread." : ""}</span>
+                    <button type="button" className="lm-btn" onClick={() => setPicked({})}>Try again</button>
+                </div>
+            )}
         </section>
     );
-}
+});
 
 /* ── Ratio Lab ───────────────────────────────────────────────────────────── */
 const LAB_YEAR1 = {
@@ -411,44 +683,38 @@ const LAB_YEAR2 = {
     fixedAssets: "4.2", inventory: "5.9", receivables: "1.5", cash: "0.8", otherAssets: "0",
     cfo: "3", capex: "2", shares: "5", price: "8",
 };
-const LAB_DEFAULTS = LAB_YEAR1;
-
 const LAB_GROUPS = [
-    { title: "Profit & loss (₹ lakh)", fields: [
+    { title: "Profit and loss (₹ lakh)", fields: [
         ["revenue", "Revenue"], ["cogs", "Raw material / COGS"], ["otherOpex", "Employee + other expenses"],
         ["otherIncome", "Other income"], ["dep", "Depreciation"], ["interest", "Interest"], ["tax", "Tax"],
     ] },
-    { title: "Funding side of balance sheet (₹ lakh)", fields: [
+    { title: "Where the money came from (₹ lakh)", fields: [
         ["equity", "Shareholders’ equity"], ["borrowings", "Total borrowings"], ["stBorrowings", "…of which due in 1 year"],
         ["payables", "Trade payables"], ["otherLiabs", "Other current liabilities"],
     ] },
-    { title: "Asset side of balance sheet (₹ lakh)", fields: [
+    { title: "What it was spent on (₹ lakh)", fields: [
         ["fixedAssets", "Fixed assets, CWIP, investments"], ["inventory", "Inventory"], ["receivables", "Receivables"],
-        ["cash", "Cash & bank"], ["otherAssets", "Other current assets"],
+        ["cash", "Cash and bank"], ["otherAssets", "Other current assets"],
     ] },
     { title: "Cash flow and market", fields: [
         ["cfo", "Cash from operations (₹ lakh)"], ["capex", "Capex (₹ lakh)"], ["shares", "Shares (lakh)"], ["price", "Share price (₹)"],
     ] },
 ];
-
-const num = (s) => {
-    const n = Number(String(s ?? "").replace(/,/g, "").trim());
-    return Number.isFinite(n) ? n : 0;
-};
+const toNum = (s) => { const n = Number(String(s ?? "").replace(/,/g, "").trim()); return Number.isFinite(n) ? n : 0; };
 const div = (a, b) => (b === 0 || !Number.isFinite(a / b) ? null : a / b);
+const high = (good, ok) => (x) => (x >= good ? "good" : x >= ok ? "watch" : "weak");
+const low = (good, ok) => (x) => (x <= good ? "good" : x <= ok ? "watch" : "weak");
 
 function computeLab(v) {
-    const n = Object.fromEntries(Object.keys(LAB_DEFAULTS).map(k => [k, num(v[k])]));
+    const n = Object.fromEntries(Object.keys(LAB_YEAR1).map(k => [k, toNum(v[k])]));
     const ebitda = n.revenue - n.cogs - n.otherOpex;
     const ebit = ebitda + n.otherIncome - n.dep;
-    const pbt = ebit - n.interest;
-    const pat = pbt - n.tax;
+    const pat = ebit - n.interest - n.tax;
     const eps = div(pat, n.shares);
     const totalAssets = n.fixedAssets + n.inventory + n.receivables + n.cash + n.otherAssets;
-    const fundingTotal = n.equity + n.borrowings + n.payables + n.otherLiabs;
+    const funding = n.equity + n.borrowings + n.payables + n.otherLiabs;
     const currentAssets = n.inventory + n.receivables + n.cash + n.otherAssets;
     const currentLiab = n.payables + n.stBorrowings + n.otherLiabs;
-    const capitalEmployed = n.equity + n.borrowings;
     const mcap = n.price * n.shares;
     const ev = mcap + n.borrowings - n.cash;
     const fcf = n.cfo - n.capex;
@@ -456,782 +722,682 @@ function computeLab(v) {
     const invDays = div(n.inventory * 365, n.cogs);
     const payDays = div(n.payables * 365, n.cogs);
     return {
-        statements: { ebitda, ebit, pbt, pat, eps, totalAssets, fundingTotal, mcap, ev, fcf },
-        balanced: Math.abs(totalAssets - fundingTotal) < 0.5,
-        gap: totalAssets - fundingTotal,
+        figs: [["EBITDA", ebitda], ["EBIT", ebit], ["PAT", pat], ["EPS", eps, "₹"], ["Market cap", mcap], ["EV", ev], ["FCF", fcf]],
+        totalAssets, funding, gap: totalAssets - funding, balanced: Math.abs(totalAssets - funding) < 0.005,
         groups: [
-            { title: "Profitability", items: [
-                { k: "Gross margin", v: div((n.revenue - n.cogs) * 100, n.revenue), u: "%", f: "(Revenue − COGS) ÷ Revenue" },
-                { k: "EBITDA margin", v: div(ebitda * 100, n.revenue), u: "%", f: "EBITDA ÷ Revenue" },
-                { k: "Net margin", v: div(pat * 100, n.revenue), u: "%", f: "PAT ÷ Revenue" },
-                { k: "ROE", v: div(pat * 100, n.equity), u: "%", f: "PAT ÷ Equity", tone: (x) => x >= 15 ? "good" : x >= 10 ? "watch" : "weak" },
-                { k: "ROCE", v: div(ebit * 100, capitalEmployed), u: "%", f: "EBIT ÷ (Equity + Borrowings)", tone: (x) => x >= 15 ? "good" : x >= 10 ? "watch" : "weak" },
-                { k: "ROA", v: div(pat * 100, totalAssets), u: "%", f: "PAT ÷ Total assets" },
-            ] },
-            { title: "Valuation", items: [
-                { k: "P/E", v: eps && eps > 0 ? n.price / eps : null, u: "x", f: "Price ÷ EPS" },
-                { k: "P/B", v: div(mcap, n.equity), u: "x", f: "Market cap ÷ Equity" },
-                { k: "EV/EBITDA", v: ebitda > 0 ? div(ev, ebitda) : null, u: "x", f: "(Mcap + Debt − Cash) ÷ EBITDA" },
-                { k: "P/S", v: div(mcap, n.revenue), u: "x", f: "Market cap ÷ Revenue" },
-                { k: "Earnings yield", v: pat > 0 ? div(pat * 100, mcap) : null, u: "%", f: "PAT ÷ Market cap" },
-                { k: "FCF yield", v: div(fcf * 100, mcap), u: "%", f: "(CFO − Capex) ÷ Market cap" },
-            ] },
-            { title: "Leverage and liquidity", items: [
-                { k: "Debt / equity", v: div(n.borrowings, n.equity), u: "x", f: "Borrowings ÷ Equity", tone: (x) => x <= 1 ? "good" : x <= 2 ? "watch" : "weak" },
-                { k: "Net debt / EBITDA", v: ebitda > 0 ? div(n.borrowings - n.cash, ebitda) : null, u: "x", f: "(Debt − Cash) ÷ EBITDA", tone: (x) => x <= 2 ? "good" : x <= 3.5 ? "watch" : "weak" },
-                { k: "Interest cover", v: n.interest > 0 ? div(ebit, n.interest) : null, u: "x", f: "EBIT ÷ Interest", tone: (x) => x >= 3 ? "good" : x >= 1.5 ? "watch" : "weak" },
-                { k: "Current ratio", v: div(currentAssets, currentLiab), u: "x", f: "Current assets ÷ Current liabilities", tone: (x) => (x >= 1.2 && x <= 3) ? "good" : x >= 1 ? "watch" : "weak" },
-                { k: "Quick ratio", v: div(currentAssets - n.inventory, currentLiab), u: "x", f: "(Current assets − Inventory) ÷ Current liabilities" },
-            ] },
-            { title: "Efficiency and cash quality", items: [
-                { k: "Receivable days", v: recDays, u: " d", f: "Receivables ÷ Revenue × 365", d: 0 },
-                { k: "Inventory days", v: invDays, u: " d", f: "Inventory ÷ COGS × 365", d: 0 },
-                { k: "Payable days", v: payDays, u: " d", f: "Payables ÷ COGS × 365", d: 0 },
-                { k: "Cash conversion cycle", v: recDays != null && invDays != null && payDays != null ? recDays + invDays - payDays : null, u: " d", f: "Inventory + Receivable − Payable days", d: 0 },
-                { k: "Asset turnover", v: div(n.revenue, totalAssets), u: "x", f: "Revenue ÷ Total assets" },
-                { k: "CFO / EBITDA", v: ebitda > 0 ? div(n.cfo * 100, ebitda) : null, u: "%", f: "Cash from operations ÷ EBITDA", tone: (x) => x >= 60 ? "good" : x >= 40 ? "watch" : "weak" },
-                { k: "CFO / PAT", v: pat > 0 ? div(n.cfo, pat) : null, u: "x", f: "Cash from operations ÷ PAT" },
-                { k: "Capex / depreciation", v: div(n.capex, n.dep), u: "x", f: "Capex ÷ Depreciation" },
-            ] },
+            ["Profitability", [
+                ["Gross margin", div((n.revenue - n.cogs) * 100, n.revenue), "%", "(Revenue − COGS) ÷ Revenue"],
+                ["EBITDA margin", div(ebitda * 100, n.revenue), "%", "EBITDA ÷ Revenue"],
+                ["Net margin", div(pat * 100, n.revenue), "%", "PAT ÷ Revenue"],
+                ["ROE", div(pat * 100, n.equity), "%", "PAT ÷ Equity", high(15, 10)],
+                ["ROCE", div(ebit * 100, n.equity + n.borrowings), "%", "EBIT ÷ (Equity + Borrowings)", high(15, 10)],
+                ["ROA", div(pat * 100, totalAssets), "%", "PAT ÷ Total assets"],
+            ]],
+            ["Valuation", [
+                ["P/E", eps && eps > 0 ? n.price / eps : null, "x", "Price ÷ EPS"],
+                ["P/B", div(mcap, n.equity), "x", "Market cap ÷ Equity"],
+                ["EV/EBITDA", ebitda > 0 ? div(ev, ebitda) : null, "x", "(Market cap + Debt − Cash) ÷ EBITDA"],
+                ["P/S", div(mcap, n.revenue), "x", "Market cap ÷ Revenue"],
+                ["Earnings yield", pat > 0 ? div(pat * 100, mcap) : null, "%", "PAT ÷ Market cap"],
+                ["FCF yield", div(fcf * 100, mcap), "%", "(CFO − Capex) ÷ Market cap"],
+            ]],
+            ["Leverage and liquidity", [
+                ["Debt / equity", div(n.borrowings, n.equity), "x", "Borrowings ÷ Equity", low(1, 2)],
+                ["Net debt / EBITDA", ebitda > 0 ? div(n.borrowings - n.cash, ebitda) : null, "x", "(Debt − Cash) ÷ EBITDA", low(2, 3.5)],
+                ["Interest cover", n.interest > 0 ? div(ebit, n.interest) : null, "x", "EBIT ÷ Interest", high(3, 1.5)],
+                ["Current ratio", div(currentAssets, currentLiab), "x", "Current assets ÷ Current liabilities", (x) => (x >= 1.2 && x <= 3 ? "good" : x >= 1 ? "watch" : "weak")],
+                ["Quick ratio", div(currentAssets - n.inventory, currentLiab), "x", "(Current assets − Inventory) ÷ Current liabilities"],
+            ]],
+            ["Efficiency and cash quality", [
+                ["Receivable days", recDays, " d", "Receivables ÷ Revenue × 365"],
+                ["Inventory days", invDays, " d", "Inventory ÷ COGS × 365"],
+                ["Payable days", payDays, " d", "Payables ÷ COGS × 365"],
+                ["Cash conversion cycle", recDays != null && invDays != null && payDays != null ? recDays + invDays - payDays : null, " d", "Inventory + Receivable − Payable days"],
+                ["Asset turnover", div(n.revenue, totalAssets), "x", "Revenue ÷ Total assets"],
+                ["CFO / EBITDA", ebitda > 0 ? div(n.cfo * 100, ebitda) : null, "%", "Cash from operations ÷ EBITDA", high(60, 40)],
+                ["CFO / PAT", pat > 0 ? div(n.cfo, pat) : null, "x", "Cash from operations ÷ PAT"],
+                ["Capex / depreciation", div(n.capex, n.dep), "x", "Capex ÷ Depreciation"],
+            ]],
         ],
     };
 }
+const fmt = (v, max = 2, min = 0) => (v == null || !Number.isFinite(v) ? "—" : v.toLocaleString("en-IN", { minimumFractionDigits: min, maximumFractionDigits: max }));
+const fmtRatio = (v, u) => (v == null || !Number.isFinite(v) ? "—" : (u === " d" ? fmt(v, 0) : fmt(v, 1, 1)) + u);
+const TONE = { good: ["Healthy", "var(--postxt)"], watch: ["Watch", "var(--amber)"], weak: ["Weak", "var(--negtxt)"] };
 
-function fmtVal(v, u, d) {
-    if (v == null || !Number.isFinite(v)) return "—";
-    const digits = d != null ? d : (u === "%" || u === "x" ? 1 : 0);
-    const s = v.toLocaleString("en-IN", { minimumFractionDigits: digits, maximumFractionDigits: digits });
-    return `${s}${u}`;
+function RatioLab() {
+    const [vals, setVals] = useState(LAB_YEAR1);
+    const res = useMemo(() => computeLab(vals), [vals]);
+    const same = (y) => Object.keys(y).every(k => vals[k] === y[k]);
+    return (
+        <section className="lm-lab" aria-label="Ratio lab">
+            <header>
+                <div><b>Ravi's kirana shop</b><span>Change any number and every ratio updates.</span></div>
+                <div>
+                    <button type="button" className="lm-btn" aria-pressed={same(LAB_YEAR1)} onClick={() => setVals(LAB_YEAR1)}>Year 1</button>
+                    <button type="button" className="lm-btn" aria-pressed={same(LAB_YEAR2)} onClick={() => setVals(LAB_YEAR2)}>Year 2</button>
+                </div>
+            </header>
+            {LAB_GROUPS.map(g => (
+                <fieldset key={g.title}>
+                    <legend>{g.title}</legend>
+                    <div className="lm-grid">
+                        {g.fields.map(([k, label]) => (
+                            <label key={k}>{label}<input type="text" inputMode="decimal" className="lm-input" value={vals[k]} onChange={e => { const v = e.target.value; setVals(p => ({ ...p, [k]: v })); }} /></label>
+                        ))}
+                    </div>
+                </fieldset>
+            ))}
+            <div role="status" className="lm-bal" style={{ background: res.balanced ? "var(--pos-soft)" : "var(--amber-soft)", color: res.balanced ? "var(--postxt)" : "var(--amber)" }}>
+                <Icon name={res.balanced ? "check" : "alert"} size={16} />
+                <span>{res.balanced
+                    ? `The balance sheet balances: assets of ₹${fmt(res.totalAssets)} lakh equal liabilities plus equity.`
+                    : `The balance sheet is off by ₹${fmt(Math.abs(res.gap))} lakh: assets are ₹${fmt(res.totalAssets)} lakh, liabilities plus equity ₹${fmt(res.funding)} lakh. Real statements always balance, so change an input.`}</span>
+            </div>
+            <div className="lm-figs">{res.figs.map(([k, v, pre]) => <div key={k}><span>{k}</span><b>{v == null ? "—" : `${pre || ""}${fmt(v)}`}</b></div>)}</div>
+            {res.groups.map(([title, items]) => (
+                <div key={title} className="lm-rat">
+                    <b>{title}</b>
+                    {items.map(([k, v, u, f, tone]) => {
+                        const t = tone && v != null ? TONE[tone(v)] : null;
+                        return <div key={k}><span>{k}<small>{f}</small></span><b>{fmtRatio(v, u)}</b><em style={t ? { color: t[1] } : undefined}>{t ? t[0] : ""}</em></div>;
+                    })}
+                </div>
+            ))}
+            <p>Healthy, watch and weak are rough rules of thumb for a typical non-financial company. They are for learning, not advice, and do not fit banks, NBFCs or very cyclical businesses.</p>
+        </section>
+    );
 }
 
-const fmtCr = (v, digits = 0) => (v == null || !Number.isFinite(v) ? "—" : v.toLocaleString("en-IN", { minimumFractionDigits: digits, maximumFractionDigits: digits }));
-
-function RatioLab({ T }) {
-    const [vals, setVals] = useState(LAB_DEFAULTS);
-    const res = useMemo(() => computeLab(vals), [vals]);
-    const set = (k) => (e) => setVals(p => ({ ...p, [k]: e.target.value }));
-    const toneColor = (t) => t === "good" ? T.pos : t === "watch" ? T.amber : t === "weak" ? T.neg : T.muted;
-    const toneLabel = (t) => t === "good" ? "Healthy" : t === "watch" ? "Watch" : t === "weak" ? "Weak" : "";
-    const isDefault = Object.keys(LAB_DEFAULTS).every(k => vals[k] === LAB_DEFAULTS[k]);
-    const isYear1 = Object.keys(LAB_YEAR1).every(k => vals[k] === LAB_YEAR1[k]);
-    const isYear2 = Object.keys(LAB_YEAR2).every(k => vals[k] === LAB_YEAR2[k]);
-    const pill = (off) => ({ display: "inline-flex", alignItems: "center", gap: 7, padding: "7px 13px", borderRadius: 999, border: `1px solid ${T.panelBorder}`, background: T.pillBg, color: off ? T.muted : T.text, fontSize: 13, fontWeight: 650, cursor: off ? "default" : "pointer", opacity: off ? 0.7 : 1 });
-    const s = res.statements;
-    const balColor = res.balanced ? T.pos : T.amber;
-
+/* ── The course drawn like a volume pane: one bar per lesson, height = reading time ── */
+function CourseStrip({ sec, done, nextId, onPick, left }) {
+    const [hover, setHover] = useState(null);
+    const lessons = sec.lessons;
+    const doneN = lessons.filter(l => done[l.id]).length;
+    const max = Math.max(1, ...lessons.map(minutesOf));
+    const segs = sec.groups || sec.tracks.map(t => ({ id: t.id, tracks: [t] }));
+    const at = (e) => { const n = e.target.closest?.("[data-id]"); return n ? n.dataset.id : null; };
+    const h = hover && lessons.find(l => l.id === hover);
     return (
-        <div style={{ margin: "10px 0 28px", border: `1px solid ${T.panelBorder}`, borderRadius: 16, background: T.card, boxShadow: T.shadowLg, overflow: "hidden" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap", padding: "14px 18px", background: T.tableHeadBg, borderBottom: `1px solid ${T.panelBorder}` }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 11, minWidth: 0 }}>
-                    <Tile color="#ea580c" size={36}><Icon name="flask" size={18} /></Tile>
-                    <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: 15, fontWeight: 700, letterSpacing: "-0.01em", color: T.text }}>Ravi's kirana shop</div>
-                        <div style={{ fontSize: 12.5, color: T.muted }}>Year 1 and Year 2 from the lessons. Change any number and the ratios update.</div>
-                    </div>
-                </div>
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                    <button type="button" className="lm-ghost" onClick={() => setVals(LAB_YEAR1)} disabled={isYear1} style={pill(isYear1)}><Icon name="reset" size={13} />Year 1</button>
-                    <button type="button" className="lm-ghost" onClick={() => setVals(LAB_YEAR2)} disabled={isYear2} style={pill(isYear2)}>Year 2</button>
-                </div>
+        <div className="lm-strip">
+            <div className="lm-readout lm-num">
+                {h ? <span><b>{h.title}</b>, {minutesOf(h)} min{done[h.id] ? ", done" : ""}</span>
+                    : <span><b>{doneN} of {lessons.length}</b> lessons done{left ? `, ${readingTime(left)} left to read` : ""}</span>}
+                <span>{h ? h.trackTitle : "Taller bars are longer lessons"}</span>
             </div>
-
-            <div style={{ padding: "18px 18px 6px" }}>
-                {LAB_GROUPS.map(g => (
-                    <fieldset key={g.title} style={{ border: "none", margin: "0 0 18px", padding: 0, minWidth: 0 }}>
-                        <legend style={{ fontSize: 13.5, fontWeight: 700, color: T.text, padding: 0, marginBottom: 10, letterSpacing: "-0.005em" }}>{g.title}</legend>
-                        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: 12 }}>
-                            {g.fields.map(([k, label]) => (
-                                <label key={k} style={{ display: "flex", flexDirection: "column", gap: 5, fontSize: 12.5, color: T.subtext, lineHeight: 1.35 }}>
-                                    <span>{label}</span>
-                                    <input
-                                        type="text"
-                                        inputMode="decimal"
-                                        className="lm-input"
-                                        value={vals[k]}
-                                        onChange={set(k)}
-                                        style={{
-                                            width: "100%", padding: "8px 11px", borderRadius: 10,
-                                            border: `1px solid ${T.panelBorder}`, background: T.pillBg,
-                                            color: T.text, fontFamily: MONO, fontSize: 14, fontWeight: 500, textAlign: "right", fontVariantNumeric: "tabular-nums",
-                                        }}
-                                    />
-                                </label>
+            <div className="lm-bars" role="img" aria-label={`${doneN} of ${lessons.length} lessons done`}
+                onPointerMove={e => { const id = at(e); if (id !== hover) { setHover(id); if (id) prefetchLessonBodies([id], sec.version); } }}
+                onPointerLeave={() => setHover(null)}
+                onClick={e => { const id = at(e); if (id) onPick(id); }}>
+                {segs.map(g => {
+                    const ls = g.tracks.flatMap(t => t.lessons);
+                    return (
+                        <div key={g.id} className="lm-seg" style={{ flex: `${ls.length} 1 0` }}>
+                            {ls.map(l => (
+                                <div key={l.id} data-id={l.id} className={`lm-bar${done[l.id] ? " d" : l.id === nextId ? " n" : ""}${l.id === hover ? " h" : ""}`}>
+                                    <i style={{ height: `${Math.max(12, (minutesOf(l) / max) * 100)}%` }} />
+                                </div>
                             ))}
                         </div>
-                    </fieldset>
-                ))}
+                    );
+                })}
             </div>
+        </div>
+    );
+}
 
-            <div style={{ padding: "0 18px 18px" }}>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(104px, 1fr))", gap: 10, marginBottom: 14 }}>
-                    {[
-                        ["EBITDA", fmtCr(s.ebitda)], ["EBIT", fmtCr(s.ebit)], ["PAT", fmtCr(s.pat)],
-                        ["EPS", s.eps == null ? "—" : `₹${fmtCr(s.eps, 1)}`], ["Market cap", fmtCr(s.mcap)], ["EV", fmtCr(s.ev)], ["FCF", fmtCr(s.fcf)],
-                    ].map(([k, v]) => (
-                        <div key={k} style={{ padding: "10px 12px", borderRadius: 12, background: T.softFill, border: `1px solid ${T.panelBorder}` }}>
-                            <div style={{ fontSize: 12, color: T.muted, fontWeight: 600, marginBottom: 2 }}>{k}</div>
-                            <div style={{ fontFamily: MONO, fontSize: 16, fontWeight: 700, color: T.text, letterSpacing: "-0.02em", fontVariantNumeric: "tabular-nums" }}>{v}</div>
-                        </div>
+/* ── Contents page ───────────────────────────────────────────────────────── */
+/* What to open next in a section: the lesson last opened if unfinished, else the first unfinished after it. */
+function nextLesson(sec, progress) {
+    const ls = sec.lessons;
+    const i = ls.findIndex(l => l.id === progress.last);
+    const open = (l) => !progress.done[l.id];
+    if (i >= 0) { if (open(ls[i])) return ls[i]; return ls.slice(i).find(open) || ls.find(open) || null; }
+    return ls.find(open) || null;
+}
+
+function Home({ sec, progress }) {
+    const { catalog, go } = useContext(Ctx);
+    const { done } = progress;
+    const next = nextLesson(sec, progress);
+    const nextId = next ? next.id : null;
+    const left = sec.lessons.reduce((s, l) => s + (done[l.id] ? 0 : minutesOf(l)), 0);
+    const started = sec.lessons.some(l => done[l.id] || l.id === progress.last);
+    const pick = useCallback((id) => go({ kind: "lesson", id }), [go]);
+    // The lesson behind the main button, and the rest of its track, are ready before the click.
+    useEffect(() => {
+        if (!nextId) return undefined;
+        const l = catalog.LESSONS[catalog.LESSON_INDEX[nextId]];
+        const track = sec.tracks.find(t => t.id === l.trackId);
+        return whenIdle(() => prefetchLessonBodies(track.lessons.map(x => x.id), catalog.version));
+    }, [nextId, sec, catalog]);
+    const warm = useCallback((e) => {
+        const id = e.target.closest?.("[data-id]")?.dataset.id;
+        if (id) prefetchLessonBodies([id], catalog.version);
+    }, [catalog]);
+    const stripSec = useMemo(() => ({ ...sec, version: catalog.version }), [sec, catalog]);
+
+    const track = (t) => {
+        const d = t.lessons.filter(l => done[l.id]).length;
+        const n = t.lessons.length;
+        const min = t.lessons.reduce((s, l) => s + minutesOf(l), 0);
+        return (
+            <section key={t.id} className="lm-track" aria-label={t.title}>
+                <div>
+                    <h3>{t.title}</h3>
+                    <p className={`lm-num${d === n ? " ok" : ""}`}>{d === n ? "All done" : d ? `${d} of ${n} done` : `${n} ${n === 1 ? "lesson" : "lessons"}, ${readingTime(min)}`}</p>
+                </div>
+                <div>
+                    {t.lessons.map(l => (
+                        <button key={l.id} type="button" className="lm-row" data-id={l.id} onClick={() => pick(l.id)}>
+                            <Dot done={!!done[l.id]} now={l.id === nextId} />
+                            <span className="t"><b>{l.title}</b>{l.summary && <small>{l.summary}</small>}</span>
+                            <span className="m lm-num">{minutesOf(l)} min</span>
+                        </button>
                     ))}
                 </div>
-
-                <div role="status" style={{
-                    display: "flex", alignItems: "flex-start", gap: 9, marginBottom: 22, padding: "10px 14px", borderRadius: 12, fontSize: 13.5, lineHeight: 1.55, fontWeight: 600,
-                    color: res.balanced ? T.posText : T.amber, background: withAlpha(balColor, 0.09), border: `1px solid ${withAlpha(balColor, 0.24)}`,
-                }}>
-                    <span style={{ marginTop: 2 }}><Icon name={res.balanced ? "check" : "alert"} size={15} stroke={2.4} /></span>
-                    <span>
-                        {res.balanced
-                            ? `Balance sheet balances: assets ${fmtCr(s.totalAssets)} = liabilities + equity ${fmtCr(s.fundingTotal)}.`
-                            : `Balance sheet is off by ₹${fmtCr(Math.abs(res.gap))} Cr (assets ${fmtCr(s.totalAssets)} vs liabilities + equity ${fmtCr(s.fundingTotal)}). Real statements always balance, so fix an input.`}
-                    </span>
-                </div>
-
-                {res.groups.map(g => (
-                    <div key={g.title} style={{ marginBottom: 20 }}>
-                        <div style={{ fontSize: 14.5, fontWeight: 700, color: T.text, marginBottom: 10, letterSpacing: "-0.01em" }}>{g.title}</div>
-                        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))", gap: 10 }}>
-                            {g.items.map(it => {
-                                const tone = it.tone && it.v != null ? it.tone(it.v) : null;
-                                const tc = toneColor(tone);
-                                return (
-                                    <div key={it.k} style={{ border: `1px solid ${T.panelBorder}`, borderRadius: 14, padding: "12px 14px", background: T.surface }}>
-                                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, minHeight: 22 }}>
-                                            <span style={{ fontSize: 13, color: T.subtext, fontWeight: 600 }}>{it.k}</span>
-                                            {tone && (
-                                                <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11.5, fontWeight: 700, color: tc, padding: "2px 8px", borderRadius: 999, background: withAlpha(tc, 0.12), border: `1px solid ${withAlpha(tc, 0.24)}` }}>
-                                                    <span style={{ width: 5, height: 5, borderRadius: "50%", background: tc }} />{toneLabel(tone)}
-                                                </span>
-                                            )}
-                                        </div>
-                                        <div style={{ fontFamily: MONO, fontSize: 22, fontWeight: 700, letterSpacing: "-0.03em", color: T.text, margin: "4px 0 6px", fontVariantNumeric: "tabular-nums" }}>{fmtVal(it.v, it.u, it.d)}</div>
-                                        <div style={{ fontSize: 12, color: T.muted, lineHeight: 1.45 }}>{it.f}</div>
-                                    </div>
-                                );
-                            })}
-                        </div>
-                    </div>
-                ))}
-                <div style={{ fontSize: 12.5, color: T.muted, lineHeight: 1.6 }}>
-                    Status labels are rough rules of thumb for a typical non-financial company. They are for learning, not advice, and do not fit banks, NBFCs or very cyclical businesses.
-                </div>
-            </div>
-        </div>
-    );
-}
-
-/* ── Progress ring ───────────────────────────────────────────────────────── */
-function ProgressRing({ pct, size = 40, stroke = 4, T, showLabel = false }) {
-    const r = (size - stroke) / 2;
-    const c = 2 * Math.PI * r;
-    return (
-        <span style={{ position: "relative", width: size, height: size, display: "inline-flex", alignItems: "center", justifyContent: "center", flex: "0 0 auto" }}>
-            <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={{ transform: "rotate(-90deg)", display: "block" }} aria-hidden="true">
-                <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={withAlpha(T.muted, 0.2)} strokeWidth={stroke} />
-                <circle className="lm-bar" cx={size / 2} cy={size / 2} r={r} fill="none" stroke={pct >= 100 ? T.pos : T.accent} strokeWidth={stroke} strokeLinecap="round"
-                    strokeDasharray={c} strokeDashoffset={c * (1 - Math.min(100, pct) / 100)} style={{ transition: "stroke-dashoffset .5s cubic-bezier(.2,.7,.2,1)" }} />
-            </svg>
-            {showLabel && <span style={{ position: "absolute", fontFamily: MONO, fontSize: Math.round(size * 0.27), fontWeight: 700, color: T.text, letterSpacing: "-0.03em" }}>{pct}%</span>}
-        </span>
-    );
-}
-
-function ProgressPill({ done, total, T, compact }) {
-    const pct = total ? Math.round((done / total) * 100) : 0;
-    return (
-        <div role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={done} aria-label="Course progress"
-            style={{ display: "inline-flex", alignItems: "center", gap: 10, padding: compact ? "4px 12px 4px 5px" : "5px 14px 5px 6px", borderRadius: 999, background: T.pillBg, border: `1px solid ${T.panelBorder}` }}>
-            <ProgressRing pct={pct} size={compact ? 28 : 34} stroke={3.5} T={T} />
-            <span style={{ fontSize: 13, color: T.subtext, whiteSpace: "nowrap" }}>
-                <span style={{ fontFamily: MONO, fontWeight: 700, color: T.text }}>{done}/{total}</span>{compact ? "" : " lessons done"}
-            </span>
-        </div>
-    );
-}
-
-/* ── Outline (lesson list) ───────────────────────────────────────────────── */
-function Outline({ activeId, done, onPick, T, tracks, groups, mobile }) {
-    const { trackColor } = useContext(CatalogCtx);
-    const trackOf = (id) => { const t = tracks.find(tr => tr.lessons.some(l => l.id === id)); return t ? t.id : null; };
-    const [open, setOpen] = useState(() => { const t = trackOf(activeId); return t ? { [t]: true } : {}; });
-    useEffect(() => {
-        const t = trackOf(activeId);
-        if (t) setOpen(o => (o[t] ? o : { ...o, [t]: true }));
-    }, [activeId]);
-    const toggle = (id) => setOpen(o => ({ ...o, [id]: !o[id] }));
-    const renderTrack = (tr) => {
-                const d = tr.lessons.filter(l => done[l.id]).length;
-                const n = tr.lessons.length;
-                const col = trackColor(tr.id);
-                const complete = d === n && n > 0;
-                const isOpen = !!open[tr.id];
-                return (
-                    <div key={tr.id} style={{ marginBottom: mobile ? 4 : 6 }}>
-                        <div style={{ padding: mobile ? "8px 10px 6px" : "6px 10px 8px" }}>
-                            <button type="button" onClick={() => toggle(tr.id)} aria-expanded={isOpen} style={{ display: "flex", alignItems: "center", gap: 9, width: "100%", padding: 0, border: "none", background: "transparent", cursor: "pointer", textAlign: "left", fontFamily: SANS }}>
-                                <Tile color={col} size={24}>
-                                    {complete ? <Icon name="check" size={13} stroke={3} /> : <span style={{ fontFamily: MONO, fontSize: 11.5, fontWeight: 700 }}>{tracks.indexOf(tr) + 1}</span>}
-                                </Tile>
-                                <span style={{ flex: 1, minWidth: 0, fontSize: 13.5, fontWeight: 600, color: T.text, letterSpacing: "-0.01em", lineHeight: 1.3 }}>{tr.title}</span>
-                                <span style={{ fontSize: 12, fontWeight: 700, color: complete ? T.pos : T.muted, fontFamily: MONO }}>{d}/{n}</span>
-                                <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={T.muted} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" style={{ flex: "0 0 auto", transform: isOpen ? "rotate(180deg)" : "none", transition: "transform .15s ease" }}><polyline points="6 9 12 15 18 9" /></svg>
-                            </button>
-                            <div style={{ height: 2, borderRadius: 2, background: withAlpha(T.muted, 0.14), margin: mobile ? "7px 0 0 33px" : "7px 0 0 33px", overflow: "hidden" }}>
-                                <div className="lm-bar" style={{ width: `${n ? (d / n) * 100 : 0}%`, height: "100%", background: complete ? T.pos : col, borderRadius: 2 }} />
-                            </div>
-                        </div>
-                        {isOpen && tr.lessons.map(l => {
-                            const active = l.id === activeId;
-                            const isDone = !!done[l.id];
-                            return (
-                                <button
-                                    key={l.id}
-                                    type="button"
-                                    className="lm-out"
-                                    onClick={() => onPick(l.id)}
-                                    aria-current={active ? "page" : undefined}
-                                    style={{
-                                        display: "flex", alignItems: "center", gap: 10, width: "100%", textAlign: "left",
-                                        padding: mobile ? "10px 10px" : "7px 10px", marginBottom: 1, cursor: "pointer", borderRadius: 9,
-                                        border: `1px solid ${active ? withAlpha(col, 0.32) : "transparent"}`,
-                                        background: active ? withAlpha(col, T.isDark ? 0.16 : 0.08) : "transparent",
-                                        color: active ? T.text : T.subtext, fontSize: 13, lineHeight: 1.4, fontWeight: active ? 600 : 500,
-                                    }}
-                                >
-                                    <span aria-hidden="true" style={{
-                                        flex: "0 0 auto", width: 18, height: 18, borderRadius: "50%",
-                                        border: `1.5px solid ${isDone ? T.pos : active ? col : withAlpha(T.muted, 0.5)}`,
-                                        background: isDone ? T.pos : "transparent", color: "#fff",
-                                        display: "inline-flex", alignItems: "center", justifyContent: "center",
-                                    }}>
-                                        {isDone ? <Icon name="check" size={10} stroke={3.5} /> : active ? <span style={{ width: 6, height: 6, borderRadius: "50%", background: col }} /> : null}
-                                    </span>
-                                    <span style={{ flex: 1, minWidth: 0 }}>{l.title}</span>
-                                    <span style={{ flex: "0 0 auto", fontSize: 12, color: T.muted, fontFamily: MONO }}>{l.minutes}m</span>
-                                </button>
-                            );
-                        })}
-                    </div>
-                );
+            </section>
+        );
     };
     return (
+        <div className="lm-home" onPointerOver={warm} onFocus={warm}>
+            <h1>{sec.title}</h1>
+            <p className="lm-lede">{sec.sub(sec.lessons.length)}</p>
+            <CourseStrip sec={stripSec} done={done} nextId={nextId} onPick={pick} left={left} />
+            <div className="lm-resume">
+                {next ? (
+                    <>
+                        <button type="button" className="lm-cta" data-id={nextId} onClick={() => pick(nextId)}>{started ? "Continue" : "Start the first lesson"}<Icon name="right" size={16} stroke={2.4} /></button>
+                        <p><b>{next.title}</b><br />{next.trackTitle}, {minutesOf(next)} min</p>
+                    </>
+                ) : <p><b>You have finished every lesson here.</b><br />Open any lesson below to read it again.</p>}
+            </div>
+            {sec.groups ? sec.groups.map(g => {
+                const ls = g.tracks.flatMap(t => t.lessons);
+                return (
+                    <section key={g.id} className="lm-level">
+                        <h2>{g.title}<span className="lm-num">{ls.filter(l => done[l.id]).length} of {ls.length} done</span></h2>
+                        {g.tracks.map(track)}
+                    </section>
+                );
+            }) : <div className="lm-level" style={{ marginTop: 44, borderTop: "2px solid var(--ink)" }}>{sec.tracks.map(track)}</div>}
+            {sec.foot && <p className="lm-foot">{sec.foot}</p>}
+        </div>
+    );
+}
+
+/* ── Outline ─────────────────────────────────────────────────────────────── */
+const OutlineTrack = memo(function OutlineTrack({ t, open, onToggle, activeId, done, onPick, onWarm }) {
+    const d = t.lessons.filter(l => done[l.id]).length;
+    return (
+        <div>
+            <button type="button" className="lm-tr" aria-expanded={open} onClick={() => onToggle(t.id)}>
+                <span>{t.title}</span>
+                <em className={`lm-num${d === t.lessons.length ? " ok" : ""}`}>{d}/{t.lessons.length}</em>
+                <Icon name="down" size={14} stroke={2.4} />
+            </button>
+            {open && (
+                <div className="lm-lns">
+                    {t.lessons.map(l => (
+                        <button key={l.id} type="button" className="lm-ln" aria-current={l.id === activeId ? "page" : undefined} onPointerEnter={() => onWarm(l.id)} onClick={() => onPick(l.id)}>
+                            <span>{l.title}</span>
+                            {done[l.id] && <Icon name="check" size={14} stroke={2.8} />}
+                        </button>
+                    ))}
+                </div>
+            )}
+        </div>
+    );
+});
+
+function Outline({ sec, lesson, done }) {
+    const { catalog, go } = useContext(Ctx);
+    const [open, setOpen] = useState({ [lesson.trackId]: true });
+    // The track being read is opened during render, so the active row is there on the first paint.
+    const shown = useRef(lesson.trackId);
+    if (shown.current !== lesson.trackId) {
+        shown.current = lesson.trackId;
+        if (!open[lesson.trackId]) setOpen(o => ({ ...o, [lesson.trackId]: true }));
+    }
+    const toggle = useCallback((id) => setOpen(o => ({ ...o, [id]: !o[id] })), []);
+    const pick = useCallback((id) => go({ kind: "lesson", id }), [go]);
+    const warm = useCallback((id) => prefetchLessonBodies([id], catalog.version), [catalog.version]);
+    const doneN = sec.lessons.filter(l => done[l.id]).length;
+    const track = (t) => <OutlineTrack key={t.id} t={t} open={!!open[t.id]} onToggle={toggle} activeId={t.id === lesson.trackId ? lesson.id : null} done={done} onPick={pick} onWarm={warm} />;
+    return (
         <nav aria-label="Course outline">
-            {groups
-                ? groups.map((g, gi) => {
-                    const lessons = g.tracks.flatMap(t => t.lessons);
-                    const d = lessons.filter(l => done[l.id]).length;
-                    return (
-                        <section key={g.id} aria-label={g.title} style={{ marginTop: gi === 0 ? 0 : (mobile ? 10 : 6), paddingTop: gi === 0 ? 0 : (mobile ? 10 : 14), borderTop: gi === 0 ? "none" : `1px solid ${T.panelBorder}` }}>
-                            <div title={`${g.tracks.length} ${g.tracks.length === 1 ? (g.unit || ["company", "companies"])[0] : (g.unit || ["company", "companies"])[1]}`} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "2px 10px 8px", fontFamily: SANS }}>
-                                <span style={{ display: "inline-flex", alignItems: "center", gap: 8, minWidth: 0, fontSize: 11, fontWeight: 650, letterSpacing: "0.06em", textTransform: "uppercase", color: T.muted, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                                    {g.color && <span aria-hidden="true" style={{ flex: "0 0 auto", width: 7, height: 7, borderRadius: "50%", background: g.color, boxShadow: `0 0 0 3px ${withAlpha(g.color, 0.18)}` }} />}{g.title}
-                                </span>
-                                <span style={{ flex: "0 0 auto", fontSize: 11, fontWeight: 600, color: d === lessons.length && d > 0 ? T.pos : T.muted, fontFamily: MONO }}>{d}/{lessons.length}</span>
-                            </div>
-                            {g.tracks.map(renderTrack)}
-                        </section>
-                    );
-                })
-                : tracks.map(renderTrack)}
+            <button type="button" className="lm-all" onClick={() => go({ kind: "home", sid: sec.id })}><Icon name="list" size={15} />All lessons</button>
+            <div className="lm-prog lm-num">{doneN} of {sec.lessons.length} done<i><u style={{ width: `${(doneN / sec.lessons.length) * 100}%` }} /></i></div>
+            {sec.groups ? sec.groups.map(g => <section key={g.id} aria-label={g.title}><div className="lm-gt">{g.title}</div>{g.tracks.map(track)}</section>) : sec.tracks.map(track)}
         </nav>
     );
 }
 
-const KIND_META = { tech: { label: "Technical", color: "#7c3aed" }, fno: { label: "F&O", color: "#0891b2" } };
-
-/* ── Glossary ────────────────────────────────────────────────────────────── */
-function Glossary({ T, mobile }) {
-    const { ALL_TERMS } = useContext(CatalogCtx);
-    const [q, setQ] = useState("");
-    const [scope, setScope] = useState("all"); // all | fund | tech | fno
-    const items = useMemo(() => {
-        const s = q.trim().toLowerCase();
-        return ALL_TERMS
-            .filter(g => scope === "all" || g.kind === scope)
-            .sort((a, b) => a.term.localeCompare(b.term))
-            .filter(g => !s || g.term.toLowerCase().includes(s) || g.def.toLowerCase().includes(s));
-    }, [q, scope, ALL_TERMS]);
-    const groups = useMemo(() => {
-        const m = new Map();
-        items.forEach(g => {
-            const k = (g.term.trim()[0] || "#").toUpperCase();
-            if (!m.has(k)) m.set(k, []);
-            m.get(k).push(g);
-        });
-        return [...m.entries()];
-    }, [items]);
-
-    return (
-        <div className="lm-article" style={{ width: "100%", maxWidth: SHELL_MAX, margin: "0 auto", padding: mobile ? "14px 14px 56px" : "4px 4px 64px" }}>
-            {mobile && <h2 style={{ margin: "0 0 12px", fontSize: 22, fontWeight: 650, letterSpacing: "-0.02em", color: T.text }}>Glossary</h2>}
-            <div style={{ position: "sticky", top: 0, zIndex: 2, padding: "4px 0 12px", background: T.bg }}>
-                <div style={{ position: "relative" }}>
-                    <span style={{ position: "absolute", left: 14, top: "50%", transform: "translateY(-50%)", color: T.muted, display: "flex" }}><Icon name="search" size={16} /></span>
-                    <input
-                        type="search"
-                        className="lm-input"
-                        value={q}
-                        onChange={e => setQ(e.target.value)}
-                        placeholder="Search terms, e.g. ROCE or RSI"
-                        aria-label="Search glossary"
-                        style={{
-                            width: "100%", height: 44, padding: "0 14px 0 40px", borderRadius: 12,
-                            border: `1px solid ${T.panelBorder}`, background: T.card, boxShadow: T.shadowMd,
-                            color: T.text, fontFamily: SANS, fontSize: 14.5,
-                        }}
-                    />
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 10, flexWrap: "wrap" }}>
-                <div role="group" aria-label="Glossary scope" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                    {[["all", "All"], ["fund", "Fundamentals"], ["tech", "Technicals"], ["fno", "F&O"]].map(([id, label]) => {
-                        const on = scope === id;
-                        return (
-                            <button key={id} type="button" className="lm-ghost" aria-pressed={on} onClick={() => setScope(id)} style={{
-                                padding: "5px 13px", borderRadius: 999, cursor: "pointer", fontSize: 12.5, fontWeight: on ? 650 : 550,
-                                border: `1px solid ${on ? withAlpha(T.accent, 0.45) : T.panelBorder}`,
-                                background: on ? T.accentSoft : T.card, color: on ? T.accent : T.subtext,
-                            }}>{label}</button>
-                        );
-                    })}
-                </div>
-                <span style={{ marginLeft: "auto", fontSize: 12, color: T.muted, fontFamily: MONO }}>{items.length} {items.length === 1 ? "term" : "terms"}</span>
-                </div>
-                {groups.length > 1 && (
-                    <div className="lm-hscroll" style={{ marginTop: 10 }}>
-                        <div style={{ display: "flex", gap: 4, width: "max-content" }}>
-                            {groups.map(([letter]) => (
-                                <button key={letter} type="button" className="lm-ghost" onClick={() => { const n = document.getElementById(`lm-l-${letter}`); if (n) n.scrollIntoView({ behavior: "smooth", block: "start" }); }}
-                                    style={{ width: 28, height: 28, borderRadius: 8, border: `1px solid ${T.panelBorder}`, background: T.card, color: T.subtext, fontFamily: MONO, fontSize: 12, fontWeight: 600, cursor: "pointer" }}>{letter}</button>
-                            ))}
-                        </div>
-                    </div>
-                )}
-            </div>
-
-            {items.length === 0 && (
-                <div style={{ padding: "40px 20px", textAlign: "center", fontSize: 14.5, color: T.muted, border: `1px dashed ${T.panelBorder}`, borderRadius: 14 }}>
-                    No terms match “{q}”. Try a shorter word.
-                </div>
-            )}
-
-            {groups.map(([letter, list]) => (
-                <section key={letter} id={`lm-l-${letter}`} style={{ marginBottom: 20, scrollMarginTop: groups.length > 1 ? 150 : 110 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
-                        <Tile color={T.accent} size={28}><span style={{ fontFamily: MONO, fontSize: 13, fontWeight: 700 }}>{letter}</span></Tile>
-                        <div style={{ flex: 1, height: 1, background: T.panelBorder }} />
-                    </div>
-                    <dl style={{ margin: 0, display: "grid", gridTemplateColumns: mobile ? "1fr" : "repeat(auto-fill, minmax(360px, 1fr))", gap: 10 }}>
-                        {list.map((g) => (
-                            <div key={g.kind + g.term} style={{ padding: "12px 16px", border: `1px solid ${T.panelBorder}`, borderRadius: 12, background: T.card, boxShadow: T.shadowSm }}>
-                                <dt style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 14.5, fontWeight: 650, color: T.text, marginBottom: 4, letterSpacing: "-0.01em" }}>
-                                    {g.term}
-                                    {scope === "all" && <span style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase", padding: "1px 7px", borderRadius: 999, color: KIND_META[g.kind] ? KIND_META[g.kind].color : T.muted, background: KIND_META[g.kind] ? withAlpha(KIND_META[g.kind].color, 0.12) : T.pillBg, border: `1px solid ${KIND_META[g.kind] ? withAlpha(KIND_META[g.kind].color, 0.24) : T.panelBorder}` }}>{KIND_META[g.kind] ? KIND_META[g.kind].label : "Fundamental"}</span>}
-                                </dt>
-                                <dd style={{ margin: 0, fontSize: 14, lineHeight: 1.62, color: T.subtext }}>{g.def}</dd>
-                            </div>
-                        ))}
-                    </dl>
-                </section>
-            ))}
-        </div>
-    );
-}
-
-/* ── Sidebar course progress ─────────────────────────────────────────────── */
-function CourseProgress({ done, total, current, T }) {
-    const pct = total ? Math.round((done / total) * 100) : 0;
-    return (
-        <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 12px 14px", margin: "0 0 10px", borderBottom: `1px solid ${T.panelBorder}` }}>
-            <ProgressRing pct={pct} size={44} stroke={4} T={T} showLabel />
-            <div style={{ minWidth: 0, flex: 1 }}>
-                <div style={{ fontSize: 13.5, fontWeight: 650, color: T.text }}><span style={{ fontFamily: MONO }}>{done}</span> of <span style={{ fontFamily: MONO }}>{total}</span> lessons done</div>
-                <div style={{ fontSize: 12, color: T.muted, marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{current}</div>
-            </div>
-        </div>
-    );
-}
-
-/* ── Right rail: headings in this lesson + what's next ───────────────────── */
-function LessonRail({ heads, hasQuiz, scrollEl, next, onPick, isDone, col, T, lessonId }) {
+/* ── Right rail: headings in this lesson ─────────────────────────────────── */
+function Rail({ heads, scrollRef, title = "In this lesson" }) {
     const [active, setActive] = useState(null);
     useEffect(() => {
-        const el = scrollEl.current;
+        const el = scrollRef.current;
         if (!el) return undefined;
-        const ids = [...heads.map(h => h.id), ...(hasQuiz ? ["lm-quiz"] : [])];
-        const onScroll = () => {
-            const top = el.getBoundingClientRect().top + 120;
+        let raf = 0;
+        const run = () => {
+            raf = 0;
+            const line = el.getBoundingClientRect().top + 130;
             let cur = null;
-            ids.forEach(id => { const n = document.getElementById(id); if (n && n.getBoundingClientRect().top <= top) cur = id; });
+            for (const h of heads) {
+                const n = document.getElementById(h.id);
+                if (!n || n.getBoundingClientRect().top > line) break;
+                cur = h.id;
+            }
+            if (el.scrollTop + el.clientHeight >= el.scrollHeight - 4 && heads.length) cur = heads[heads.length - 1].id;
             setActive(cur);
         };
-        onScroll();
-        el.addEventListener("scroll", onScroll, { passive: true });
-        return () => el.removeEventListener("scroll", onScroll);
-    }, [heads, hasQuiz, scrollEl, lessonId]);
-    const go = (id) => { const n = document.getElementById(id); if (n) n.scrollIntoView({ behavior: "smooth", block: "start" }); };
-    const items = [...heads, ...(hasQuiz ? [{ id: "lm-quiz", text: "Check yourself" }] : [])];
+        const on = () => { if (!raf) raf = requestAnimationFrame(run); };
+        on();
+        el.addEventListener("scroll", on, { passive: true });
+        return () => { el.removeEventListener("scroll", on); if (raf) cancelAnimationFrame(raf); };
+    }, [heads, scrollRef]);
+    if (heads.length < 2) return <div />;
     return (
-        <aside style={{ position: "sticky", top: 8, display: "flex", flexDirection: "column", gap: 12, fontFamily: SANS }}>
-            {items.length > 0 && (
-                <nav aria-label="In this lesson" style={{ border: `1px solid ${T.panelBorder}`, borderRadius: 14, background: T.card, boxShadow: T.shadowSm, padding: "12px 6px 8px" }}>
-                    <div style={{ fontSize: 11, fontWeight: 650, letterSpacing: "0.06em", textTransform: "uppercase", color: T.muted, padding: "0 12px 6px" }}>In this lesson</div>
-                    {items.map(it => {
-                        const on = active === it.id;
-                        return (
-                            <button key={it.id} type="button" className="lm-toc" onClick={() => go(it.id)} style={{
-                                display: "block", width: "100%", textAlign: "left", padding: "6px 12px", border: "none", background: "transparent", cursor: "pointer",
-                                fontSize: 12.5, lineHeight: 1.45, color: on ? T.text : T.muted, fontWeight: on ? 600 : 500,
-                                borderLeft: `2px solid ${on ? col : "transparent"}`,
-                            }}>{it.text}</button>
-                        );
-                    })}
-                </nav>
-            )}
-            {next && (
-                <button type="button" className="lm-nav" onClick={() => onPick(next.id)} style={{ textAlign: "left", border: `1px solid ${T.panelBorder}`, borderRadius: 14, background: T.card, boxShadow: T.shadowSm, padding: "12px 14px", cursor: "pointer", color: T.text }}>
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 11, fontWeight: 650, letterSpacing: "0.06em", textTransform: "uppercase", color: T.muted, marginBottom: 6 }}>
-                        Up next <Icon name="right" size={14} />
-                    </div>
-                    <div style={{ fontSize: 13.5, fontWeight: 600, lineHeight: 1.4 }}>{next.title}</div>
-                    <div style={{ fontSize: 12, color: T.muted, marginTop: 4, fontFamily: MONO }}>{next.minutes} min</div>
-                </button>
-            )}
-            <div style={{ fontSize: 12, color: isDone ? T.posText : T.muted, padding: "0 4px", display: "flex", alignItems: "center", gap: 6 }}>
-                {isDone ? <><Icon name="check" size={13} stroke={2.6} /> You've completed this lesson</> : "Mark the lesson complete at the end."}
-            </div>
+        <aside className="lm-rail">
+            <p>{title}</p>
+            <nav aria-label={title}>
+                {heads.map(h => <button key={h.id} type="button" className="lm-toc" aria-current={active === h.id} onClick={() => document.getElementById(h.id)?.scrollIntoView({ behavior: scrollBehavior(), block: "start" })}>{h.text}</button>)}
+            </nav>
         </aside>
     );
 }
 
-/* ── Main module ─────────────────────────────────────────────────────────── */
-function LearnBody({ T: baseT }) {
-    const catalog = useContext(CatalogCtx);
-    const { LESSONS, LESSON_INDEX, COURSE_LESSONS, SECTIONS, TECH_LEVEL_OF, sectionOf, trackColor } = catalog;
-    const T = useMemo(() => buildLearnTheme(baseT || {}), [baseT]);
-    const mobile = useIsMobile();
-    const compact = useIsMobile(1100);
-    const wide = !useIsMobile(1279);
-    const [progress, setProgress] = useState(() => loadProgress(LESSON_INDEX));
-    const [initialId] = useState(() => { const last = loadProgress(LESSON_INDEX).last; const l = last != null ? LESSONS[LESSON_INDEX[last]] : null; return l ? l.id : COURSE_LESSONS[0].id; });
-    const [view, setView] = useState(() => sectionOf(LESSONS[LESSON_INDEX[initialId] ?? 0].trackId)); // course | tech | cases | glossary
-    const [activeId, setActiveId] = useState(initialId);
-    const lastBySection = useRef({});
-    const [menuOpen, setMenuOpen] = useState(false);
-    const [readPct, setReadPct] = useState(0);
-    const scrollRef = useRef(null);
-    const sideRef = useRef(null);
-    const rafRef = useRef(0);
-
-    const lesson = LESSONS[LESSON_INDEX[activeId] ?? 0];
-    const section = sectionOf(lesson.trackId);
-    const sec = SECTIONS[section];
-    const techLevel = TECH_LEVEL_OF[lesson.trackId];
+/* ── Lesson ──────────────────────────────────────────────────────────────── */
+function Lesson({ lesson, sec, progress, setDone, onScore, mobile, rail, scrollRef }) {
+    const { catalog, dict, go } = useContext(Ctx);
+    const body = useLessonBody(lesson.id, catalog.version);
+    const artRef = useRef(null);
+    const ready = body.status === "ready";
+    const data = body.data;
     const list = sec.lessons;
     const idx = list.indexOf(lesson);
-    const prev = idx > 0 ? list[idx - 1] : null;
-    const next = idx < list.length - 1 ? list[idx + 1] : null;
-    const doneCount = list.filter(l => progress.done[l.id]).length;
+    const prev = list[idx - 1] || null;
+    const next = list[idx + 1] || null;
     const isDone = !!progress.done[lesson.id];
-    const col = trackColor(lesson.trackId);
-    const body = useLessonBody(lesson.id, catalog.version);
-    const heads = useMemo(() => (body.status === "ready" ? body.data.blocks.map((b, i) => (b.t === "h" ? { id: `lm-h-${lesson.id}-${i}`, text: b.x } : null)).filter(Boolean) : []), [body.status, body.data, lesson.id]);
-    const nextId = next ? next.id : null;
-    useEffect(() => { if (body.status === "ready" && nextId) prefetchLessonBody(nextId, catalog.version); }, [body.status, nextId, catalog.version]);
+    const track = sec.tracks.find(t => t.id === lesson.trackId);
+    const level = catalog.LEVEL_OF[lesson.trackId];
 
-    const pick = useCallback((id) => {
-        const target = sectionOf(LESSONS[LESSON_INDEX[id]].trackId);
-        lastBySection.current[target] = id;
-        setActiveId(id);
-        setView(target);
-        setMenuOpen(false);
-        setProgress(p => {
-            const np = { ...p, last: id };
-            saveProgress(np);
-            return np;
-        });
-    }, [LESSONS, LESSON_INDEX, sectionOf]);
+    const blocks = useMemo(() => (ready ? prepare(data.blocks, dict, lesson.title) : null), [ready, data, dict, lesson.title]);
+    const terms = useMemo(() => new Map(dict.all.map(t => [t.term, t])), [dict]);
+    const quiz = ready && data.quiz.length ? data.quiz : null;
+    const heads = useMemo(() => {
+        if (!blocks) return [];
+        const hs = blocks.map((b, i) => (b.t === "h" ? { id: `lm-h-${lesson.id}-${i}`, text: b.x } : null)).filter(Boolean);
+        return quiz ? [...hs, { id: "lm-quiz", text: "Check yourself" }] : hs;
+    }, [blocks, quiz, lesson.id]);
 
-    const toggleDone = () => {
-        setProgress(p => {
-            const done = { ...p.done };
-            if (done[lesson.id]) delete done[lesson.id]; else done[lesson.id] = true;
-            const np = { ...p, done };
-            saveProgress(np);
-            return np;
-        });
+    // Once this lesson is on screen, fetch the rest of its track and the next lesson in one request.
+    useEffect(() => {
+        if (!ready) return undefined;
+        const ids = [...new Set([next?.id, ...track.lessons.map(l => l.id)])].filter(Boolean);
+        return whenIdle(() => prefetchLessonBodies(ids, catalog.version));
+    }, [ready, lesson.id, next, track, catalog.version]);
+
+    const openNext = () => go(next ? { kind: "lesson", id: next.id } : { kind: "home", sid: sec.id });
+    const trackDone = track.lessons.filter(l => progress.done[l.id]).length;
+
+    return (
+        <div className={`lm-lesson${rail ? " rail" : ""}`}>
+            <article ref={artRef} className="lm-art">
+                <div className="lm-crumb"><button type="button" onClick={() => go({ kind: "home", sid: sec.id })}>{TAB_LABEL[sec.id] || sec.title}</button> / {lesson.trackTitle}</div>
+                <h1 tabIndex={-1} id="lm-title">{lesson.title}</h1>
+                {lesson.summary && <p className="lm-sum">{lesson.summary}</p>}
+                <p className="lm-meta lm-num">
+                    <span>{minutesOf(lesson)} min read</span>
+                    <span>Lesson {idx + 1} of {list.length}</span>
+                    {level && <span>{level}</span>}
+                    {isDone && <span className="ok"><Icon name="check" size={14} stroke={2.8} />Done</span>}
+                </p>
+                {ready ? (
+                    <>
+                        <LessonText blocks={blocks} lessonId={lesson.id} mobile={mobile} />
+                        {quiz && <Quiz items={quiz} lessonId={lesson.id} last={progress.quiz[lesson.id]} onScore={onScore} />}
+                        <TermPopup artRef={artRef} terms={terms} />
+                    </>
+                ) : body.status === "error" ? (
+                    <div role="alert" className="lm-msg">
+                        <span>{body.notFound ? "This lesson is no longer available. Pick another from the outline." : "This lesson did not load. Check your connection and try again."}</span>
+                        {!body.notFound && <button type="button" className="lm-btn" onClick={body.retry}>Try again</button>}
+                    </div>
+                ) : (
+                    <div className="lm-skel" role="status" aria-label="Loading lesson">{[96, 100, 88, 94, 62, 98, 91, 74].map((w, i) => <i key={i} style={{ width: `${w}%`, marginTop: i === 5 ? 34 : 0 }} />)}</div>
+                )}
+
+                {ready && (
+                    <div className="lm-end">
+                        <div>
+                            <p>{next ? <>Next lesson<b>{next.title}</b></> : <>Last lesson<b>You have reached the end of this course</b></>}</p>
+                            <button type="button" className="lm-cta" onClick={() => { if (!isDone) setDone(lesson.id, true); openNext(); }}>
+                                {isDone ? (next ? "Next lesson" : "All lessons") : (next ? "Mark done and continue" : "Mark done and finish")}<Icon name="right" size={16} stroke={2.4} />
+                            </button>
+                        </div>
+                        <div className="lm-pips" role="img" aria-label={`${trackDone} of ${track.lessons.length} done in ${track.title}`}>
+                            {track.lessons.map(l => <i key={l.id} className={progress.done[l.id] ? "d" : l.id === lesson.id ? "c" : undefined} />)}
+                        </div>
+                        <div className="lm-links">
+                            {prev ? <button type="button" onClick={() => go({ kind: "lesson", id: prev.id })}><Icon name="left" size={15} /><span>{prev.title}</span></button> : <span />}
+                            <button type="button" style={{ flex: "0 0 auto" }} onClick={() => setDone(lesson.id, !isDone)}>{isDone ? "Mark as not done" : "Mark done"}</button>
+                        </div>
+                    </div>
+                )}
+                {sec.foot && <p className="lm-foot">{sec.foot}</p>}
+            </article>
+            {rail && <Rail heads={heads} scrollRef={scrollRef} />}
+        </div>
+    );
+}
+
+/* ── Terms: full explanations from lrn_terms merged with the short glossary ── */
+const nameParts = (term) => {
+    const inner = [...term.matchAll(/\(([^)]+)\)/g)].map(x => x[1]);
+    return [term, term.replace(/\([^)]*\)/g, " "), ...inner].map(s => s.replace(/\s+/g, " ").trim()).filter(Boolean);
+};
+/* { all, guides, extras, bySlug }: a glossary entry that has a full page is dropped in favour of the page. */
+function buildDict(catalog, list) {
+    const guides = (list || []).map(g => ({ ...g, def: g.short, kind: g.category }));
+    const bySlug = new Map(guides.map(g => [g.slug, g]));
+    const alias = new Set(guides.flatMap(g => [g.term, ...g.aka]).map(s => s.toLowerCase()));
+    const extras = catalog.ALL_TERMS.filter(t => !nameParts(t.term).some(s => alias.has(s.toLowerCase())));
+    return { guides, extras, bySlug, all: [...guides, ...extras] };
+}
+const rankTerm = (g, s) => {
+    const names = [g.term, ...(g.aka || []), ...(g.body?.also || [])].map(x => x.toLowerCase());
+    return names[0] === s ? 0 : names.includes(s) ? 1 : names.some(x => x.startsWith(s)) ? 2 : names.some(x => x.includes(s)) ? 3 : 9;
+};
+/* Lessons whose title names this term. */
+function lessonsAbout(catalog, g) {
+    const names = [g.term, ...g.aka].filter(a => a.length > 2 && !TOO_COMMON.has(a.toLowerCase())).map(a => a.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    if (!names.length) return [];
+    const re = new RegExp(`(^|[^A-Za-z0-9])(${names.join("|")})s?([^A-Za-z0-9]|$)`, "i");
+    return catalog.LESSONS.filter(l => re.test(l.title)).slice(0, 4);
+}
+function useTermsUi(needed) {
+    const [state, setState] = useState({ ui: termsUi, failed: false });
+    const load = useCallback(() => { setState({ ui: termsUi, failed: false }); importTermsUi().then(ui => setState({ ui, failed: false })).catch(() => setState({ ui: null, failed: true })); }, []);
+    useEffect(() => { if (needed && !termsUi) load(); else if (needed && !state.ui) setState({ ui: termsUi, failed: false }); }, [needed, load, state.ui]);
+    return { ui: termsUi || state.ui, failed: state.failed, load };
+}
+const TermsLoading = () => <div className="lm-home"><div className="lm-skel" role="status" aria-label="Loading terms"><i style={{ width: "50%", height: 32 }} /><i style={{ width: "76%" }} /><i style={{ height: 220, marginTop: 36 }} /></div></div>;
+
+/* ── Search: lessons and terms, all from the catalog already in memory ───── */
+function searchCatalog(catalog, dict, query) {
+    const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return null;
+    const s = words.join(" ");
+    const lessons = [];
+    catalog.LESSONS.forEach(l => {
+        const t = l.title.toLowerCase();
+        const hay = `${t} ${l.trackTitle.toLowerCase()} ${(l.summary || "").toLowerCase()}`;
+        if (!words.every(w => hay.includes(w))) return;
+        lessons.push([t.startsWith(s) ? 0 : t.includes(s) ? 1 : words.every(w => t.includes(w)) ? 2 : 3, l]);
+    });
+    const terms = dict.all.map(g => [rankTerm(g, s), g]).filter(x => x[0] < 9);
+    const top = (a, n) => a.sort((x, y) => x[0] - y[0]).slice(0, n).map(x => x[1]);
+    return { lessons: top(lessons, 7), terms: top(terms, 5) };
+}
+
+function Search({ mobile }) {
+    const { catalog, dict, go } = useContext(Ctx);
+    const [q, setQ] = useState("");
+    const [open, setOpen] = useState(false);
+    const [cur, setCur] = useState(0);
+    const box = useRef(null);
+    const input = useRef(null);
+    const hits = useMemo(() => (open ? searchCatalog(catalog, dict, q) : null), [open, catalog, dict, q]);
+    const flat = hits ? [...hits.terms.map(t => (t.slug ? { kind: "term", id: t.slug } : { kind: "terms", q: t.term })), ...hits.lessons.map(l => ({ kind: "lesson", id: l.id }))] : [];
+    const close = useCallback(() => { setOpen(false); setQ(""); setCur(0); }, []);
+    useEffect(() => {
+        if (!open) return undefined;
+        const away = (e) => { if (!box.current?.contains(e.target)) close(); };
+        document.addEventListener("pointerdown", away);
+        return () => document.removeEventListener("pointerdown", away);
+    }, [open, close]);
+    useEffect(() => { if (mobile && open) input.current?.focus(); }, [mobile, open]);
+    const pick = (v) => { if (!v) return; close(); input.current?.blur(); go(v); };
+    const onKey = (e) => {
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            if (flat.length) setCur(c => (c + (e.key === "ArrowDown" ? 1 : flat.length - 1)) % flat.length);
+        } else if (e.key === "Enter") { e.preventDefault(); pick(flat[cur]); }
+        else if (e.key === "Escape") { close(); input.current?.blur(); }
     };
+    const onHover = (i, id) => { setCur(i); if (id && flat[i].kind === "lesson") prefetchLessonBodies([id], catalog.version); };
+    const row = (i, title, sub, v) => (
+        <button key={i} id={`lm-hit-${i}`} type="button" role="option" aria-selected={i === cur} tabIndex={-1} className="lm-hit" onPointerEnter={() => onHover(i, v.id)} onClick={() => pick(v)}><b>{title}</b><span>{sub}</span></button>
+    );
+    const field = (
+        <label className="lm-findbox"><Icon name="search" size={16} />
+            <input ref={input} type="search" className="lm-input" role="combobox" aria-expanded={!!hits} aria-controls="lm-hits" aria-activedescendant={flat.length ? `lm-hit-${cur}` : undefined} aria-label="Search lessons and terms" autoComplete="off"
+                placeholder="Search lessons and terms" value={q} onFocus={() => setOpen(true)} onChange={e => { setQ(e.target.value); setCur(0); setOpen(true); }} onKeyDown={onKey} />
+        </label>
+    );
+    return (
+        <div ref={box} className="lm-find">
+            {!mobile ? field : open
+                ? <div className="lm-findfull">{field}<button type="button" className="lm-findopen" aria-label="Close search" onClick={close}><Icon name="x" size={18} /></button></div>
+                : <button type="button" className="lm-findopen" aria-label="Search lessons and terms" onClick={() => setOpen(true)}><Icon name="search" size={18} /></button>}
+            {hits && (
+                <div id="lm-hits" className="lm-hits" role="listbox" aria-label="Results">
+                    {!flat.length && <div className="lm-none">Nothing matches “{q}”. Try a shorter word.</div>}
+                    {hits.terms.length > 0 && <div className="lm-hitcap">Terms</div>}
+                    {hits.terms.map((t, i) => row(i, t.term, t.def, flat[i]))}
+                    {hits.lessons.length > 0 && <div className="lm-hitcap">Lessons</div>}
+                    {hits.lessons.map((l, i) => row(hits.terms.length + i, l.title, `${TAB_LABEL[l.sectionId] || catalog.SECTIONS[l.sectionId]?.title}, ${l.trackTitle}`, flat[hits.terms.length + i]))}
+                </div>
+            )}
+        </div>
+    );
+}
 
+/* ── URL ↔ view ──────────────────────────────────────────────────────────── */
+function lastSection(catalog) {
+    const l = catalog.LESSONS[catalog.LESSON_INDEX[loadProgress().last]];
+    return l && catalog.SECTIONS[l.sectionId] ? l.sectionId : catalog.SECTION_IDS[0];
+}
+function viewFromPath(catalog, pathname) {
+    const [seg, sub] = pathname.startsWith(BASE) ? segments(pathname) : [];
+    if (seg === "terms" && sub) return { kind: "term", id: sub.toLowerCase() };
+    if (seg === "terms" || seg === "glossary") return { kind: "terms" };
+    const sid = catalog.SECTION_IDS.find(id => slugOf(id) === seg);
+    if (sid) return { kind: "home", sid };
+    if (seg && catalog.LESSON_INDEX[seg] != null) return { kind: "lesson", id: seg };
+    return { kind: "home", sid: lastSection(catalog) };
+}
+const pathOf = (v) => `${BASE}/${v.kind === "terms" ? "terms" : v.kind === "term" ? `terms/${encodeURIComponent(v.id)}` : v.kind === "home" ? slugOf(v.sid) : encodeURIComponent(v.id)}`;
+
+function setMeta(selector, attr, value) { document.head.querySelector(selector)?.setAttribute(attr, value); }
+
+/* ── Module ──────────────────────────────────────────────────────────────── */
+function LearnBody({ catalog, vars, onPageView }) {
+    const mobile = useMedia("(max-width: 860px)");
+    const wide = useMedia("(min-width: 1240px)");
+    const [progress, setProgress] = useState(loadProgress);
+    const [nav, setNav] = useState(() => ({ view: viewFromPath(catalog, window.location.pathname), top: 0 }));
+    const [menu, setMenu] = useState(false);
+    const scrollRef = useRef(null);
+    const sideRef = useRef(null);
+    const barRef = useRef(null);
+    const scrolls = useRef(new Map());          // path → scroll position, for Back
+
+    const termData = useTerms();
+    const dict = useMemo(() => buildDict(catalog, termData.list), [catalog, termData.list]);
+    // A lesson can vanish when a new catalog arrives: fall back to the contents page.
+    const view = nav.view.kind === "lesson" && catalog.LESSON_INDEX[nav.view.id] == null ? { kind: "home", sid: lastSection(catalog) }
+        : nav.view.kind === "term" && dict.guides.length && !dict.bySlug.has(nav.view.id) ? { kind: "terms" }
+            : nav.view.kind === "home" && !catalog.SECTIONS[nav.view.sid]?.lessons.length ? { kind: "home", sid: catalog.SECTION_IDS[0] } : nav.view;
+    const lesson = view.kind === "lesson" ? catalog.LESSONS[catalog.LESSON_INDEX[view.id]] : null;
+    const onTerms = view.kind === "terms" || view.kind === "term";
+    const guide = view.kind === "term" ? dict.bySlug.get(view.id) || null : null;
+    const { ui, failed: uiFailed, load: loadUi } = useTermsUi(onTerms);
+    // Term text and pages are fetched at once when needed, otherwise once the current page has settled.
     useEffect(() => {
-        if (scrollRef.current) scrollRef.current.scrollTo({ top: 0 });
-        setReadPct(0);
-    }, [activeId, view]);
+        if (onTerms) { loadTerms(); return undefined; }
+        return whenIdle(() => { loadTerms(); importTermsUi().catch(() => { }); });
+    }, [onTerms]);
+    const guideLessons = useMemo(() => (guide ? lessonsAbout(catalog, guide) : []), [catalog, guide]);
+    const guideHeads = useMemo(() => (guide && ui ? ui.termHeads(guide) : []), [guide, ui]);
+    const sec = onTerms ? null : catalog.SECTIONS[lesson ? lesson.sectionId : view.sid];
+    const viewKey = view.kind + (view.id || view.sid || view.q || "");
 
+    /* an address that matches nothing shows the contents page; tidy the URL to match */
     useEffect(() => {
-        const el = sideRef.current && sideRef.current.querySelector('[aria-current="page"]');
-        if (el && el.scrollIntoView) el.scrollIntoView({ block: "nearest" });
-    }, [activeId, view, mobile, menuOpen]);
+        const p = window.location.pathname;
+        if (p.startsWith(`${BASE}/`) && p.length > BASE.length + 1 && p !== pathOf(view)) window.history.replaceState(null, "", pathOf(view));
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [viewKey]);
+    /* on phones the active tab can sit off-screen */
+    const tabsRef = useRef(null);
+    const tabKey = sec ? sec.id : "terms";
+    useLayoutEffect(() => {
+        const box = tabsRef.current, el = box?.querySelector('[aria-current="page"]');
+        if (el) box.scrollLeft = el.offsetLeft - box.offsetLeft - 40;
+    }, [tabKey, mobile]);
 
+    /* navigation */
+    const go = useCallback((v) => {
+        if (scrollRef.current) scrolls.current.set(window.location.pathname, scrollRef.current.scrollTop);
+        const path = pathOf(v);
+        if (path !== window.location.pathname) window.history.pushState(null, "", path);
+        setMenu(false);
+        setNav({ view: v, top: 0, moved: true });
+        if (onPageView) onPageView(path);
+    }, [onPageView]);
     useEffect(() => {
-        if (!menuOpen) return undefined;
-        const onKey = (e) => { if (e.key === "Escape") setMenuOpen(false); };
-        window.addEventListener("keydown", onKey);
-        return () => window.removeEventListener("keydown", onKey);
-    }, [menuOpen]);
+        const onPop = () => {
+            const p = window.location.pathname;
+            if (p !== BASE && !p.startsWith(`${BASE}/`)) return;
+            setMenu(false);
+            setNav({ view: viewFromPath(catalog, p), top: scrolls.current.get(p) || 0 });
+        };
+        const onHome = () => go({ kind: "home", sid: sec ? sec.id : lastSection(catalog) });   // Learn clicked again in the main menu
+        window.addEventListener("popstate", onPop);
+        window.addEventListener("te-learn-home", onHome);
+        return () => { window.removeEventListener("popstate", onPop); window.removeEventListener("te-learn-home", onHome); };
+    }, [catalog, go, sec]);
 
-    useEffect(() => { if (!mobile) setMenuOpen(false); }, [mobile]);
-
-    useEffect(() => () => { if (rafRef.current) cancelAnimationFrame(rafRef.current); }, []);
-
-    const onScroll = useCallback((e) => {
-        const el = e.currentTarget;
-        if (rafRef.current) return;
-        rafRef.current = requestAnimationFrame(() => {
-            rafRef.current = 0;
-            const max = el.scrollHeight - el.clientHeight;
-            setReadPct(max > 0 ? Math.min(100, Math.round((el.scrollTop / max) * 100)) : 0);
-        });
+    /* progress */
+    const update = useCallback((fn) => setProgress(p => { const np = fn(p); if (np !== p) saveProgress(np); return np; }), []);
+    const setDone = useCallback((id, on) => update(p => { const done = { ...p.done }; if (on) done[id] = true; else delete done[id]; return { ...p, done }; }), [update]);
+    const onScore = useCallback((id, c, n) => update(p => ({ ...p, quiz: { ...p.quiz, [id]: [c, n] } })), [update]);
+    const lessonId = lesson ? lesson.id : null;
+    useEffect(() => { if (lessonId) update(p => (p.last === lessonId ? p : { ...p, last: lessonId })); }, [lessonId, update]);
+    useEffect(() => {
+        const on = (e) => { if (e.key === LS_KEY) setProgress(loadProgress()); };      // another tab
+        window.addEventListener("storage", on);
+        return () => window.removeEventListener("storage", on);
     }, []);
 
-    const switchView = (id) => {
-        setMenuOpen(false);
-        if (id === "glossary") { setView("glossary"); return; }
-        if (id === section) { setView(id); return; }
-        pick(lastBySection.current[id] || SECTIONS[id].lessons[0].id);
-    };
-    const segBtn = (id, label) => {
-        const active = view === id;
-        return (
-            <button
-                key={id}
-                type="button"
-                className="lm-seg"
-                onClick={() => switchView(id)}
-                aria-pressed={active}
-                style={{
-                    flex: "0 0 auto", minHeight: mobile ? 34 : 32, padding: mobile ? "6px 11px" : "6px 14px", border: "none", borderRadius: 8, cursor: "pointer", fontSize: mobile ? 12.5 : 13, whiteSpace: "nowrap", letterSpacing: "-0.005em",
-                    fontWeight: active ? 650 : 550, background: active ? T.card : "transparent", color: active ? T.text : T.muted,
-                    boxShadow: active ? T.shadowSm : "none",
-                }}
-            >{label}</button>
-        );
-    };
+    /* scroll: position, reading bar (written straight to the element, no re-render) */
+    const onScroll = useCallback(() => {
+        const el = scrollRef.current, bar = barRef.current;
+        if (!el || !bar) return;
+        const max = el.scrollHeight - el.clientHeight;
+        bar.style.transform = `scaleX(${max > 0 ? Math.min(1, el.scrollTop / max) : 0})`;
+    }, []);
+    useLayoutEffect(() => {
+        if (scrollRef.current) scrollRef.current.scrollTop = nav.top;
+        onScroll();
+        if (nav.moved) document.getElementById("lm-title")?.focus({ preventScroll: true });
+    }, [nav, onScroll]);
+    const reads = !!lesson || !!guide;
+    useLayoutEffect(() => {
+        const side = sideRef.current, el = side?.querySelector('[aria-current="page"]');
+        if (!el) return;
+        const s = side.getBoundingClientRect(), r = el.getBoundingClientRect();
+        if (r.top < s.top + 40 || r.bottom > s.bottom - 40) side.scrollTop += r.top - s.top - s.height / 3;
+    }, [viewKey, menu, mobile]);
 
-    const navBtn = (target, dir) => (
-        <button
-            type="button"
-            className="lm-nav"
-            disabled={!target}
-            onClick={() => target && pick(target.id)}
-            style={{
-                flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 12, flexDirection: dir === "next" ? "row-reverse" : "row",
-                textAlign: dir === "next" ? "right" : "left", padding: "12px 14px", borderRadius: 12,
-                border: `1px solid ${T.panelBorder}`, background: T.card, color: T.text,
-                cursor: target ? "pointer" : "default", opacity: target ? 1 : 0.4, boxShadow: target ? T.shadowSm : "none",
-            }}
-        >
-            <span style={{ color: T.muted, display: "flex" }}><Icon name={dir === "next" ? "right" : "left"} size={18} /></span>
-            <span style={{ minWidth: 0, flex: 1 }}>
-                <span style={{ display: "block", fontSize: 12.5, color: T.muted, fontWeight: 600, marginBottom: 2 }}>{dir === "next" ? "Next lesson" : "Previous lesson"}</span>
-                <span style={{ display: "block", fontSize: 14.5, fontWeight: 650, letterSpacing: "-0.005em", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{target ? target.title : "None"}</span>
-            </span>
-        </button>
-    );
+    /* keyboard: left / right move between lessons, Esc closes the phone menu */
+    useEffect(() => {
+        const onKey = (e) => {
+            if (e.key === "Escape") { setMenu(false); return; }
+            if (!lesson || !sec || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.defaultPrevented) return;
+            if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+            const t = e.target;
+            if (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.closest?.(".lm-scroll,[role=dialog],[role=menu],[role=tablist]")) return;
+            const to = sec.lessons[sec.lessons.indexOf(lesson) + (e.key === "ArrowRight" ? 1 : -1)];
+            if (to) go({ kind: "lesson", id: to.id });
+        };
+        window.addEventListener("keydown", onKey);
+        return () => window.removeEventListener("keydown", onKey);
+    }, [lesson, sec, go]);
+
+    /* page title and description; runs after App's own update, which resets them on leaving Learn */
+    const title = lesson ? lesson.title : guide ? `${guide.term}: meaning, formula and how to read it` : onTerms ? "Stock Market Terms Explained" : sec.title;
+    const desc = lesson ? lesson.summary : guide ? guide.def : sec ? sec.sub(sec.lessons.length) : "RSI, MACD, P/E, quick ratio, open interest and more, explained in plain words with live charts and calculators for Indian markets.";
+    useEffect(() => {
+        const id = setTimeout(() => {
+            const url = window.location.origin + pathOf(view);
+            document.title = `${title} | TradeEdge`;
+            setMeta('meta[property="og:title"]', "content", document.title);
+            if (desc) { setMeta('meta[name="description"]', "content", desc); setMeta('meta[property="og:description"]', "content", desc); }
+            setMeta('meta[property="og:url"]', "content", url);
+            setMeta('link[rel="canonical"]', "href", url);
+        }, 0);
+        return () => clearTimeout(id);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [title, desc, viewKey, vars]);
+
+    const ctx = useMemo(() => ({ catalog, dict, go }), [catalog, dict, go]);
+    const tab = (id, label, on, v) => <button key={id} type="button" className="lm-tab" aria-current={on ? "page" : undefined} onClick={() => go(v)}>{label}</button>;
+    const outline = lesson && <Outline key={sec.id} sec={sec} lesson={lesson} done={progress.done} />;
 
     return (
-        <div className="lm-root" style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, width: "100%", background: T.bg, color: T.text, fontFamily: SANS }}>
-            <style>{buildCss(T)}</style>
-
-            {/* Header */}
-            <div style={{ position: "relative", flex: "0 0 auto", background: T.surface, borderBottom: `1px solid ${T.panelBorder}`, padding: mobile ? "8px 0" : "14px 28px" }}>
-              <div style={{ width: "100%", maxWidth: SHELL_MAX, margin: "0 auto", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: compact && !mobile ? "wrap" : "nowrap" }}>
-                {mobile ? (
-                    <h1 style={{ position: "absolute", width: 1, height: 1, margin: -1, padding: 0, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap", border: 0 }}>{view === "glossary" ? "Glossary" : sec.title}</h1>
-                ) : (
-                <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0, flex: "1 1 420px" }}>
-                    <Tile color={T.accent} size={40} radius={12}><Icon name="book" size={20} /></Tile>
-                    <div style={{ minWidth: 0 }}>
-                        <div style={{ fontFamily: MONO, fontSize: 10.5, fontWeight: 600, letterSpacing: "0.14em", textTransform: "uppercase", color: T.accent, marginBottom: 3 }}>Learn{view === "glossary" ? " · Glossary" : ` · ${section === "course" ? "Fundamentals" : section === "tech" ? "Technicals" : section === "fno" ? "F&O" : "Case studies"}`}</div>
-                        <h1 style={{ margin: 0, fontSize: 20, fontWeight: 650, letterSpacing: "-0.02em", color: T.text, lineHeight: 1.2 }}>{view === "glossary" ? "Glossary" : sec.title}</h1>
-                        <div style={{ fontSize: 13, color: T.subtext, marginTop: 3, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{view === "glossary" ? "Definitions across fundamentals, technical analysis and F&O." : sec.sub(list.length)}</div>
-                    </div>
+        <Ctx.Provider value={ctx}>
+            <div className="lm-top">
+                <div className="lm-topin">
+                    <nav ref={tabsRef} className="lm-tabs" aria-label="Learn sections">
+                        {catalog.SECTION_IDS.map(id => tab(id, TAB_LABEL[id] || catalog.SECTIONS[id].title, !!sec && sec.id === id, { kind: "home", sid: id }))}
+                        {tab("terms", "Terms", onTerms, { kind: "terms" })}
+                    </nav>
+                    <Search mobile={mobile} />
                 </div>
-                )}
-                <div className={mobile ? "lm-hscroll" : undefined} style={{ flex: mobile ? "1 1 auto" : "0 0 auto", padding: mobile ? "0 12px" : 0 }}>
-                    <div role="group" aria-label="Section" style={{ display: "inline-flex", alignItems: "center", gap: 2, padding: 3, borderRadius: 11, background: T.pillBg, border: `1px solid ${T.panelBorder}` }}>
-                        {segBtn("course", "Fundamentals")}
-                        {segBtn("tech", "Technicals")}
-                        {segBtn("fno", "F&O")}
-                        {segBtn("cases", mobile ? "Cases" : "Case studies")}
-                        {segBtn("glossary", "Glossary")}
-                    </div>
-                </div>
-              </div>
-                {view !== "glossary" && (
-                    <div aria-hidden="true" style={{ position: "absolute", left: 0, right: 0, bottom: -1, height: 2, background: "transparent" }}>
-                        <div className="lm-bar" style={{ width: `${readPct}%`, height: "100%", background: col }} />
-                    </div>
-                )}
+                {reads && <div ref={barRef} className="lm-read" aria-hidden="true" />}
             </div>
-
-            {/* Mobile lesson picker */}
-            {mobile && view !== "glossary" && (
-                <div style={{ flex: "0 0 auto", position: "relative", zIndex: 20, background: T.surface, borderBottom: `1px solid ${T.panelBorder}` }}>
-                    <button
-                        type="button"
-                        onClick={() => setMenuOpen(o => !o)}
-                        aria-expanded={menuOpen}
-                        style={{ display: "flex", width: "100%", alignItems: "center", gap: 10, padding: "11px 14px", border: "none", background: "transparent", color: T.text, fontSize: 14, fontWeight: 650, cursor: "pointer", textAlign: "left" }}
-                    >
-                        <Tile color={col} size={26}>{menuOpen ? <Icon name="book" size={14} /> : <span style={{ fontFamily: MONO, fontSize: 11.5, fontWeight: 700 }}>{idx + 1}</span>}</Tile>
-                        <span style={{ flex: 1, minWidth: 0 }}>
-                            <span style={{ display: "block", fontSize: 12, color: T.muted, fontWeight: 600 }}>{menuOpen ? `${list.length} lessons` : `Lesson ${idx + 1} of ${list.length}`}</span>
-                            <span style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{menuOpen ? "Choose a lesson" : lesson.title}</span>
-                        </span>
-                        <span style={{ fontSize: 12, fontWeight: 700, color: doneCount === list.length ? T.pos : T.muted, fontFamily: MONO }}>{doneCount}/{list.length}</span>
-                        <span style={{ color: T.muted, display: "flex", transform: menuOpen ? "rotate(180deg)" : "none", transition: "transform .18s ease" }}><Icon name="down" size={16} stroke={2.4} /></span>
+            {mobile && lesson && (
+                <div className="lm-pick">
+                    <button type="button" className="lm-pickb" aria-expanded={menu} onClick={() => setMenu(m => !m)}>
+                        <span>{lesson.trackTitle}</span><span className="c lm-num">{sec.lessons.indexOf(lesson) + 1} of {sec.lessons.length}</span><Icon name="down" size={16} stroke={2.4} />
                     </button>
-                    {menuOpen && (
-                        <div ref={sideRef} style={{ position: "absolute", left: 0, right: 0, top: "100%", maxHeight: "62vh", overflowY: "auto", overscrollBehavior: "contain", padding: "10px 8px 14px", background: T.surface, borderTop: `1px solid ${T.panelBorder}`, borderBottom: `1px solid ${T.panelBorder}`, boxShadow: T.shadowLg }}>
-                            <Outline activeId={lesson.id} done={progress.done} onPick={pick} T={T} tracks={sec.tracks} groups={sec.groups} mobile={mobile} />
-                        </div>
-                    )}
+                    {menu && <div ref={sideRef} className="lm-sheet">{outline}</div>}
                 </div>
             )}
-
-            {mobile && menuOpen && view !== "glossary" && (
-                <div onClick={() => setMenuOpen(false)} aria-hidden="true" style={{ position: "fixed", inset: 0, zIndex: 10, background: "rgba(8,12,20,0.45)" }} />
-            )}
-
-            {/* Body */}
-            <div style={{ display: "flex", flex: 1, minHeight: 0, width: "100%", maxWidth: SHELL_MAX, margin: "0 auto", gap: mobile ? 0 : 24, padding: mobile ? 0 : "18px 28px 0" }}>
-                {!mobile && view !== "glossary" && (
-                    <aside ref={sideRef} style={{ flex: compact ? "0 0 268px" : "0 0 300px", alignSelf: "stretch", overflowY: "auto", background: T.surface, border: `1px solid ${T.panelBorder}`, borderRadius: 14, boxShadow: T.shadowSm, padding: "4px 8px 16px", marginBottom: 18, overscrollBehavior: "contain" }}>
-                        <CourseProgress done={doneCount} total={list.length} current={`Now: ${lesson.trackTitle}`} T={T} />
-                        <Outline activeId={lesson.id} done={progress.done} onPick={pick} T={T} tracks={sec.tracks} groups={sec.groups} mobile={mobile} />
-                    </aside>
-                )}
-
-                <main ref={scrollRef} onScroll={onScroll} style={{ flex: 1, minWidth: 0, overflowY: "auto" }}>
-                    {view === "glossary" ? (
-                        <Glossary T={T} mobile={mobile} />
-                    ) : (
-                        <div style={{ display: wide ? "grid" : "block", gridTemplateColumns: `minmax(0, ${TEXT_MAX}px) 236px`, gap: 32, justifyContent: "start", alignItems: "start", padding: mobile ? 0 : "4px 4px 0" }}>
-                        <article key={lesson.id} className="lm-article" style={{ width: "100%", maxWidth: TEXT_MAX, padding: mobile ? "18px 16px 56px" : "6px 0 72px" }}>
-                            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
-                                <span style={{ display: "inline-flex", alignItems: "center", gap: 7, padding: "3px 10px", borderRadius: 999, fontSize: 12, fontWeight: 650, color: col, background: withAlpha(col, T.isDark ? 0.16 : 0.09), border: `1px solid ${withAlpha(col, 0.26)}` }}>
-                                    <span style={{ width: 6, height: 6, borderRadius: "50%", background: col }} />{lesson.trackTitle}
-                                </span>
-                                {techLevel && (
-                                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "3px 10px", borderRadius: 999, fontSize: 12, fontWeight: 550, color: T.subtext, background: T.pillBg, border: `1px solid ${T.panelBorder}` }}>{techLevel.title}</span>
-                                )}
-                                <span style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "3px 10px", borderRadius: 999, fontSize: 12, fontWeight: 550, color: T.subtext, background: T.pillBg, border: `1px solid ${T.panelBorder}` }}>
-                                    <Icon name="clock" size={13} />{lesson.minutes} min read
-                                </span>
-                                {!mobile && <span style={{ marginLeft: "auto", fontSize: 12, fontWeight: 600, color: T.muted, fontFamily: MONO }}>Lesson {idx + 1}/{list.length}</span>}
-                            </div>
-                            <h2 style={{ margin: "0 0 10px", fontSize: mobile ? 24 : 30, fontWeight: 650, letterSpacing: "-0.025em", lineHeight: 1.2, color: T.text }}>{lesson.title}</h2>
-                            <p style={{ margin: "0 0 24px", paddingBottom: 22, borderBottom: `1px solid ${T.panelBorder}`, fontSize: mobile ? 15.5 : 16.5, lineHeight: 1.62, color: T.subtext }}>{lesson.summary}</p>
-
-                            {body.status === "ready" ? (
-                                <>
-                                    {body.data.blocks.map((b, i) => <Block key={i} b={b} T={T} mobile={mobile} hid={b.t === "h" ? `lm-h-${lesson.id}-${i}` : undefined} />)}
-
-                                    <Quiz key={`q-${lesson.id}`} items={body.data.quiz} T={T} />
-                                </>
-                            ) : (
-                                <LessonBodyState status={body.status} notFound={body.notFound} onRetry={body.retry} T={T} />
-                            )}
-
-                            <div style={{ marginTop: 28, padding: mobile ? "16px" : "18px 20px", border: `1px solid ${isDone ? withAlpha(T.pos, 0.3) : T.panelBorder}`, borderRadius: 14, background: isDone ? T.posSoft : T.card, boxShadow: T.shadowSm, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 14, flexWrap: "wrap" }}>
-                                <div style={{ minWidth: 0 }}>
-                                    <div style={{ fontSize: 14.5, fontWeight: 650, color: T.text }}>{isDone ? "Lesson complete" : "Finished reading?"}</div>
-                                    <div style={{ fontSize: 13, color: T.subtext, marginTop: 2 }}>{doneCount} of {list.length} lessons done in this course</div>
-                                </div>
-                                <button
-                                    type="button"
-                                    className="lm-done"
-                                    onClick={toggleDone}
-                                    aria-pressed={isDone}
-                                    style={{
-                                        display: "inline-flex", alignItems: "center", gap: 8, height: 40, padding: "0 20px", borderRadius: 10, fontSize: 14, fontWeight: 650, cursor: "pointer", letterSpacing: "-0.005em",
-                                        border: `1px solid ${isDone ? withAlpha(T.pos, 0.45) : T.accent}`,
-                                        background: isDone ? T.posSoft : T.accent,
-                                        color: isDone ? T.posText : T.onAccent,
-                                    }}
-                                >
-                                    <Icon name="check" size={16} stroke={2.8} />
-                                    {isDone ? "Completed · undo" : "Mark lesson complete"}
-                                </button>
-                            </div>
-
-                            <div style={{ marginTop: 12, display: "flex", gap: 12, flexDirection: mobile ? "column" : "row" }}>
-                                {navBtn(prev, "prev")}
-                                {navBtn(next, "next")}
-                            </div>
-
-                            <p style={{ margin: "26px 0 0", fontSize: 12, lineHeight: 1.65, color: T.muted, textAlign: "center" }}>
-                                {sec.foot}
-                            </p>
-                        </article>
-                        {wide && body.status === "ready" && (
-                            <LessonRail heads={heads} hasQuiz={!!(body.data.quiz && body.data.quiz.length)} scrollEl={scrollRef} next={next} onPick={pick} isDone={isDone} col={col} T={T} lessonId={lesson.id} />
-                        )}
-                        </div>
-                    )}
+            {mobile && menu && <div className="lm-veil" aria-hidden="true" onClick={() => setMenu(false)} />}
+            <div className="lm-body">
+                {!mobile && lesson && <div ref={sideRef} className="lm-side">{outline}</div>}
+                {!mobile && guide && ui && <div ref={sideRef} className="lm-side"><ui.TermSide guide={guide} guides={dict.guides} go={go} Icon={Icon} /></div>}
+                <main ref={scrollRef} className="lm-main" onScroll={onScroll}>
+                    {lesson ? <Lesson key={lesson.id} lesson={lesson} sec={sec} progress={progress} setDone={setDone} onScore={onScore} mobile={mobile} rail={wide} scrollRef={scrollRef} />
+                        : onTerms ? (uiFailed || (view.kind === "term" && termData.status === "error")
+                            ? <div className="lm-center" role="alert" style={{ minHeight: "60%" }}>This page did not load. Check your connection and try again.<button type="button" className="lm-btn" onClick={() => { loadUi(); loadTerms(true); }}>Try again</button></div>
+                            : !ui || (view.kind === "term" ? !guide : !termData.list && termData.status !== "error") ? <TermsLoading />
+                                : guide ? <div key={guide.slug} className={`lm-lesson${wide ? " rail" : ""}`}><ui.TermPage guide={guide} bySlug={dict.bySlug} lessons={guideLessons} go={go} Icon={Icon} />{wide && <Rail heads={guideHeads} scrollRef={scrollRef} title="On this page" />}</div>
+                                    : <ui.TermIndex key={viewKey} guides={dict.guides} extras={dict.extras} go={go} Icon={Icon} initial={view.q} status={termData.status} onRetry={() => loadTerms(true)} />)
+                            : <Home key={sec.id} sec={sec} progress={progress} />}
                 </main>
             </div>
-        </div>
+        </Ctx.Provider>
     );
 }
 
-/* ── Lesson body placeholder: skeleton while loading, retry on failure ───── */
-function LessonBodyState({ status, notFound, onRetry, T }) {
-    if (status === "error") {
-        return (
-            <div role="alert" style={{ margin: "8px 0 24px", padding: "16px 18px", borderRadius: 14, border: `1px solid ${withAlpha(T.amber, 0.3)}`, background: T.amberSoft, display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
-                <span style={{ flex: 1, minWidth: 200, fontSize: 14.5, lineHeight: 1.6, color: T.text }}>
-                    {notFound ? "This lesson is no longer available. Pick another from the outline." : "Could not load this lesson. Check your connection and try again."}
-                </span>
-                {!notFound && (
-                    <button type="button" className="lm-ghost" onClick={onRetry} style={{ padding: "8px 16px", borderRadius: 999, border: `1px solid ${T.panelBorder}`, background: T.card, color: T.text, fontSize: 13.5, fontWeight: 700, cursor: "pointer" }}>Try again</button>
-                )}
-            </div>
-        );
-    }
-    return (
-        <div role="status" aria-busy="true" aria-label="Loading lesson" style={{ maxWidth: TEXT_MAX }}>
-            {[96, 100, 88, 94, 62, 0, 98, 91, 74].map((w, i) => w === 0
-                ? <div key={i} style={{ height: 22 }} />
-                : <div key={i} className="lm-skel" style={{ height: 14, width: `${w}%`, borderRadius: 7, background: T.softFill, marginBottom: 14 }} />)}
-        </div>
-    );
-}
-
-/* ── Public component: loads the catalog from the backend, then renders the module ── */
-export default function LearnModule({ T: baseT }) {
-    const T = useMemo(() => buildLearnTheme(baseT || {}), [baseT]);
+/* Memoised: App re-renders on every quote tick, and none of that concerns this page. */
+export default memo(function LearnModule({ T, onPageView }) {
+    const vars = useMemo(() => themeVars(T || {}), [T]);
     const { catalog, status, reload } = useLearnCatalog();
-    const empty = !!catalog && catalog.LESSONS.length === 0;
-    if (!catalog || empty) {
-        return (
-            <div className="lm-root" style={{ display: "flex", alignItems: "center", justifyContent: "center", flex: 1, minHeight: 0, width: "100%", padding: 24, background: T.bg, color: T.text, fontFamily: SANS }}>
-                <style>{buildCss(T)}</style>
-                {status === "error" ? (
-                    <div role="alert" style={{ textAlign: "center" }}>
-                        <div style={{ fontSize: 15, marginBottom: 12, color: T.subtext }}>Could not load the lessons.</div>
-                        <button type="button" className="lm-ghost" onClick={reload} style={{ padding: "9px 20px", borderRadius: 999, border: `1px solid ${T.panelBorder}`, background: T.card, color: T.text, fontSize: 14, fontWeight: 700, cursor: "pointer" }}>Try again</button>
-                    </div>
-                ) : empty ? (
-                    <div role="status" style={{ textAlign: "center", fontSize: 15, color: T.subtext, lineHeight: 1.6 }}>No lessons are published yet.</div>
-                ) : (
-                    <span role="status" className="lm-skel" style={{ fontSize: 14, color: T.muted }}>Loading lessons…</span>
-                )}
-            </div>
-        );
-    }
+    const usable = catalog && catalog.SECTION_IDS.length > 0;
     return (
-        <CatalogCtx.Provider value={catalog}>
-            <LearnBody T={baseT} />
-        </CatalogCtx.Provider>
+        <div className="lm" style={vars} data-dark={vars.colorScheme === "dark" ? "" : undefined}>
+            <style>{CSS}</style>
+            {usable ? <LearnBody catalog={catalog} vars={vars} onPageView={onPageView} />
+                : status === "error" ? <div className="lm-center" role="alert">The lessons did not load. Check your connection and try again.<button type="button" className="lm-btn" onClick={reload}>Try again</button></div>
+                    : status === "ready" ? <div className="lm-center" role="status">No lessons are published yet.</div>
+                        : <div className="lm-home" role="status" aria-label="Loading lessons" style={{ width: "100%" }}><div className="lm-skel"><i style={{ width: "46%", height: 32 }} /><i style={{ width: "70%" }} /><i style={{ height: 92, marginTop: 44 }} />{[1, 2, 3, 4, 5].map(i => <i key={i} style={{ height: 40 }} />)}</div></div>}
+        </div>
     );
-}
+});

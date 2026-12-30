@@ -1,2717 +1,1614 @@
 /*
 ===============================================================
-  ForumModule.jsx — TradeEdge Investor Community (v3)
-  Visual redesign pass: premium financial-terminal aesthetic
-  (Apple × Linear × Notion × Bloomberg × Stripe). Sidebars,
-  sentiment, structured thesis format, author credibility,
-  gamification — all business logic and data flow otherwise
-  unchanged. All sub-components inline. Supabase realtime enabled.
+  ForumModule.jsx — TradeEdge Forum (v4)
+  Same props as v3, drop-in:
+    <ForumModule T session getToken onTickerClick onLoginRequired />
+
+  Contents
+    1. Config            5. Small UI parts     9. Rail
+    2. Styles            6. Editor + uploads  10. Feed
+    3. Data layer        7. Composers         11. Thread page
+    4. Text helpers      8. Debate + cards    12. Root
+
+  Works on the current tables as they are. Running
+  forum_upgrade.sql switches on the one-request feed, reply
+  stances and "since posted" returns automatically.
 ===============================================================
 */
 
 import {
-  useState, useEffect, useCallback, useMemo, useRef, memo, useContext, createContext, startTransition
+  useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, memo, useContext, createContext, useSyncExternalStore,
 } from "react";
 import { createClient } from "@supabase/supabase-js";
 import { QuoteContext } from "./QuoteContext";
 
-// ─── Supabase ────────────────────────────────────────────────────────────────
+// ─── 1. Config ───────────────────────────────────────────────────────────────
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || "https://munqjcjvzgqyxzlmuyjj.supabase.co";
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY || "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im11bnFqY2p2emdxeXh6bG11eWpqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzE3MDc5NzEsImV4cCI6MjA4NzI4Mzk3MX0.9nHH5bTsL-RRwMMPoxTBFz3896BlhBBhUPGh0xP3U4Q";
-// ForumModule.jsx
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-    auth: {
-        persistSession: false,
-        autoRefreshToken: false,
-        detectSessionInUrl: false,
-    },
+  auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
 });
 
-// ─── Contexts ────────────────────────────────────────────────────────────────
-const TokenContext = createContext(() => Promise.resolve(null));
-const useToken = () => useContext(TokenContext);
-
-// ─── Constants ───────────────────────────────────────────────────────────────
 const PAGE_SIZE = 20;
-const REPLY_PAGE_SIZE = 30;
-
-// Restrained, single-family palette — every hue is a muted, deep tone (no
-// pastel/candy saturation) so the feed reads as one coherent instrument
-// rather than a sticker sheet. Bull/bear stay on the green/rose axis used
-// everywhere else in the app (T.green / T.red); every other category sits
-// on a shared slate-navy axis so multiple tags on one card don't compete.
+const STICKY_TOP = 24;           // gap above the sticky side column
+const FEED_FRESH_MS = 60_000;    // cached feed younger than this is shown without refetching
+const MAX_FILE_MB = 10;
 const THESIS_TYPES = ["Bullish", "Bearish", "Neutral", "Technical", "Macro", "Risk"];
+const TOPIC_TAGS = ["Fundamental", "Technical", "Macro", "Results", "News", "Risk"];
+const OWNS_TAG = "Invested";     // stored in tags[], shown as "Owns it"
+const INDEX_RE = /^(NIFTY|SENSEX|BANKNIFTY|FINNIFTY|MIDCPNIFTY|INDIAVIX|BANKEX)/;
 
-const LEVEL_META = {
-  Beginner:    { color: "#64748b" },
-  Contributor: { color: "#3255a4" },
-  Analyst:     { color: "#5b4b9e" },
-  Researcher:  { color: "#a16207" },
-  Veteran:     { color: "#9f1d3c" },
-  "Top 1%":    { color: "#0f7a52" },
-};
+const QUESTIONS = [
+  "Which sector will lead the Nifty next quarter?",
+  "Which stock would you buy today and hold for three years?",
+  "Which popular stock is the most overpriced right now?",
+  "Which company's last results surprised you most?",
+  "Where will the Nifty be twelve months from now?",
+  "What was your costliest mistake this year, and what did it teach you?",
+  "Which small-cap is the market ignoring?",
+];
+const todaysQuestion = () => QUESTIONS[Math.floor((Date.now() + 19800000) / 86400000) % QUESTIONS.length];
 
-const TAG_META = {
-  Bullish:     { color: "#0f7a52", bg: "rgba(15,122,82,0.08)" },
-  Bearish:     { color: "#b3123a", bg: "rgba(179,18,58,0.07)" },
-  Neutral:     { color: "#5b6472", bg: "rgba(91,100,114,0.08)" },
-  Technical:   { color: "#33507a", bg: "rgba(51,80,122,0.08)" },
-  Macro:       { color: "#5b4b9e", bg: "rgba(91,75,158,0.08)" },
-  Risk:        { color: "#a16207", bg: "rgba(161,98,7,0.08)" },
-  Fundamental: { color: "#0f7a52", bg: "rgba(15,122,82,0.08)" },
-  News:        { color: "#5b6472", bg: "rgba(91,100,114,0.08)" },
-  Question:    { color: "#5b6472", bg: "rgba(91,100,114,0.08)" },
-  Idea:        { color: "#33507a", bg: "rgba(51,80,122,0.08)" },
-};
+// ─── 2. Styles ───────────────────────────────────────────────────────────────
+// One static stylesheet. Theme colours arrive as CSS variables on the root, so a
+// theme switch repaints without re-rendering, and hover never touches React.
+const CSS = `
+.fx { font-family:'IBM Plex Sans',sans-serif; color:var(--text); background:var(--bg); flex:1; width:100%; min-width:0; min-height:0; max-height:100vh; max-height:100dvh; overflow-y:auto; overflow-x:hidden; overscroll-behavior-y:contain; font-size:14px; line-height:1.5; -webkit-font-smoothing:antialiased; }
+.fx *, .fx *::before, .fx *::after { box-sizing:border-box; }
+.fx button, .fx input, .fx textarea { font:inherit; color:inherit; }
+.fx button { background:none; border:0; padding:0; cursor:pointer; text-align:inherit; }
+.fx button:disabled { cursor:not-allowed; opacity:.45; }
+:where(.fx) :is(h1,h2,h3,p) { margin:0; padding:0; }
+.fx a { color:inherit; text-decoration:none; }
+.fx :focus-visible { outline:2px solid var(--accent); outline-offset:2px; border-radius:4px; }
+.fx textarea:focus-visible, .fx input:focus-visible { outline:0; }
+.fx ::placeholder { color:var(--muted); opacity:1; }
+.fx-num { font-variant-numeric:tabular-nums; letter-spacing:-.01em; }
+.fx-up { color:var(--green); } .fx-down { color:var(--red); } .fx-risk { color:var(--amber); }
+.fx-soft { color:var(--subtext); } .fx-muted { color:var(--muted); }
+.fx-wrap { max-width:1200px; margin:0 auto; padding:28px 28px 80px; }
 
-// Maps each thesis type to a glyph key in <Icon/> — gives the category rail
-// and badges an at-a-glance shape, not just a color, so the feed stays
-// scannable for colorblind users and reads fine in grayscale screenshots.
-const THESIS_ICON = {
-  Bullish: "trendUp", Bearish: "trendDown", Neutral: "dash",
-  Technical: "pulse", Macro: "globe", Risk: "alert",
-};
+/* buttons */
+.fx .fx-btn { display:inline-flex; align-items:center; justify-content:center; gap:8px; height:38px; padding:0 16px; border-radius:8px; font-size:14px; font-weight:600; white-space:nowrap; transition:background .15s, border-color .15s, color .15s; }
+.fx .fx-btn-main { background:var(--accent); color:var(--on-accent); }
+.fx .fx-btn-main:hover:not(:disabled) { background:color-mix(in srgb,var(--accent) 88%,var(--text)); }
+.fx .fx-btn-line { border:1px solid var(--border-strong); color:var(--text); background:var(--surface); }
+.fx .fx-btn-line:hover:not(:disabled) { background:var(--fill); }
+.fx .fx-btn-bull { border:1px solid color-mix(in srgb,var(--green) 45%,transparent); color:var(--green); }
+.fx .fx-btn-bull:hover, .fx .fx-btn-bull.on { background:color-mix(in srgb,var(--green) 12%,transparent); }
+.fx .fx-btn-bear { border:1px solid color-mix(in srgb,var(--red) 45%,transparent); color:var(--red); }
+.fx .fx-btn-bear:hover, .fx .fx-btn-bear.on { background:color-mix(in srgb,var(--red) 12%,transparent); }
+.fx .fx-btn-red { background:var(--red); color:#fff; }
+.fx .fx-btn-sm { height:32px; padding:0 12px; font-size:13px; }
+.fx .fx-link { color:var(--accent); font-weight:600; } .fx .fx-link:hover { text-decoration:underline; text-underline-offset:3px; }
+.fx .fx-act { display:inline-flex; align-items:center; gap:6px; height:32px; padding:0 10px; border-radius:8px; color:var(--subtext); font-size:13px; font-weight:500; transition:background .15s,color .15s; }
+.fx .fx-act:hover { background:var(--fill); color:var(--text); }
+.fx .fx-act.up { color:var(--green); background:color-mix(in srgb,var(--green) 10%,transparent); }
+.fx .fx-act.down { color:var(--red); background:color-mix(in srgb,var(--red) 10%,transparent); }
+.fx .fx-act.on { color:var(--accent); }
 
-// ─── Utilities ───────────────────────────────────────────────────────────────
-function withAlpha(color, alpha) {
-  if (!color || typeof color !== "string") return `rgba(15,23,42,${alpha})`;
-  if (color.startsWith("rgba")) return color.replace(/rgba\(([^,]+),([^,]+),([^,]+),[^)]+\)/, `rgba($1,$2,$3,${alpha})`);
-  if (color.startsWith("rgb(")) return color.replace("rgb(", "rgba(").replace(")", `, ${alpha})`);
-  // Handle hex colors (#rrggbb or #rgb)
-  if (color.startsWith("#")) {
-    let hex = color.slice(1);
-    if (hex.length === 3) hex = hex.split("").map(c => c + c).join("");
-    const r = parseInt(hex.slice(0, 2), 16);
-    const g = parseInt(hex.slice(2, 4), 16);
-    const b = parseInt(hex.slice(4, 6), 16);
-    if (!isNaN(r) && !isNaN(g) && !isNaN(b)) return `rgba(${r},${g},${b},${alpha})`;
-  }
-  return color;
+/* page head */
+.fx-head { display:flex; align-items:center; gap:16px; margin-bottom:20px; }
+.fx-head h1 { font-size:26px; line-height:1.2; font-weight:600; letter-spacing:-.02em; }
+.fx-head p { color:var(--subtext); font-size:14px; margin-top:2px; }
+.fx-head-r { margin-left:auto; display:flex; gap:10px; align-items:center; }
+.fx-search { position:relative; width:280px; }
+.fx-search input { width:100%; height:38px; padding:0 36px; border:1px solid var(--border); border-radius:8px; background:var(--surface); font-size:14px; }
+.fx-search input:focus { border-color:var(--accent); }
+.fx-search > svg { position:absolute; left:12px; top:12px; color:var(--muted); pointer-events:none; }
+.fx .fx-search button { position:absolute; right:4px; top:4px; width:30px; height:30px; display:grid; place-items:center; color:var(--muted); }
+
+/* the debate */
+.fx-debate { background:var(--surface); border:1px solid var(--border); border-radius:16px; overflow:hidden; margin-bottom:28px; }
+.fx-debate-top { display:flex; align-items:flex-end; gap:20px; padding:24px 28px 20px; }
+.fx-debate-top h2 { font-size:30px; line-height:1.16; font-weight:600; letter-spacing:-.025em; text-wrap:balance; }
+.fx-debate-top p { margin-top:6px; color:var(--subtext); font-size:14px; }
+.fx-debate-q { margin-left:auto; text-align:right; flex-shrink:0; }
+.fx-debate-q b { display:block; font-size:22px; font-weight:600; line-height:1.2; }
+.fx-beam { display:flex; height:6px; gap:3px; background:var(--surface); }
+.fx-beam i { display:block; min-width:10px; transition:flex-grow .5s cubic-bezier(.2,.8,.2,1); }
+.fx-beam i:first-child { background:var(--green); } .fx-beam i:last-child { background:var(--red); }
+.fx-beam i.none { background:repeating-linear-gradient(115deg,var(--border-strong) 0 2px,transparent 2px 7px); }
+.fx-sides { display:grid; grid-template-columns:1fr 1fr; }
+.fx-side { padding:20px 28px 24px; display:flex; flex-direction:column; align-items:flex-start; min-width:0; }
+.fx-side.bull { background:linear-gradient(color-mix(in srgb,var(--green) 7%,transparent),transparent 70%); }
+.fx-side.bear { background:linear-gradient(color-mix(in srgb,var(--red) 7%,transparent),transparent 70%); border-left:1px solid var(--border); }
+.fx-side-n { font-size:14px; font-weight:600; margin-bottom:8px; }
+.fx .fx-side-t { display:block; width:100%; margin-bottom:16px; }
+.fx-side-t strong { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; font-size:17px; font-weight:500; line-height:1.42; letter-spacing:-.005em; }
+.fx .fx-side-t:hover strong { text-decoration:underline; text-decoration-thickness:1px; text-underline-offset:3px; }
+.fx-side-t span { display:block; margin-top:6px; font-size:13px; color:var(--subtext); }
+.fx-side-e { font-size:17px; line-height:1.42; color:var(--subtext); margin-bottom:16px; max-width:38ch; }
+.fx-side .fx-btn { margin-top:auto; }
+
+/* layout */
+.fx-cols { display:grid; grid-template-columns:minmax(0,1fr) 300px; gap:36px; align-items:start; }
+.fx-rail { position:sticky; top:${STICKY_TOP}px; display:flex; flex-direction:column; gap:28px; }
+.fx-rail h3 { font-size:14px; font-weight:600; margin-bottom:8px; }
+
+/* quick composer */
+.fx-quick { background:var(--surface); border:1px solid var(--border); border-radius:12px; transition:border-color .15s, box-shadow .15s; }
+.fx-quick:focus-within { border-color:var(--accent); box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 12%,transparent); }
+.fx-quick-in { display:flex; gap:12px; padding:14px 16px; }
+.fx-quick textarea { flex:1; min-width:0; border:0; background:transparent; resize:none; font-size:16px; line-height:1.5; padding:4px 0 0; outline:0; overflow:hidden; }
+.fx-quick-q { display:flex; gap:8px; align-items:flex-start; padding:12px 16px 0; font-size:15px; font-weight:600; }
+.fx .fx-quick-q button { margin-left:auto; color:var(--muted); width:24px; height:24px; display:grid; place-items:center; flex-shrink:0; }
+.fx-quick-bar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:10px 12px 12px 16px; border-top:1px solid var(--border-subtle); }
+.fx-quick-bar .fx-in { height:34px; font-size:14px; } .fx-quick-bar .fx-sp { margin-left:auto; }
+.fx-err { display:flex; gap:8px; align-items:center; color:var(--red); font-size:13.5px; padding:0 16px 12px; }
+.fx-prompts { display:flex; gap:8px; margin:12px 0 28px; overflow-x:auto; scrollbar-width:none; mask-image:linear-gradient(90deg,#000 calc(100% - 48px),transparent); padding-right:40px !important; }
+.fx-prompts::-webkit-scrollbar { display:none; }
+.fx .fx-prompt { flex-shrink:0; display:inline-flex; align-items:center; gap:7px; height:34px; padding:0 13px; border:1px solid var(--border); border-radius:17px; font-size:13px; color:var(--subtext); background:var(--surface); white-space:nowrap; }
+.fx .fx-prompt:hover { border-color:var(--border-strong); color:var(--text); }
+
+/* segmented choice */
+.fx-seg { display:inline-flex; border:1px solid var(--border); border-radius:8px; padding:2px; gap:2px; }
+.fx .fx-seg button { height:28px; padding:0 11px; border-radius:6px; font-size:13px; font-weight:500; color:var(--subtext); display:inline-flex; align-items:center; gap:5px; white-space:nowrap; }
+.fx .fx-seg button:hover { color:var(--text); }
+.fx .fx-seg button[aria-pressed=true] { background:var(--fill); color:var(--text); font-weight:600; }
+.fx .fx-seg button.b[aria-pressed=true] { background:color-mix(in srgb,var(--green) 12%,transparent); color:var(--green); }
+.fx .fx-seg button.r[aria-pressed=true] { background:color-mix(in srgb,var(--red) 12%,transparent); color:var(--red); }
+.fx-check { display:inline-flex; align-items:center; gap:7px; font-size:13px; color:var(--subtext); cursor:pointer; }
+.fx-check input { width:15px; height:15px; accent-color:var(--accent); margin:0; }
+
+/* tabs */
+.fx-tabs { display:flex; align-items:center; border-bottom:1px solid var(--border); gap:16px; }
+.fx-tabs-l { display:flex; gap:20px; overflow-x:auto; scrollbar-width:none; min-width:0; }
+.fx-tabs-l::-webkit-scrollbar { display:none; }
+.fx .fx-tab { padding:10px 0 11px; font-size:14px; font-weight:500; color:var(--subtext); white-space:nowrap; box-shadow:inset 0 0 0 transparent; }
+.fx .fx-tab:hover { color:var(--text); }
+.fx .fx-tab[aria-selected=true] { color:var(--text); font-weight:600; box-shadow:inset 0 -2px 0 var(--accent); }
+.fx-tabs .fx-seg { margin-left:auto; flex-shrink:0; }
+.fx .fx-newpill { display:block; width:100%; padding:10px; text-align:center; font-weight:600; font-size:13.5px; color:var(--accent); background:color-mix(in srgb,var(--accent) 7%,transparent); border-bottom:1px solid var(--border); }
+
+/* thesis rows: ticker gutter + content, one continuous tape */
+.fx-row { display:grid; grid-template-columns:112px minmax(0,1fr); gap:20px; padding:22px 0 14px; border-bottom:1px solid var(--border-subtle); cursor:pointer; content-visibility:auto; contain-intrinsic-size:auto 190px; }
+.fx-row:hover { --h:color-mix(in srgb,var(--fill) 60%,var(--bg)); background:var(--h); box-shadow:-14px 0 0 var(--h),14px 0 0 var(--h); }
+.fx .fx-tk { display:block; font-weight:600; font-size:14px; line-height:1.4; overflow-wrap:anywhere; }
+.fx button.fx-tk:hover { text-decoration:underline; text-underline-offset:3px; }
+.fx-gut > * { display:block; font-size:13px; }
+.fx-stance { display:inline-flex !important; align-items:center; gap:5px; font-weight:600; font-size:13px; margin-top:6px; }
+.fx-by { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--subtext); flex-wrap:wrap; margin-bottom:6px; }
+.fx-by .fx-stance { margin:0; } .fx-by b { color:var(--text); font-weight:600; }
+.fx-new { width:7px; height:7px; border-radius:50%; background:var(--accent); }
+.fx-chip { font-size:12px; font-weight:500; padding:1px 7px; border-radius:5px; background:var(--fill); color:var(--subtext); }
+.fx .fx-row-t { display:block; font-size:18px; line-height:1.36; font-weight:600; letter-spacing:-.012em; text-wrap:pretty; }
+.fx-row-x { margin-top:5px; font-size:14.5px; line-height:1.58; color:var(--subtext); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; max-width:72ch; }
+.fx-cases { margin-top:10px; display:grid; gap:4px; font-size:14px; line-height:1.5; color:var(--subtext); }
+.fx-cases div { display:grid; grid-template-columns:38px 1fr; gap:8px; }
+.fx-cases b { font-weight:600; } .fx-cases span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.fx-facts { display:flex; flex-wrap:wrap; gap:4px 20px; margin-top:12px; font-size:13px; color:var(--subtext); }
+.fx-facts b { color:var(--text); font-weight:600; margin-left:5px; }
+.fx-facts b.fx-up { color:var(--green); } .fx-facts b.fx-down { color:var(--red); }
+.fx-acts { display:flex; align-items:center; gap:2px; margin:10px 0 0 -10px; }
+.fx-acts .fx-sp { margin-left:auto; }
+.fx-thumb { width:116px; height:84px; object-fit:cover; border-radius:8px; border:1px solid var(--border); flex-shrink:0; }
+.fx-row-b { display:flex; gap:18px; } .fx-row-b > div { flex:1; min-width:0; }
+
+/* rail */
+.fx .fx-stk { display:grid; grid-template-columns:1fr auto; gap:4px 10px; width:100%; padding:10px 8px; margin:0 -8px; width:calc(100% + 16px); border-radius:8px; }
+.fx .fx-stk:hover, .fx .fx-stk.on { background:var(--fill); }
+.fx-split { grid-column:1/-1; display:flex; gap:2px; height:4px; } .fx-split i { display:block; border-radius:2px; }
+.fx-split i:first-child { background:var(--green); } .fx-split i:nth-child(2) { background:var(--red); } .fx-split i.n { background:var(--border-strong); }
+.fx-mem { display:flex; align-items:center; gap:10px; padding:7px 0; }
+.fx-mem div { min-width:0; } .fx-mem b { display:block; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; line-height:1.35; }
+.fx-mem div span { font-size:13px; color:var(--subtext); }
+.fx-note { font-size:12.5px; line-height:1.55; color:var(--muted); }
+
+/* avatar */
+.fx-av { border-radius:50%; display:grid; place-items:center; color:#fff; font-weight:600; flex-shrink:0; user-select:none; }
+
+/* empty + skeleton */
+.fx-empty { padding:56px 20px; text-align:center; }
+.fx-empty h3 { font-size:19px; font-weight:600; letter-spacing:-.01em; } .fx-empty p { color:var(--subtext); margin:6px auto 18px; max-width:44ch; overflow-wrap:anywhere; }
+.fx-sk { background:var(--fill); border-radius:5px; animation:fxpulse 1.4s ease-in-out infinite alternate; }
+@keyframes fxpulse { to { opacity:.45; } }
+
+/* thread page */
+.fx-back { display:flex; align-items:center; gap:6px; margin-bottom:20px; }
+.fx-art { max-width:760px; }
+.fx-art > header { margin-bottom:24px; }
+.fx-art h1 { font-size:36px; line-height:1.18; font-weight:600; letter-spacing:-.028em; margin:12px 0 18px; text-wrap:balance; overflow-wrap:anywhere; }
+.fx-meta { display:flex; align-items:center; gap:10px 16px; flex-wrap:wrap; }
+.fx-meta .fx-stance { margin:0; font-size:14px; }
+.fx-meta .fx-tk { font-size:16px; }
+.fx-track { border-top:1px solid var(--border); border-bottom:1px solid var(--border); padding:18px 0; margin-bottom:28px; }
+.fx-track-n { display:flex; flex-wrap:wrap; gap:12px 36px; } .fx-track-n div { font-size:13px; color:var(--subtext); }
+.fx-track-n b { display:block; font-size:21px; font-weight:600; color:var(--text); line-height:1.3; }
+.fx-track-n b.fx-up { color:var(--green); } .fx-track-n b.fx-down { color:var(--red); }
+.fx-line { position:relative; height:4px; border-radius:2px; background:var(--border); margin:22px 6px 6px; }
+.fx-line i { position:absolute; top:0; height:4px; border-radius:2px; }
+.fx-line u { position:absolute; top:-4px; width:12px; height:12px; margin-left:-6px; border-radius:50%; border:2px solid var(--subtext); background:var(--bg); }
+.fx-line u.now { background:var(--text); border-color:var(--text); } .fx-line u.tgt { border-radius:2px; transform:rotate(45deg); border-color:var(--accent); }
+.fx-line-k { display:flex; gap:18px; font-size:12.5px; color:var(--subtext); margin-top:14px; flex-wrap:wrap; }
+.fx-two { display:grid; grid-template-columns:1fr 1fr; margin:32px 0; border:1px solid var(--border); border-radius:12px; overflow:hidden; }
+.fx-two.one { grid-template-columns:1fr; }
+.fx-two > div { padding:18px 20px; min-width:0; } .fx-two > div + div { border-left:1px solid var(--border); }
+.fx-two.one > div + div, .fx-two > .risk { border-left:0; border-top:1px solid var(--border); } .fx-two > .risk { grid-column:1/-1; }
+.fx-two > .risk:first-child { border-top:0; }
+.fx-two h2 { font-size:15px; font-weight:600; margin-bottom:8px; }
+.fx-two .bull { background:color-mix(in srgb,var(--green) 5%,transparent); } .fx-two .bear { background:color-mix(in srgb,var(--red) 5%,transparent); }
+.fx-verdict { margin:36px 0 0; padding:22px 24px; background:var(--surface); border:1px solid var(--border); border-radius:12px; }
+.fx-verdict h2 { font-size:19px; font-weight:600; letter-spacing:-.012em; }
+.fx-verdict p { color:var(--subtext); margin-top:3px; }
+.fx-verdict-b { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:16px 0 0; }
+.fx-verdict .fx-beam { background:transparent; margin-top:16px; border-radius:3px; overflow:hidden; }
+.fx-verdict-k { display:flex; justify-content:space-between; font-size:13px; font-weight:600; margin-top:8px; }
+.fx-disc { max-width:760px; margin-top:40px; scroll-margin-top:16px; }
+.fx-disc-h { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:14px; flex-wrap:wrap; }
+.fx-disc-h h2 { font-size:21px; font-weight:600; letter-spacing:-.015em; }
+.fx-reply { padding-top:20px; }
+.fx-reply > .fx-kids { margin-left:14px; padding-left:24px; border-left:1px solid var(--border); }
+.fx-reply .fx-reply .fx-reply .fx-kids { margin-left:0; padding-left:0; border-left:0; }
+.fx-reply-b { padding-left:38px; } .fx-reply .fx-by { margin-bottom:4px; }
+.fx-reply .fx-acts { margin-top:4px; }
+.fx-more { max-width:760px; margin-top:52px; } .fx-more h2 { font-size:17px; font-weight:600; margin-bottom:6px; }
+.fx .fx-more button { display:grid; grid-template-columns:100px 1fr auto; gap:14px; width:100%; padding:13px 0; border-top:1px solid var(--border-subtle); align-items:baseline; font-size:14.5px; }
+.fx .fx-more button:hover strong { text-decoration:underline; text-underline-offset:3px; } .fx-more strong { font-weight:500; }
+.fx-toc { display:flex; flex-direction:column; border-left:1px solid var(--border); }
+.fx .fx-toc button { padding:6px 14px; font-size:13.5px; line-height:1.4; color:var(--subtext); margin-left:-1px; border-left:2px solid transparent; }
+.fx .fx-toc button:hover { color:var(--text); } .fx .fx-toc button.on { color:var(--text); font-weight:600; border-left-color:var(--accent); }
+
+/* editor */
+.fx-ed { border:1px solid var(--border-strong); border-radius:10px; background:var(--surface); position:relative; }
+.fx-ed:focus-within { border-color:var(--accent); } .fx-ed.drag { border-style:dashed; border-color:var(--accent); }
+.fx-ed textarea { display:block; width:100%; border:0; background:transparent; resize:vertical; padding:14px 16px 8px; font-size:15px; line-height:1.6; outline:0; }
+.fx-ed-bar { display:flex; align-items:center; gap:1px; padding:4px 8px 6px; }
+.fx .fx-ed-bar button { min-width:32px; height:30px; padding:0 8px; border-radius:6px; font-size:13px; color:var(--subtext); display:grid; place-items:center; }
+.fx .fx-ed-bar button:hover { background:var(--fill); color:var(--text); }
+.fx-ed-bar .fx-sp { margin-left:auto; }
+.fx-pop { position:absolute; z-index:30; background:var(--surface); border:1px solid var(--border-strong); border-radius:10px; box-shadow:0 12px 32px var(--shadow); overflow:hidden; min-width:220px; }
+.fx .fx-pop button { display:flex; gap:10px; align-items:center; width:100%; padding:9px 12px; font-size:13.5px; } .fx .fx-pop button.on, .fx .fx-pop button:hover { background:var(--fill); }
+.fx-pop span { color:var(--subtext); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.fx-files { display:grid; gap:6px; margin-top:8px; }
+.fx-file { display:flex; align-items:center; gap:10px; font-size:13px; padding:6px 10px; border:1px solid var(--border); border-radius:8px; }
+.fx-file img { width:32px; height:32px; object-fit:cover; border-radius:5px; } .fx-file b { font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; }
+.fx-media { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:8px; margin-top:16px; }
+.fx .fx-media button, .fx-media video { border-radius:8px; overflow:hidden; border:1px solid var(--border); cursor:zoom-in; width:100%; } .fx-media img { display:block; width:100%; max-height:380px; object-fit:cover; }
+.fx-docs { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; } .fx-docs a { display:inline-flex; gap:7px; align-items:center; border:1px solid var(--border); border-radius:8px; padding:6px 11px; font-size:13px; font-weight:500; } .fx-docs a:hover { background:var(--fill); }
+.fx-light { position:fixed; inset:0; z-index:1200; background:rgba(0,0,0,.9); display:grid; place-items:center; cursor:zoom-out; } .fx-light img { max-width:94vw; max-height:92vh; }
+
+/* thesis sheet */
+.fx-shade { position:fixed; inset:0; z-index:1000; background:rgba(6,10,18,.55); display:grid; place-items:center; padding:24px; }
+.fx-sheet { background:var(--bg); border:1px solid var(--border); width:100%; max-width:800px; max-height:calc(100vh - 48px); max-height:calc(100dvh - 48px); border-radius:16px; display:flex; flex-direction:column; overflow:hidden; animation:fxsheet .2s ease-out; }
+@keyframes fxsheet { from { opacity:0; transform:translateY(10px); } }
+.fx-sheet > header, .fx-sheet > footer { display:flex; align-items:center; gap:14px; padding:16px 24px; flex-shrink:0; } .fx-sheet > header { border-bottom:1px solid var(--border); } .fx-sheet > footer { border-top:1px solid var(--border); }
+.fx-sheet > header h2 { font-size:18px; font-weight:600; letter-spacing:-.012em; }
+.fx .fx-x { margin-left:auto; width:34px; height:34px; display:grid; place-items:center; border-radius:8px; color:var(--subtext); } .fx .fx-x:hover { background:var(--fill); }
+.fx-form { overflow-y:auto; padding:24px; display:grid; gap:22px; }
+.fx-f label, .fx-lab { display:block; font-size:14px; font-weight:600; margin-bottom:7px; } .fx-f small { display:block; margin-top:6px; font-size:12.5px; color:var(--subtext); }
+.fx-in { width:100%; height:42px; padding:0 13px; border:1px solid var(--border-strong); border-radius:8px; background:var(--surface); font-size:15px; }
+textarea.fx-in { height:auto; min-height:84px; padding:11px 13px; resize:vertical; line-height:1.55; } .fx-in:focus { border-color:var(--accent); }
+.fx-in.big { height:52px; font-size:19px; font-weight:600; letter-spacing:-.01em; }
+.fx-g2 { display:grid; grid-template-columns:1fr 1fr; gap:16px; } .fx-g3 { display:grid; grid-template-columns:repeat(3,1fr); gap:16px; }
+.fx-picks { display:flex; flex-wrap:wrap; gap:7px; }
+.fx .fx-pick { height:34px; padding:0 13px; border:1px solid var(--border-strong); border-radius:8px; font-size:13.5px; font-weight:500; color:var(--subtext); display:inline-flex; gap:6px; align-items:center; background:var(--surface); }
+.fx .fx-pick[aria-pressed=true] { color:var(--accent); border-color:var(--accent); background:color-mix(in srgb,var(--accent) 8%,transparent); font-weight:600; }
+.fx .fx-pick.b[aria-pressed=true] { color:var(--green); border-color:var(--green); background:color-mix(in srgb,var(--green) 9%,transparent); }
+.fx .fx-pick.r[aria-pressed=true] { color:var(--red); border-color:var(--red); background:color-mix(in srgb,var(--red) 9%,transparent); }
+
+/* toasts, mobile actions */
+.fx-toasts { position:fixed; bottom:28px; left:50%; transform:translateX(-50%); z-index:1300; display:grid; gap:8px; pointer-events:none; width:max-content; max-width:92vw; }
+.fx-toast { display:flex; align-items:center; gap:9px; background:var(--text); color:var(--bg); padding:11px 16px; border-radius:10px; font-size:14px; font-weight:500; animation:fxsheet .2s ease-out; }
+.fx .fx-fab { position:fixed; right:18px; bottom:24px; z-index:100; height:50px; padding:0 20px; border-radius:25px; background:var(--accent); color:var(--on-accent); display:inline-flex; align-items:center; gap:8px; font-weight:600; box-shadow:0 8px 24px var(--shadow); }
+.fx-stkbar { display:none; }
+@media (min-width:720px) { .fx .fx-only-s { display:none; } }
+
+/* markdown */
+.fx-md { overflow-wrap:anywhere; font-size:15px; line-height:1.62; }
+.fx-md > :first-child { margin-top:0 !important; } .fx-md > :last-child { margin-bottom:0 !important; }
+.fx-md p { margin:0 0 .8em; } .fx-md ul, .fx-md ol { margin:0 0 .9em; padding-left:1.35em; } .fx-md li { margin:.32em 0; } .fx-md li::marker { color:var(--muted); }
+.fx-md h1, .fx-md h2, .fx-md h3 { font-size:1.05em; font-weight:600; margin:1.2em 0 .35em; line-height:1.35; }
+.fx-md a { color:var(--accent); text-decoration:underline; text-underline-offset:3px; }
+.fx-md hr { border:0; border-top:1px solid var(--border); margin:1.6em 0; }
+.fx-md blockquote { margin:1em 0; padding-left:1em; border-left:3px solid var(--border-strong); color:var(--subtext); }
+.fx-md code { font-family:'IBM Plex Mono',monospace; font-size:.88em; background:var(--fill); padding:.12em .36em; border-radius:4px; }
+.fx-md pre { background:var(--fill); padding:14px 16px; border-radius:8px; overflow-x:auto; margin:1em 0; } .fx-md pre code { background:none; padding:0; }
+.fx-md table { border-collapse:collapse; font-size:.92em; margin:1.1em 0; display:block; overflow-x:auto; font-variant-numeric:tabular-nums; }
+.fx-md th, .fx-md td { text-align:left; padding:8px 18px 8px 0; border-bottom:1px solid var(--border); white-space:nowrap; } .fx-md th { font-weight:600; }
+.fx-md.art { font-size:17px; line-height:1.72; max-width:70ch; } .fx-md.art p { margin-bottom:1.05em; }
+.fx-md.art h1, .fx-md.art h2 { font-size:1.3em; letter-spacing:-.014em; margin:1.9em 0 .5em; scroll-margin-top:16px; } .fx-md.art h3 { font-size:1.08em; margin:1.5em 0 .35em; }
+
+@media (max-width:1023px) {
+  .fx-cols { grid-template-columns:minmax(0,1fr); }
+  .fx-rail { display:none; }
+  .fx-stkbar { display:flex; gap:8px; overflow-x:auto; scrollbar-width:none; margin:0 0 20px; } .fx-stkbar::-webkit-scrollbar { display:none; }
 }
-
-function useViewport() {
-  const [width, setWidth] = useState(typeof window !== "undefined" ? window.innerWidth : 1200);
-  useEffect(() => {
-    const h = () => setWidth(window.innerWidth);
-    window.addEventListener("resize", h);
-    return () => window.removeEventListener("resize", h);
-  }, []);
-  return { width, isMobile: width < 768, isTablet: width >= 768 && width < 1100, isDesktop: width >= 1100 };
+@media (max-width:719px) {
+  .fx-wrap { padding:18px 16px 110px; }
+  .fx-head { flex-wrap:wrap; gap:14px; margin-bottom:16px; } .fx-head h1 { font-size:24px; } .fx-head-r { width:100%; margin:0; } .fx-head-r .fx-btn { display:none; } .fx-search { width:100%; } .fx-search input { font-size:16px; }
+  .fx-debate { border-radius:14px; margin-bottom:20px; } .fx-debate-top { padding:18px 18px 16px; flex-direction:column; align-items:flex-start; gap:10px; } .fx-debate-top h2 { font-size:24px; }
+  .fx-debate-q { margin:0; text-align:left; display:flex; gap:10px; align-items:baseline; } .fx-debate-q b { font-size:18px; }
+  .fx-sides { grid-template-columns:1fr; } .fx-side { padding:16px 18px 18px; } .fx-side.bear { border-left:0; border-top:1px solid var(--border); }
+  .fx-side-t strong, .fx-side-e { font-size:16px; } .fx-side .fx-btn { width:100%; }
+  .fx-prompts, .fx-stkbar { margin-left:-16px; margin-right:-16px; padding:0 16px; }
+  .fx-tabs { flex-wrap:wrap; gap:0; } .fx-tabs-l { width:100%; } .fx-tabs .fx-seg { margin:10px 0; }
+  .fx-row { grid-template-columns:minmax(0,1fr); gap:8px; padding:18px 16px 10px; margin:0 -16px; } .fx-gut { display:flex; align-items:baseline; gap:10px; } .fx-gut .fx-stance { margin:0 0 0 auto; }
+  .fx .fx-row-t { font-size:17px; } .fx-thumb { width:76px; height:64px; }
+  .fx .fx-act { height:40px; }
+  .fx-art h1 { font-size:27px; } .fx-md.art { font-size:16px; } .fx-track-n { gap:12px 28px; } .fx-track-n b { font-size:18px; }
+  .fx-two { grid-template-columns:1fr; } .fx-two > div + div { border-left:0; border-top:1px solid var(--border); }
+  .fx-verdict { padding:18px; } .fx-reply > .fx-kids { margin-left:8px; padding-left:14px; } .fx-reply-b { padding-left:0; } .fx-reply .fx-by { margin-bottom:8px; }
+  .fx-ed textarea, .fx-in { font-size:16px; }
+  .fx .fx-more button { grid-template-columns:1fr; gap:3px; }
+  .fx-shade { padding:0; place-items:end center; } .fx-sheet { max-height:94vh; max-height:94dvh; border-radius:16px 16px 0 0; } .fx-form { padding:18px 16px; } .fx-sheet > header, .fx-sheet > footer { padding:12px 16px; }
+  .fx-g2, .fx-g3 { grid-template-columns:1fr; } .fx-hide-s { display:none !important; }
 }
+@media (prefers-reduced-motion:reduce) { .fx *, .fx *::before { animation-duration:.001ms !important; transition-duration:.001ms !important; } }
+`;
 
-function useToast() {
-  const [toasts, setToasts] = useState([]);
-  const addToast = useCallback((message, type = "success") => {
-    const id = Date.now() + Math.random();
-    setToasts(t => [...t, { id, message, type }]);
-    setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), 3200);
-  }, []);
-  return { toasts, addToast };
-}
-
-// ─── Design System Tokens ──────────────────────────────────────────────────
-// Shared radius / motion / elevation scale so every surface in the module
-// (cards, modals, chips, inputs) reads as one coherent system rather than
-// per-component guesswork. Elevation reuses T.shadow (already tuned per
-// light/dark theme by the host app) at increasing blur so panels feel
-// layered without introducing a competing shadow color.
-const R = { xs: 6, sm: 8, md: 10, lg: 14, xl: 18, xxl: 24, pill: 999 };
-const EASE = "cubic-bezier(0.16, 1, 0.3, 1)";
-const MOTION = { fast: `150ms ${EASE}`, base: `200ms ${EASE}`, slow: `260ms ${EASE}` };
-function isDarkT(T) {
+function isDark(T) {
   const h = String(T?.bg || "#fff").replace("#", "");
   if (h.length < 6) return false;
   const [r, g, b] = [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16));
   return (r * 299 + g * 587 + b * 114) / 1000 < 110;
 }
-const onAccent = T => (isDarkT(T) ? T.bg : "#fff");
-const primaryBtn = T => ({ background: T.accent, color: onAccent(T), boxShadow: `0 6px 16px ${withAlpha(T.accent, isDarkT(T) ? 0.25 : 0.22)}` });
-function elevate(T, level = 1) {
-  if (level === 3) return `0 20px 48px ${T.shadow}, 0 2px 6px ${T.shadow}`;
-  if (level === 2) return `0 8px 24px ${T.shadow}`;
-  return `0 1px 3px ${T.shadow}`;
-}
-// Injected once at module root — focus rings, scrollbars, shared keyframes.
-const GLOBAL_CSS = `
-  .te-forum * { box-sizing: border-box; }
-  .te-forum .te-hscroll { contain: inline-size; min-width: 0; max-width: 100%; scrollbar-width: none; }
-  .te-forum .te-hscroll::-webkit-scrollbar { display: none; }
-  .te-forum ::selection { background: rgba(96,165,250,0.28); }
-  .te-forum button, .te-forum input, .te-forum textarea, .te-forum select { font-family: inherit; }
-  .te-forum button:focus-visible, .te-forum input:focus-visible, .te-forum textarea:focus-visible, .te-forum select:focus-visible, .te-forum [tabindex]:focus-visible {
-    outline: 2px solid var(--te-focus, #60a5fa); outline-offset: 2px; border-radius: 6px;
-  }
-  .te-forum ::-webkit-scrollbar { width: 9px; height: 9px; }
-  .te-forum ::-webkit-scrollbar-track { background: transparent; }
-  .te-forum ::-webkit-scrollbar-thumb { background: var(--te-scroll, rgba(148,163,184,0.35)); border-radius: 8px; border: 2px solid transparent; background-clip: content-box; }
-  .te-forum ::-webkit-scrollbar-thumb:hover { background: var(--te-scroll-hover, rgba(148,163,184,0.55)); background-clip: content-box; }
-  .te-fade-up { animation: teFadeUp 260ms cubic-bezier(0.16,1,0.3,1) both; }
-  .te-fade-in { animation: teFadeIn 200ms ease both; }
-  .te-scale-in { animation: teScaleIn 180ms cubic-bezier(0.16,1,0.3,1) both; }
-  @keyframes teFadeUp { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
-  @keyframes teFadeIn { from { opacity: 0; } to { opacity: 1; } }
-  @keyframes teScaleIn { from { opacity: 0; transform: scale(0.97) translateY(4px); } to { opacity: 1; transform: scale(1) translateY(0); } }
-  @keyframes teShimmer { 0% { background-position: -400px 0; } 100% { background-position: 400px 0; } }
-  @keyframes teSlideInBottom { from { opacity: 0; transform: translateY(14px) scale(0.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
-  @keyframes tePulseRing { 0% { box-shadow: 0 0 0 0 var(--te-pulse, rgba(96,165,250,0.35)); } 100% { box-shadow: 0 0 0 8px rgba(96,165,250,0); } }
-  @media (prefers-reduced-motion: reduce) {
-    .te-forum, .te-forum * { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; }
-  }
-`;
+const themeVars = T => ({
+  "--bg": T.bg, "--surface": T.surface, "--text": T.text, "--subtext": T.subtext, "--muted": T.muted,
+  "--border": T.border, "--border-subtle": T.borderSubtle || T.border, "--border-strong": T.borderStrong || T.border,
+  "--fill": T.mutedFill, "--accent": T.accent, "--on-accent": isDark(T) ? T.bg : "#fff",
+  "--green": T.green, "--red": T.red, "--amber": T.amber || "#a16207", "--shadow": T.shadow || "rgba(0,0,0,.18)",
+});
 
-function timeAgo(dateStr) {
-  const diff = Date.now() - new Date(dateStr).getTime();
-  const m = Math.floor(diff / 60000);
-  if (m < 1) return "just now";
-  if (m < 60) return `${m}m ago`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h ago`;
-  const d = Math.floor(h / 24);
-  if (d < 30) return `${d}d ago`;
-  return new Date(dateStr).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "2-digit" });
-}
+// ─── 3. Data layer ───────────────────────────────────────────────────────────
+// The root assigns the live token getter here, so no component needs it as a
+// prop or dependency and nothing refetches when the parent re-renders.
+const auth = { getToken: async () => null };
 
-function stripMarkdown(md) {
-  if (!md) return "";
-  return md.replace(/```[\s\S]*?```/g, "").replace(/`[^`]+`/g, "").replace(/^#+\s/gm, "").replace(/\*\*\*(.+?)\*\*\*/g, "$1").replace(/\*\*(.+?)\*\*/g, "$1").replace(/\*(.+?)\*/g, "$1").replace(/^[-*]\s/gm, "").replace(/^\d+\.\s/gm, "").replace(/^>\s/gm, "").replace(/\n+/g, " ").trim();
-}
-
-// ─── Markdown (block parser) ──────────────────────────────────────────────────
-// Emits clean semantic HTML (p / ul / ol / h2 / blockquote …) styled by
-// ARTICLE_CSS below. Quotes are escaped so link hrefs can't break out of the attribute.
-const mdEsc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-const mdSlug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-
-function mdInline(raw) {
-  return mdEsc(raw)
-    .replace(/`([^`]+)`/g, "<code>$1</code>")
-    .replace(/\*\*\*(.+?)\*\*\*/g, "<strong><em>$1</em></strong>")
-    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
-    .replace(/(^|[^*])\*(?!\s)(.+?)\*(?!\*)/g, "$1<em>$2</em>")
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
-}
-
-function extractHeadings(md) {
-  return String(md || "").split("\n")
-    .map(l => l.match(/^##\s+(.+)$/)).filter(Boolean)
-    .map(m => ({ id: `h-${mdSlug(m[1])}`, text: m[1].replace(/\*+/g, "") }));
-}
-
-function renderMarkdown(md, { article = false } = {}) {
-  if (!md) return "";
-  const lines = String(md).replace(/\r/g, "").split("\n");
-  const out = []; let para = []; let i = 0;
-  const flush = () => { if (para.length) { out.push(`<p>${para.map(mdInline).join("<br/>")}</p>`); para = []; } };
-  const LI = /^\s*([-*]|\d+\.)\s+(.+)$/;
-  while (i < lines.length) {
-    const line = lines[i];
-    if (/^```/.test(line)) {
-      flush(); const buf = []; i++;
-      while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]);
-      i++; out.push(`<pre><code>${mdEsc(buf.join("\n"))}</code></pre>`); continue;
-    }
-    const h = line.match(/^(#{1,3})\s+(.+)$/);
-    if (h) { flush(); out.push(`<h${h[1].length} id="h-${mdSlug(h[2])}">${mdInline(h[2])}</h${h[1].length}>`); i++; continue; }
-    if (/^---+\s*$/.test(line)) { flush(); out.push("<hr/>"); i++; continue; }
-    if (/^>\s?/.test(line)) {
-      flush(); const buf = [];
-      while (i < lines.length && /^>\s?/.test(lines[i])) buf.push(lines[i++].replace(/^>\s?/, ""));
-      out.push(`<blockquote>${buf.map(mdInline).join("<br/>")}</blockquote>`); continue;
-    }
-    const li = line.match(LI);
-    if (li) {
-      flush(); const ordered = /\d/.test(li[1]); const items = [];
-      while (i < lines.length) { const m = lines[i].match(LI); if (!m) break; items.push(m[2]); i++; }
-      const tag = ordered ? "ol" : "ul";
-      out.push(`<${tag}>${items.map(t => `<li>${mdInline(t)}</li>`).join("")}</${tag}>`); continue;
-    }
-    if (!line.trim()) { flush(); i++; continue; }
-    para.push(line); i++;
-  }
-  flush();
-  return `<div class="te-md ${article ? "te-md--article" : "te-md--compact"}">${out.join("")}</div>`;
-}
-
-// ─── Article typography ───────────────────────────────────────────────────────
-// Colours come from CSS variables set on the module root (see ForumModule).
-const SERIF = "'IBM Plex Sans', sans-serif"; // single app-wide family (was a serif)
-const MONO = "'IBM Plex Mono', monospace";
-const ARTICLE_CSS = `
-  .te-forum input::placeholder, .te-forum textarea::placeholder { color: var(--md-muted); opacity: 0.8; }
-  .te-md { color: var(--md-text); overflow-wrap: anywhere; }
-  .te-md > :first-child { margin-top: 0 !important; }
-  .te-md > :last-child { margin-bottom: 0 !important; }
-  .te-md p { margin: 0 0 1em; }
-  .te-md h1, .te-md h2, .te-md h3 { font-family: 'IBM Plex Sans', sans-serif; line-height: 1.3; letter-spacing: -0.012em; color: var(--md-text); }
-  .te-md ul, .te-md ol { margin: 0 0 1.1em; padding-left: 1.3em; }
-  .te-md li { margin: 0.4em 0; padding-left: 0.2em; }
-  .te-md li::marker { color: var(--md-muted); }
-  .te-md strong { font-weight: 700; }
-  .te-md a { color: var(--md-accent); text-underline-offset: 3px; }
-  .te-md hr { border: 0; border-top: 1px solid var(--md-border); margin: 1.6em 0; }
-  .te-md blockquote { margin: 1.2em 0; padding: 0.1em 0 0.1em 1.1em; border-left: 3px solid var(--md-accent); color: var(--md-sub); font-style: italic; }
-  .te-md code { font-family: 'IBM Plex Mono', monospace; font-size: 0.86em; background: var(--md-fill); padding: 0.15em 0.4em; border-radius: 5px; }
-  .te-md pre { background: var(--md-fill); padding: 14px 16px; border-radius: 10px; overflow-x: auto; margin: 1.2em 0; }
-  .te-md pre code { background: none; padding: 0; }
-
-  .te-md--article { font-family: 'IBM Plex Sans', sans-serif; font-size: 16.5px; line-height: 1.78; color: var(--md-text); }
-
-  .te-md--article h2 { font-size: 1.2em; font-weight: 650; margin: 2em 0 0.6em; padding-top: 1.1em; border-top: 1px solid var(--md-border); scroll-margin-top: 24px; }
-  .te-md--article > h2:first-child { border-top: 0; padding-top: 0; }
-  .te-md--article h3 { font-size: 1.05em; font-weight: 700; margin: 1.5em 0 0.4em; }
-
-  .te-md--compact { font-family: inherit; font-size: 14.5px; line-height: 1.7; }
-  .te-md--compact h1, .te-md--compact h2, .te-md--compact h3 { font-size: 1.05em; font-weight: 700; margin: 1.1em 0 0.3em; }
-  .te-md--compact p { margin: 0 0 0.7em; }
-  .te-md--compact ul, .te-md--compact ol { margin-bottom: 0.7em; }
-  .te-md--compact li { margin: 0.25em 0; }
-`;
-
-// ─── Forum Cache (stale-while-revalidate) ─────────────────────────────────────
-const FORUM_CACHE_KEY = "te_forum_threads_v1";
-const FORUM_CACHE_TTL = 5 * 60 * 1000; // 5 minutes — show stale, revalidate in background
-
-function readForumCache(cacheKey) {
+async function rawFetch(path, opts, token) {
+  let r;
   try {
-    const raw = localStorage.getItem(cacheKey);
-    if (!raw) return null;
-    const { ts, data } = JSON.parse(raw);
-    return { data, stale: Date.now() - ts > FORUM_CACHE_TTL };
-  } catch { return null; }
-}
-
-function writeForumCache(cacheKey, data) {
-  try { localStorage.setItem(cacheKey, JSON.stringify({ ts: Date.now(), data })); } catch { /* quota exceeded, ignore */ }
-}
-
-
-function sbHeaders(token) {
-  return { "Content-Type": "application/json", apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${token || SUPABASE_ANON_KEY}` };
-}
-
-async function sbFetch(path, opts = {}, token) {
-  const { headers: extraHeaders, ...restOpts } = opts;
-  const r = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
-    ...restOpts,
-    headers: { ...sbHeaders(token), ...(extraHeaders || {}) },
-  });
-  if (!r.ok) { const text = await r.text().catch(() => r.statusText); throw new Error(text || r.statusText); }
-  const ct = r.headers.get("content-type") || "";
-  if (ct.includes("application/json") && r.status !== 204) return r.json();
-  return null;
-}
-
-async function fetchUserBookmarks(userId, token, threadIds = []) {
-  if (!userId) return [];
-  let qs = `forum_bookmarks?select=thread_id,created_at&user_id=eq.${userId}`;
-  if (Array.isArray(threadIds) && threadIds.length > 0) {
-    qs += `&thread_id=in.(${threadIds.join(",")})`;
+    r = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
+      ...opts,
+      headers: { "Content-Type": "application/json", apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${token || SUPABASE_ANON_KEY}`, ...(opts.headers || {}) },
+    });
+  } catch { const e = new Error("Can't reach the server. Check your connection and try again."); e.code = "NETWORK"; throw e; }
+  if (r.ok) {
+    const text = await r.text();
+    return text ? JSON.parse(text) : null;
   }
-  const rows = await sbFetch(qs, {}, token).catch(() => []);
-  return Array.isArray(rows) ? rows : [];
+  const raw = await r.text().catch(() => "");
+  let j = {}; try { j = JSON.parse(raw); } catch { /* not JSON */ }
+  const e = new Error(j.message || raw || r.statusText);
+  e.code = j.code || String(r.status); e.status = r.status;
+  if (e.code === "PGRST301" || e.code === "PGRST303" || /JWT expired/i.test(e.message)) { e.code = "EXPIRED"; e.message = "Your session has expired. Log in again to continue."; }
+  else if (e.code === "42501") e.message = "Your account isn't allowed to do that. Try logging in again.";
+  throw e;
+}
+async function db(path, opts = {}) {
+  const token = await Promise.resolve(auth.getToken()).catch(() => null);
+  try { return await rawFetch(path, opts, token); }
+  catch (e) {
+    // An expired login should never blank the page: reads fall back to public access.
+    if (e.code === "EXPIRED" && (!opts.method || opts.method === "GET")) return rawFetch(path, opts, null);
+    throw e;
+  }
+}
+const write = (path, method, body, prefer) => db(path, { method, body: body ? JSON.stringify(body) : undefined, headers: prefer ? { Prefer: prefer } : {} });
+const first = r => (Array.isArray(r) ? r[0] : r);
+
+const local = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* full or blocked */ } },
+  del(k) { try { localStorage.removeItem(k); } catch { /* blocked */ } },
+};
+try { Object.keys(localStorage).filter(k => k.startsWith("te_forum_threads_v1")).forEach(k => localStorage.removeItem(k)); } catch { /* blocked */ }
+
+// `upgraded` becomes true once forum_feed() answers, i.e. forum_upgrade.sql has been run.
+let upgraded = null;
+try { if (sessionStorage.getItem("te_forum_no_rpc")) upgraded = false; } catch { /* blocked */ }
+
+const likeSafe = q => q.replace(/["\\%*(),]/g, " ").trim();
+
+async function fetchFeed({ tab, stance, ticker, q, offset = 0, userId }) {
+  const limit = PAGE_SIZE + 1;
+  if (upgraded !== false) {
+    try {
+      const token = await Promise.resolve(auth.getToken()).catch(() => null);
+      const body = JSON.stringify({ p_tab: tab, p_stance: stance || null, p_ticker: ticker || null, p_search: q || null, p_limit: limit, p_offset: offset });
+      const call = t => rawFetch("rpc/forum_feed", { method: "POST", body }, t);
+      const r = await call(token).catch(e => { if (e.code === "EXPIRED") return call(null); throw e; });
+      upgraded = true;
+      const items = r?.items || [];
+      return { items: items.slice(0, PAGE_SIZE), more: items.length > PAGE_SIZE };
+    } catch (e) {
+      if (e.status !== 404 && e.code !== "PGRST202") throw e;
+      upgraded = false;
+      try { sessionStorage.setItem("te_forum_no_rpc", "1"); } catch { /* blocked */ }
+    }
+  }
+  const p = ["select=*", `limit=${limit}`, `offset=${offset}`];
+  let marks = null;
+  if (tab === "saved") {
+    marks = (await db(`forum_bookmarks?select=thread_id,created_at&user_id=eq.${userId}&order=created_at.desc&limit=${limit}&offset=${offset}`)) || [];
+    if (!marks.length) return { items: [], more: false };
+    p.splice(1, 2, `id=in.(${marks.map(m => m.thread_id).join(",")})`);
+  }
+  if (tab === "mine") p.push(`author_id=eq.${userId}`);
+  if (tab === "unanswered") p.push("or=(reply_count.is.null,reply_count.eq.0)");
+  if (tab === "hot") p.push(`created_at=gte.${new Date(Date.now() - 14 * 864e5).toISOString()}`);
+  if (stance) p.push(`thesis_type=eq.${stance}`);
+  if (ticker) p.push(`ticker=eq.${encodeURIComponent(ticker)}`);
+  const s = q && likeSafe(q);
+  if (s) { const v = encodeURIComponent(`"*${s}*"`); p.push(`and=(or(title.ilike.${v},ticker.ilike.${v},body.ilike.${v}))`); }
+  p.push(`order=${{ hot: "reply_count.desc.nullslast,upvotes.desc.nullslast,", top: "upvotes.desc.nullslast,", latest: s ? "" : "is_pinned.desc.nullslast," }[tab] || ""}created_at.desc`);
+  let items = (await db(`forum_threads?${p.join("&")}`)) || [];
+  const more = marks ? marks.length > PAGE_SIZE : items.length > PAGE_SIZE;
+  if (marks) { const m = new Map(items.map(t => [t.id, t])); items = marks.map(x => m.get(x.thread_id)).filter(Boolean); }
+  items = items.slice(0, PAGE_SIZE);
+  if (userId && items.length) {
+    const ids = items.map(t => t.id).join(",");
+    const [votes, saved] = await Promise.all([
+      db(`forum_votes?select=target_id,vote&user_id=eq.${userId}&target_type=eq.thread&target_id=in.(${ids})`).catch(() => []),
+      marks || db(`forum_bookmarks?select=thread_id&user_id=eq.${userId}&thread_id=in.(${ids})`).catch(() => []),
+    ]);
+    const v = new Map((votes || []).map(x => [x.target_id, x.vote])), b = new Set((saved || []).map(x => x.thread_id));
+    items = items.map(t => ({ ...t, my_vote: v.get(t.id) || 0, is_saved: b.has(t.id) }));
+  }
+  return { items: items.map(t => ({ ...t, full: true })), more };
 }
 
-function applySavedFlags(threads, bookmarkRows = []) {
-  const bookmarkMap = new Map((bookmarkRows || []).map(row => [row.thread_id, row.created_at || true]));
-  return (threads || []).map(thread => ({
-    ...thread,
-    is_saved: bookmarkMap.has(thread.id),
-    saved_at: bookmarkMap.get(thread.id) || thread.saved_at || null,
+// Small, body-free slice of recent theses that powers the debate, stock list and members.
+const PULSE_KEY = "te_forum_pulse_v4";
+const fetchPulse = () => db(`forum_threads?select=id,title,ticker,thesis_type,author_id,author_display_name,upvotes,reply_count,created_at&created_at=gte.${new Date(Date.now() - 90 * 864e5).toISOString()}&order=created_at.desc&limit=300`);
+
+// Thread cache. Hovering or touching a row starts the request, so the page is
+// usually complete by the time it opens.
+const threadCache = new Map();
+function loadThread(id, userId, force) {
+  const c = threadCache.get(id);
+  if (!force && c && c.userId === userId && Date.now() - c.ts < 30_000) return c.promise;
+  const promise = (async () => {
+    const mine = userId ? `user_id=eq.${userId}` : null;
+    const [t, replies, tv, bm] = await Promise.all([
+      db(`forum_threads?select=*&id=eq.${encodeURIComponent(id)}`).then(first),
+      db(`forum_replies?select=*&thread_id=eq.${encodeURIComponent(id)}&order=created_at.asc`),
+      mine ? db(`forum_votes?select=vote&${mine}&target_type=eq.thread&target_id=eq.${encodeURIComponent(id)}`).catch(() => []) : [],
+      mine ? db(`forum_bookmarks?select=thread_id&${mine}&thread_id=eq.${encodeURIComponent(id)}`).catch(() => []) : [],
+    ]);
+    if (!t) return null;
+    let rs = replies || [];
+    if (mine && rs.length) {
+      const inList = rs.length <= 100 ? `&target_id=in.(${rs.map(r => r.id).join(",")})` : "";
+      const vs = await db(`forum_votes?select=target_id,vote&${mine}&target_type=eq.reply${inList}`).catch(() => []);
+      const m = new Map((vs || []).map(v => [v.target_id, v.vote]));
+      rs = rs.map(r => ({ ...r, my_vote: m.get(r.id) || 0 }));
+    }
+    return { thread: { ...t, my_vote: tv?.[0]?.vote || 0, is_saved: !!bm?.length, full: true }, replies: rs };
+  })();
+  threadCache.set(id, { promise, ts: Date.now(), userId });
+  if (threadCache.size > 40) threadCache.delete(threadCache.keys().next().value);
+  promise.catch(() => { if (threadCache.get(id)?.promise === promise) threadCache.delete(id); });
+  return promise;
+}
+
+const saveVote = (userId, type, id, vote) => vote === 0
+  ? write(`forum_votes?user_id=eq.${userId}&target_id=eq.${id}&target_type=eq.${type}`, "DELETE")
+  : write("forum_votes", "POST", { user_id: userId, target_id: id, target_type: type, vote }, "resolution=merge-duplicates");
+const saveBookmark = (userId, id, on) => on
+  ? write("forum_bookmarks", "POST", { user_id: userId, thread_id: id }, "resolution=merge-duplicates")
+  : write(`forum_bookmarks?user_id=eq.${userId}&thread_id=eq.${id}`, "DELETE");
+
+const applyVote = (x, next) => {
+  const prev = x.my_vote || 0;
+  return {
+    ...x, my_vote: next,
+    upvotes: Math.max(0, (x.upvotes || 0) + (next === 1) - (prev === 1)),
+    downvotes: Math.max(0, (x.downvotes || 0) + (next === -1) - (prev === -1)),
+  };
+};
+const LIVE_FIELDS = ["upvotes", "downvotes", "reply_count", "view_count", "title", "thesis_type", "ticker", "is_pinned", "target_price", "time_horizon", "expected_cagr"];
+const pickLive = row => Object.fromEntries(LIVE_FIELDS.filter(k => row[k] !== undefined).map(k => [k, row[k]]));
+
+// End-of-day prices from bhav_copy, used for any stock the app has no live quote for.
+// Requests made in the same moment are merged into one, and results are kept for 30 minutes.
+const EOD_KEY = "te_forum_eod_v2", EOD_MS = 30 * 60_000;
+const daysAgo = n => new Date(Date.now() + 19800000 - n * 864e5).toISOString().slice(0, 10); // date in India
+const eod = { map: local.get(EOD_KEY) || {}, subs: new Set(), want: new Set(), timer: null };
+const eodSubscribe = f => { eod.subs.add(f); return () => eod.subs.delete(f); };
+const isNse = r => /^NSE/i.test(r.exchange || "");
+// bhav_copy.prev_close can be empty, so fall back to the close of the session before: first
+// from bhav_copy itself, then from stock_prices_daily if bhav_copy only keeps the latest day.
+async function withPrevClose(rows, older = []) {
+  const key = r => `${r.ticker}|${r.exchange || ""}`, prior = new Map();
+  const note = (k, r) => { if (Number(r.close) > 0) prior.set(k, [...(prior.get(k) || []), r]); };
+  [...rows, ...older].forEach(r => note(key(r), r));
+  const find = (k, d) => (prior.get(k) || []).filter(x => x.date < d).sort((a, b) => (a.date < b.date ? 1 : -1))[0]?.close;
+  const fill = (list, k) => list.map(r => (Number(r.prev_close) > 0 ? r : { ...r, prev_close: find(k(r), r.date) }));
+  let out = fill(rows, key);
+  const latest = out.reduce((d, r) => (r.date > d ? r.date : d), "");
+  const lack = [...new Set(out.filter(r => r.date === latest && !(Number(r.prev_close) > 0)).map(r => r.ticker))].slice(0, 200);
+  if (lack.length) {
+    const h = await db(`stock_prices_daily?select=ticker,date,close&ticker=in.(${encodeURIComponent(lack.map(t => `"${likeSafe(t)}"`).join(","))})&date=gte.${daysAgo(12)}&date=lt.${latest}&order=date.desc&limit=1000`).catch(() => []);
+    (h || []).forEach(r => note(`${r.ticker}|*`, r));
+    out = fill(out, r => `${r.ticker}|*`);
+  }
+  return out;
+}
+function eodStore(rows, asked = []) {
+  const next = { ...eod.map }, ts = Date.now(), best = new Map();
+  for (const r of rows || []) {
+    const b = best.get(r.ticker);
+    if (Number(r.close) > 0 && (!b || r.date > b.date || (r.date === b.date && isNse(r) && !isNse(b)))) best.set(r.ticker, r);
+  }
+  asked.forEach(t => { next[t] = { ts }; }); // remembers "no data" too
+  best.forEach((r, t) => { const c = Number(r.close), pc = Number(r.prev_close); next[t] = { ts, price: c, pct: pc > 0 ? (c / pc - 1) * 100 : null, date: r.date }; });
+  eod.map = Object.fromEntries(Object.entries(next).sort((a, b) => b[1].ts - a[1].ts).slice(0, 300));
+  local.set(EOD_KEY, eod.map); eod.subs.forEach(f => f());
+}
+function eodNeed(ticker) {
+  if (Date.now() - (eod.map[ticker]?.ts || 0) < EOD_MS) return;
+  eod.want.add(ticker); clearTimeout(eod.timer);
+  eod.timer = setTimeout(async () => {
+    const asked = [...eod.want]; eod.want.clear();
+    const list = asked.map(t => `"${likeSafe(t)}"`).join(",");
+    try { eodStore(await withPrevClose((await db(`bhav_copy?select=ticker,exchange,date,close,prev_close&ticker=in.(${encodeURIComponent(list)})&date=gte.${daysAgo(12)}&order=date.desc`)) || []), asked); } catch { /* prices are optional */ }
+  }, 25);
+}
+// The latest session's biggest moves among heavily traded shares (turnover of ₹100 crore or more).
+let moversOnce = null;
+const eodMovers = () => (moversOnce ||= (async () => {
+  const d = first(await db(`bhav_copy?select=date&date=gte.${daysAgo(12)}&order=date.desc&limit=1`))?.date;
+  if (!d) return [];
+  const all = (await db(`bhav_copy?select=ticker,exchange,date,close,prev_close,volume&date=eq.${d}&close=gte.50&order=volume.desc.nullslast&limit=500`)) || [];
+  let rows = all.filter(r => r.close * r.volume >= 1e9).sort((a, b) => b.close * b.volume - a.close * a.volume).slice(0, 200), older = [];
+  if (rows.some(r => !(Number(r.prev_close) > 0))) {
+    const before = first(await db(`bhav_copy?select=date&date=lt.${d}&date=gte.${daysAgo(12)}&order=date.desc&limit=1`))?.date;
+    if (before) older = (await db(`bhav_copy?select=ticker,exchange,date,close&date=eq.${before}&ticker=in.(${encodeURIComponent(rows.map(r => `"${likeSafe(r.ticker)}"`).join(","))})`)) || [];
+    rows = await withPrevClose(rows, older);
+  }
+  const top = new Map();
+  for (const r of rows) {
+    const p = (r.close / r.prev_close - 1) * 100;
+    // Moves beyond 20% are usually a split or bonus, not news.
+    if (!(r.prev_close > 0) || Math.abs(p) < 1.5 || Math.abs(p) > 20.5 || /BEES$|ETF|LIQUID|^\d/.test(r.ticker) || INDEX_RE.test(r.ticker)) continue;
+    if (!top.has(r.ticker) || isNse(r)) top.set(r.ticker, { k: r.ticker, p, date: d, r });
+  }
+  const list = [...top.values()].sort((a, b) => Math.abs(b.p) - Math.abs(a.p)).slice(0, 4);
+  eodStore(list.map(x => x.r));
+  return list;
+})().catch(() => { moversOnce = null; return []; }));
+
+function uploadFile(userId, file, onProgress) {
+  return Promise.resolve(auth.getToken()).then(token => new Promise((resolve, reject) => {
+    const safe = file.name.normalize("NFKD").replace(/[^\w.-]+/g, "-").slice(-80);
+    const path = `${userId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${safe}`;
+    const x = new XMLHttpRequest();
+    x.open("POST", `${SUPABASE_URL}/storage/v1/object/forum-attachments/${path}`);
+    x.setRequestHeader("apikey", SUPABASE_ANON_KEY);
+    x.setRequestHeader("Authorization", `Bearer ${token || SUPABASE_ANON_KEY}`);
+    if (file.type) x.setRequestHeader("Content-Type", file.type);
+    x.upload.onprogress = e => e.lengthComputable && onProgress(Math.round((e.loaded / e.total) * 100));
+    x.onload = () => (x.status >= 200 && x.status < 300 ? resolve(`${SUPABASE_URL}/storage/v1/object/public/forum-attachments/${path}`) : reject(new Error("Upload failed")));
+    x.onerror = () => reject(new Error("Upload failed"));
+    x.send(file);
   }));
 }
 
-function sortSavedThreads(threads, sort) {
-  const list = [...(threads || [])];
-  if (sort === "top") {
-    list.sort((a, b) => (b.upvotes || 0) - (a.upvotes || 0) || new Date(b.saved_at || b.created_at) - new Date(a.saved_at || a.created_at));
-  } else if (sort === "discussed") {
-    list.sort((a, b) => (b.reply_count || 0) - (a.reply_count || 0) || new Date(b.saved_at || b.created_at) - new Date(a.saved_at || a.created_at));
-  } else {
-    list.sort((a, b) => new Date(b.saved_at || b.created_at) - new Date(a.saved_at || a.created_at));
+// ─── 4. Text helpers ─────────────────────────────────────────────────────────
+const plural = (n, one, many = `${one}s`) => `${n.toLocaleString("en-IN")} ${n === 1 ? one : many}`;
+const inr = n => `₹${Number(n).toLocaleString("en-IN", { maximumFractionDigits: Math.abs(n) < 100 ? 2 : 0 })}`;
+const signed = (n, d = 1) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(n).toFixed(d)}%`;
+const tone = n => (n > 0 ? "fx-up" : n < 0 ? "fx-down" : "");
+const quotePct = q => { const v = Number(q?.pct ?? q?.change_pct ?? NaN); return Number.isFinite(v) ? v : null; };
+const quotePrice = q => { for (const k of ["price", "ltp", "last_price", "close", "cmp", "last"]) { const v = Number(q?.[k]); if (v > 0) return v; } return null; };
+const useQuotes = () => useContext(QuoteContext)?.quotes || null;
+// Live quote when the app has one, otherwise the last close. `date` is set only for closes.
+function usePrice(ticker) {
+  const q = useQuotes()?.[ticker], live = quotePrice(q);
+  const close = useSyncExternalStore(eodSubscribe, () => (ticker ? eod.map[ticker] : undefined));
+  useEffect(() => { if (ticker && !live) eodNeed(ticker); }, [ticker, live]);
+  if (live) return { price: live, pct: quotePct(q), date: null };
+  if (close?.price) return close;
+  return { price: null, pct: quotePct(q), date: null };
+}
+const dayWord = d => (!d || d === daysAgo(0) ? "today" : `on ${new Date(`${d}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}`);
+const priceWord = d => (d ? "Last close" : "Now");
+
+function timeAgo(d) {
+  const m = Math.floor((Date.now() - new Date(d).getTime()) / 60000);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m}m ago`;
+  if (m < 1440) return `${Math.floor(m / 60)}h ago`;
+  if (m < 43200) return `${Math.floor(m / 1440)}d ago`;
+  return new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+}
+const plain = md => String(md || "").replace(/```[\s\S]*?(```|$)/g, " ").replace(/^\s*\|?[\s:|-]+\|[\s:|-]*$/gm, " ").replace(/\|/g, " ").replace(/^#+\s+/gm, "").replace(/^>\s?/gm, "").replace(/^\s*([-*]|\d+\.)\s+/gm, "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/[*`]+/g, "").replace(/\s+/g, " ").trim();
+
+function titleFrom(text) {
+  const line = text.trim().split("\n")[0].trim();
+  if (line.length <= 120) return line;
+  const sentence = line.match(/^.{20,120}?[.?!](?=\s)/)?.[0];
+  return sentence || `${line.slice(0, 116).replace(/\s+\S*$/, "")}…`;
+}
+// Quick posts use their first line as the title, so don't print it twice.
+function bodyAfterTitle(t) {
+  const b = String(t.body ?? t.excerpt ?? "").trim(), h = String(t.title || "").trim();
+  return h && b.startsWith(h) ? b.slice(h.length).trim() : b;
+}
+
+const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+const slug = s => `s-${s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "")}`;
+const inline = raw => esc(raw)
+  .replace(/`([^`]+)`/g, "<code>$1</code>")
+  .replace(/\*\*\*(.+?)\*\*\*/g, "<strong><em>$1</em></strong>")
+  .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+  .replace(/(^|[^*])\*(?!\s)([^*]+?)\*(?!\*)/g, "$1<em>$2</em>")
+  .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer nofollow">$1</a>');
+
+function markdown(md) {
+  const L = String(md || "").replace(/\r/g, "").split("\n"), out = [];
+  let para = [], i = 0;
+  const flush = () => { if (para.length) out.push(`<p>${para.map(inline).join("<br/>")}</p>`); para = []; };
+  const LI = /^\s*([-*•]|\d+[.)])\s+(.+)$/, cells = r => r.trim().replace(/^\||\|$/g, "").split("|").map(c => c.trim());
+  while (i < L.length) {
+    const s = L[i]; let m;
+    if (/^```/.test(s)) { flush(); const b = []; i++; while (i < L.length && !/^```/.test(L[i])) b.push(L[i++]); i++; out.push(`<pre><code>${esc(b.join("\n"))}</code></pre>`); }
+    else if ((m = s.match(/^(#{1,3})\s+(.+)$/))) { flush(); out.push(`<h${m[1].length} id="${slug(m[2])}">${inline(m[2])}</h${m[1].length}>`); i++; }
+    else if (/^\s*\|.*\|\s*$/.test(s) && /^\s*\|?[\s:|-]+\|[\s:|-]*$/.test(L[i + 1] || "")) {
+      flush(); const h = cells(s), rows = []; i += 2;
+      while (i < L.length && /^\s*\|/.test(L[i])) rows.push(cells(L[i++]));
+      out.push(`<table><thead><tr>${h.map(c => `<th>${inline(c)}</th>`).join("")}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${inline(c)}</td>`).join("")}</tr>`).join("")}</tbody></table>`);
+    }
+    else if (/^---+\s*$/.test(s)) { flush(); out.push("<hr/>"); i++; }
+    else if (/^>\s?/.test(s)) { flush(); const b = []; while (i < L.length && /^>\s?/.test(L[i])) b.push(L[i++].replace(/^>\s?/, "")); out.push(`<blockquote>${b.map(inline).join("<br/>")}</blockquote>`); }
+    else if ((m = s.match(LI))) { flush(); const tag = /\d/.test(m[1]) ? "ol" : "ul", it = []; while (i < L.length && (m = L[i].match(LI))) { it.push(m[2]); i++; } out.push(`<${tag}>${it.map(t => `<li>${inline(t)}</li>`).join("")}</${tag}>`); }
+    else { if (s.trim()) para.push(s); else flush(); i++; }
   }
-  return list;
+  flush();
+  return out.join("");
 }
+const Markdown = memo(function Markdown({ text, article }) {
+  const html = useMemo(() => markdown(text), [text]);
+  return <div className={`fx-md${article ? " art" : ""}`} dangerouslySetInnerHTML={{ __html: html }} />;
+});
+const headingsOf = md => [...String(md || "").replace(/```[\s\S]*?```/g, "").matchAll(/^#{1,2}\s+(.+)$/gm)].map(m => ({ id: slug(m[1]), text: m[1].replace(/[*`]/g, "") }));
 
-async function uploadToStorage(bucket, path, file, token, onProgress) {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open("POST", `${SUPABASE_URL}/storage/v1/object/${bucket}/${path}`);
-    xhr.setRequestHeader("apikey", SUPABASE_ANON_KEY);
-    xhr.setRequestHeader("Authorization", `Bearer ${token || SUPABASE_ANON_KEY}`);
-    xhr.setRequestHeader("x-upsert", "true");
-    if (onProgress) xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100)); };
-    xhr.onload = () => { if (xhr.status >= 200 && xhr.status < 300) resolve(`${SUPABASE_URL}/storage/v1/object/public/${bucket}/${path}`); else reject(new Error(`Upload failed: ${xhr.statusText}`)); };
-    xhr.onerror = () => reject(new Error("Network error during upload"));
-    xhr.send(file);
-  });
-}
-
-// ─── Base UI ──────────────────────────────────────────────────────────────────
-function Avatar({ name, size = 32, T, url }) {
-  const initials = (name || "?").split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase();
-  const palette = ["#2563eb", "#059669", "#7c3aed", "#db2777", "#d97706", "#0891b2", "#dc2626", "#0d9488"];
-  const color = palette[(name || "").charCodeAt(0) % palette.length];
-  if (url) return <img src={url} alt={name} style={{ width: size, height: size, borderRadius: "50%", objectFit: "cover", flexShrink: 0, border: `1px solid ${T ? withAlpha(T.text, 0.08) : "transparent"}` }} />;
-  return (
-    <div style={{ width: size, height: size, borderRadius: "50%", background: `linear-gradient(135deg, ${color}, ${color}cc)`, display: "flex", alignItems: "center", justifyContent: "center", color: "#fff", fontSize: size * 0.36, fontWeight: 700, letterSpacing: "-0.02em", flexShrink: 0, userSelect: "none", boxShadow: `0 0 0 1.5px ${withAlpha(color, 0.35)}` }}>
-      {initials}
-    </div>
-  );
-}
-
-// ─── Icons ───────────────────────────────────────────────────────────────────
-// Hand-drawn 16x16 stroke icons — no icon-library dependency. Replaces the
-// emoji glyphs (📌 🎯 ⏳ 💬 👁 🔖) with a flat, monochrome set that reads as
-// "terminal" rather than "forum" and inherits currentColor / T tokens cleanly.
-const ICON_PATHS = {
-  trendUp:   <><polyline points="2,12 6.5,7 9.5,10 14,4" /><polyline points="9.5,4 14,4 14,8.5" /></>,
-  trendDown: <><polyline points="2,4 6.5,9 9.5,6 14,12" /><polyline points="9.5,12 14,12 14,7.5" /></>,
-  dash:      <line x1="3" y1="8" x2="13" y2="8" />,
-  pulse:     <polyline points="1,8 5,8 7,3 9,13 11,8 15,8" />,
-  globe:     <><circle cx="8" cy="8" r="6.3" /><line x1="1.7" y1="8" x2="14.3" y2="8" /><path d="M8,1.7 C10.2,4 10.2,12 8,14.3 C5.8,12 5.8,4 8,1.7 Z" /></>,
-  alert:     <><path d="M8,1.8 L14.7,13.4 L1.3,13.4 Z" /><line x1="8" y1="6.2" x2="8" y2="9.4" /><circle cx="8" cy="11.4" r="0.55" fill="currentColor" stroke="none" /></>,
-  target:    <><circle cx="8" cy="8" r="6.2" /><circle cx="8" cy="8" r="3.1" /><circle cx="8" cy="8" r="0.6" fill="currentColor" stroke="none" /></>,
-  clock:     <><circle cx="8" cy="8" r="6.2" /><polyline points="8,4.4 8,8 11,9.6" /></>,
-  message:   <path d="M2,3 H14 V11 H6.5 L3.2,13.6 V11 H2 Z" />,
-  eye:       <><path d="M1.3,8 C3,4.6 5.3,3 8,3 C10.7,3 13,4.6 14.7,8 C13,11.4 10.7,13 8,13 C5.3,13 3,11.4 1.3,8 Z" /><circle cx="8" cy="8" r="2.1" /></>,
-  bookmark:  <path d="M4,2 H12 V14 L8,11.2 L4,14 Z" />,
-  pin:       <><path d="M9.5,2 L14,6.5 L11,9.5 L11,13.6 L9.6,12.2 L6.2,15.6 L5.2,14.6 L8.6,11.2 L7.2,9.8 L3.2,9.8 L6.5,6.5 Z" /></>,
-  chevronRight: <polyline points="6,3 11,8 6,13" />,
-  chevronDown:  <polyline points="3,6 8,11 13,6" />,
-  search:    <><circle cx="7" cy="7" r="4.6" /><line x1="10.3" y1="10.3" x2="14.2" y2="14.2" /></>,
-  flame:     <path d="M8,1.3 C6.5,4 4.5,5 4.5,8 C4.5,10.5 6,12.6 8,12.6 C10,12.6 11.5,10.9 11.5,8.9 C11.5,7.6 10.9,7 10.4,6.4 C10.4,7.6 9.7,8.2 9.1,8.2 C9.6,6.9 9.2,5.4 8,4.1 C8.2,5.3 7.7,6 7.1,6.6 C6.4,7.3 6,7.9 6,8.9 C6,9.9 6.7,10.7 7.6,10.9 C6.9,10.3 6.7,9.6 6.9,8.9 C7.1,9.3 7.5,9.6 8,9.6 C8.7,9.6 9.2,9.1 9.2,8.4 C9.2,7.4 8,6.8 8,1.3 Z" />,
-  bolt:      <polyline points="9,1.3 3.3,9 7.3,9 6.3,14.7 12.7,6.5 8.5,6.5" />,
-  folder:    <path d="M1.7,3.7 H6 L7.5,5.5 H14.3 V12.3 H1.7 Z" />,
-  image:     <><rect x="1.7" y="2.7" width="12.6" height="10.6" rx="1.6" /><circle cx="5.4" cy="6.3" r="1.15" /><path d="M2.3,11.8 L6.2,7.9 L8.6,10.3 L10.6,8.3 L13.7,11.4" /></>,
-  video:     <><rect x="1.7" y="3.7" width="8.6" height="8.6" rx="1.4" /><path d="M10.3,6.4 L14.3,4.3 V11.7 L10.3,9.6 Z" /></>,
-  doc:       <><path d="M4,1.7 H9.6 L12.3,4.4 V14.3 H4 Z" /><path d="M9.6,1.7 V4.4 H12.3" /><line x1="6" y1="8" x2="10.3" y2="8" /><line x1="6" y1="10.6" x2="10.3" y2="10.6" /></>,
-  close:     <><line x1="4" y1="4" x2="12" y2="12" /><line x1="12" y1="4" x2="4" y2="12" /></>,
-  check:     <polyline points="3.3,8.5 6.3,11.5 12.7,4.5" />,
-  edit:      <><path d="M10.4,2.3 L13.7,5.6 L5.5,13.8 L1.9,14.1 L2.2,10.5 Z" /><line x1="9" y1="3.7" x2="12.3" y2="7" /></>,
-  trash:     <><path d="M3,4.6 H13 M6.3,4.6 V2.9 H9.7 V4.6 M4.3,4.6 L4.9,13.1 H11.1 L11.7,4.6" /><line x1="8" y1="7" x2="8" y2="11" /></>,
-  send:      <path d="M1.6,8 L14.4,1.7 L10.5,14.3 L7.7,9.1 Z M14.4,1.7 L7.7,9.1" />,
-  bulb:      <><path d="M5.2,10.6 C4.1,9.7 3.4,8.4 3.4,6.9 C3.4,4.3 5.5,2.2 8,2.2 C10.5,2.2 12.6,4.3 12.6,6.9 C12.6,8.4 11.9,9.7 10.8,10.6 V12.4 H5.2 Z" /><line x1="5.6" y1="14" x2="10.4" y2="14" /></>,
-  rocket:    <><path d="M8,1.7 C10.3,3 11.6,5.6 11.3,9.1 L8,11.3 L4.7,9.1 C4.4,5.6 5.7,3 8,1.7 Z" /><circle cx="8" cy="6.6" r="1.3" /><path d="M4.7,9.1 L2.9,10.4 L3.6,7.4 M11.3,9.1 L13.1,10.4 L12.4,7.4" /><path d="M6.2,11.6 L6.2,14 L8,12.7 L9.8,14 L9.8,11.6" /></>,
-  inbox:     <><path d="M1.7,9 H5.3 L6.4,10.8 H9.6 L10.7,9 H14.3" /><path d="M1.7,9 L3.2,2.6 H12.8 L14.3,9 V13 H1.7 Z" /></>,
-  reply:     <path d="M6.5,3.5 L2.3,7.7 L6.5,11.9 M2.3,7.7 H9.6 C12.1,7.7 13.7,9.6 13.7,12.1" />,
-  plus:      <><line x1="8" y1="2.8" x2="8" y2="13.2" /><line x1="2.8" y1="8" x2="13.2" y2="8" /></>,
-  paperclip: <path d="M11.3,4.6 L5.6,10.3 C4.6,11.3 4.6,12.9 5.6,13.9 C6.6,14.9 8.2,14.9 9.2,13.9 L14,9.1 C15.5,7.6 15.5,5.1 14,3.6 C12.5,2.1 10,2.1 8.5,3.6 L3.1,9 C1,11.1 1,14.4 3.1,16.4" />,
-  more:      <><circle cx="4" cy="8" r="1.1" fill="currentColor" stroke="none" /><circle cx="8" cy="8" r="1.1" fill="currentColor" stroke="none" /><circle cx="12" cy="8" r="1.1" fill="currentColor" stroke="none" /></>,
-  filter:    <path d="M2,3 H14 L9.6,8.3 V13 L6.4,11.4 V8.3 Z" />,
+// ─── 5. Small UI parts ───────────────────────────────────────────────────────
+const THUMB = "M5 7 7.6 2c1.1 0 1.7.8 1.7 1.7V6h3.2c.9 0 1.5.8 1.3 1.7l-.9 4.4c-.1.7-.7 1.1-1.3 1.1H5M5 7v6.2M5 7H2.3v6.2H5";
+const PATHS = {
+  up: "M2 12l4.5-5 3 3L14 4M9.5 4H14v4.5", down: "M2 4l4.5 5 3-3L14 12M9.5 12H14V7.5", flat: "M3 8h10",
+  agree: THUMB, disagree: THUMB, message: "M2 3h12v8H7l-3.6 2.8V11H2z", bookmark: "M4 2h8v12l-4-3-4 3z",
+  share: "M8 10V1.8M5 4.4 8 1.6l3 2.8M3.5 7.5v6.7h9V7.5", search: "M7 2.4a4.6 4.6 0 1 0 0 9.2 4.6 4.6 0 0 0 0-9.2M10.4 10.4 14 14",
+  close: "M4 4l8 8M12 4l-8 8", edit: "M10.4 2.3l3.3 3.3-8.2 8.2-3.6.3.3-3.6zM9 3.7 12.3 7", trash: "M3 4.6h10M6.3 4.6V2.9h3.4v1.7M4.3 4.6l.6 8.5h6.2l.6-8.5",
+  clip: "M13.5 7.3 8 12.8a3.2 3.2 0 0 1-4.6-4.6l5.8-5.7a2.1 2.1 0 0 1 3 3l-5.6 5.6a1 1 0 0 1-1.5-1.5l5-5", back: "M10 3 5 8l5 5",
+  alert: "M8 1.8 14.7 13.4H1.3zM8 6.2v3.2M8 11.3v.2", check: "M3.3 8.5l3 3 6.4-7", doc: "M4 1.7h5.6l2.7 2.7v9.9H4zM6 8h4.3M6 10.6h4.3", pin: "M8 9.5V15M4.5 9.5h7L10 7V3h1V1.5H5V3h1v4z",
 };
-function Icon({ name, size = 13, color = "currentColor", strokeWidth = 1.7, filled = false }) {
-  const body = ICON_PATHS[name];
-  if (!body) return null;
+const Icon = ({ name, size = 15, fill }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill={fill ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0, transform: name === "disagree" ? "rotate(180deg)" : undefined }}>
+    <path d={PATHS[name]} />
+  </svg>
+);
+const AV = ["#3b5b92", "#2f7267", "#6b4f94", "#8a4a62", "#84612c", "#3a6f86", "#7a4a3a", "#4f6b3c"];
+function Avatar({ name, size = 24 }) {
+  const n = (name || "?").trim(); let h = 0;
+  for (let i = 0; i < n.length; i++) h = (h * 31 + n.charCodeAt(i)) >>> 0;
+  return <span className="fx-av" aria-hidden="true" style={{ width: size, height: size, fontSize: size * 0.38, background: AV[h % AV.length] }}>{n.split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase()}</span>;
+}
+const STANCE_UI = { Bullish: ["up", "fx-up"], Bearish: ["down", "fx-down"], Risk: ["alert", "fx-risk"], Neutral: ["flat", "fx-soft"] };
+function Stance({ type }) {
+  if (!type) return null;
+  const [icon, cls] = STANCE_UI[type] || [null, "fx-soft"];
+  return <span className={`fx-stance ${cls}`}>{icon && <Icon name={icon} size={13} />}{type}</span>;
+}
+// Only these leaves subscribe to live quotes, so price ticks never re-render the feed.
+function DayMove({ ticker }) {
+  const { pct: p, date } = usePrice(ticker);
+  return p == null ? null : <span className={`fx-num ${tone(p)}`} title={`Move ${dayWord(date)}`}>{signed(p, 2)}</span>;
+}
+function PriceFacts({ t }) {
+  const { price: now } = usePrice(t.ticker), entry = Number(t.price_at_post) || null, target = Number(t.target_price) || null;
+  const ret = now && entry ? (now / entry - 1) * 100 : null, left = now && target ? (target / now - 1) * 100 : null;
+  if (!target && ret == null && !t.time_horizon && !t.expected_cagr) return null;
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill={filled ? color : "none"} stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, display: "block" }}>
-      {body}
-    </svg>
+    <div className="fx-facts">
+      {ret != null && <span>Since posted<b className={`fx-num ${tone(ret)}`}>{signed(ret)}</b></span>}
+      {target && <span>Target<b className="fx-num">{inr(target)}</b></span>}
+      {left != null && <span>From here<b className="fx-num">{signed(left)}</b></span>}
+      {t.expected_cagr ? <span>Expected CAGR<b className="fx-num">{t.expected_cagr}%</b></span> : null}
+      {t.time_horizon && <span>Horizon<b>{t.time_horizon}</b></span>}
+    </div>
   );
 }
+const Seg = ({ value, options, onChange, label }) => (
+  <div className="fx-seg" role="group" aria-label={label}>
+    {options.map(o => { const [v, text, cls, icon] = Array.isArray(o) ? o : [o, o]; return (
+      <button key={v} type="button" className={cls} aria-pressed={value === v} onClick={() => onChange(v)}>{icon && <Icon name={icon} size={12} />}{text}</button>
+    ); })}
+  </div>
+);
+const STANCE_OPTS = [["Bullish", "Bullish", "b", "up"], ["Bearish", "Bearish", "r", "down"], ["Neutral", "Neutral"]];
+const ErrorLine = ({ children }) => (children ? <div className="fx-err" role="alert"><Icon name="alert" size={14} />{children}</div> : null);
 
-function TickerBadge({ ticker, size = "sm", onTickerClick, T }) {
-  const { quotes } = useContext(QuoteContext);
-  const quote = quotes?.[ticker];
-  const pct = quote?.pct ?? quote?.change_pct ?? null;
-  const isPos = pct != null && pct >= 0;
-  const isLg = size === "lg";
-  return (
-    <span
-      onClick={onTickerClick && ticker ? (e) => { e.stopPropagation(); onTickerClick(ticker); } : undefined}
-      style={{
-        display: "inline-flex", alignItems: "center", gap: isLg ? 9 : 7,
-        background: T.surface, border: `1px solid ${T.borderStrong}`,
-        borderRadius: R.sm, padding: isLg ? "5px 12px" : "3px 9px",
-        cursor: onTickerClick ? "pointer" : "default", flexShrink: 0,
-        transition: `transform ${MOTION.fast}, opacity ${MOTION.fast}`,
-      }}
-      onMouseEnter={e => onTickerClick && Object.assign(e.currentTarget.style, { transform: "translateY(-1px)", opacity: 0.88 })}
-      onMouseLeave={e => onTickerClick && Object.assign(e.currentTarget.style, { transform: "translateY(0)", opacity: 1 })}
-    >
-      <span style={{ fontSize: isLg ? 13 : 12, fontWeight: 700, color: T.text, fontFamily: MONO, letterSpacing: "0.02em" }}>{ticker}</span>
-      {pct != null && (
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 2, fontSize: isLg ? 12 : 10.5, color: isPos ? T.green : T.red, fontWeight: 600, fontFamily: "'IBM Plex Mono', monospace" }}>
-          {isPos ? "▲" : "▼"}{Math.abs(pct).toFixed(2)}%
-        </span>
-      )}
-    </span>
-  );
+function useEscape(fn) {
+  const r = useRef(fn); r.current = fn;
+  useEffect(() => { const h = e => e.key === "Escape" && r.current(); window.addEventListener("keydown", h); return () => window.removeEventListener("keydown", h); }, []);
 }
+const autoGrow = el => { if (el) { el.style.height = "auto"; el.style.height = `${el.scrollHeight}px`; } };
+const scrollToId = id => document.getElementById(id)?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth", block: "start" });
 
-function LevelBadge({ level, T }) {
-  const meta = LEVEL_META[level] || LEVEL_META.Beginner;
-  return (
-    <span style={{ fontSize: 11, fontWeight: 600, color: meta.color, background: withAlpha(meta.color, 0.1), padding: "2px 9px", borderRadius: R.pill }}>
-      {level || "Beginner"}
-    </span>
-  );
-}
+const ForumCtx = createContext(null); // { me, login, toast, openStock, open, write }
+const useForum = () => useContext(ForumCtx);
 
-// Sentence-case pill tinted by the thesis colour. The icon keeps it readable
-// without colour (colour-blind friendly, grayscale-safe).
-function ThesisTypeBadge({ type, T, compact = false }) {
-  const meta = TAG_META[type];
-  // Live theme tokens for the directional types; the deep palette is lifted in dark mode so chips stay legible.
-  const dark = isDarkT(T);
-  const color = type === "Bullish" ? T.green : type === "Bearish" ? T.red : type === "Risk" ? (T.amber || meta?.color)
-    : dark ? ({ Technical: "#7aa2d6", Macro: "#a593e0", Neutral: T.subtext }[type] || T.accent) : (meta ? meta.color : T.accent);
-  const iconName = THESIS_ICON[type];
-  return (
-    <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: compact ? 11.5 : 12, fontWeight: 600, color, padding: compact ? "3px 9px" : "4px 11px", borderRadius: R.pill, background: withAlpha(color, 0.09), letterSpacing: "0.005em" }}>
-      {iconName && <Icon name={iconName} size={11} color={color} strokeWidth={2.2} />}
-      {type}
-    </span>
-  );
-}
+// ─── 6. Editor + uploads ─────────────────────────────────────────────────────
+const doneMedia = files => files.filter(f => f.url).map(({ type, url, name }) => ({ type, url, name }));
+const uploading = files => files.some(f => !f.url && !f.error);
 
-function SentimentBar({ bullish = 0, bearish = 0, T }) {
-  const total = bullish + bearish;
-  if (total === 0) return null;
-  const bullPct = Math.round((bullish / total) * 100);
-  const bearPct = 100 - bullPct;
+function Editor({ value, onChange, files, setFiles, placeholder, rows = 4, people = [], autoFocus, onSubmit, inputRef }) {
+  const { me } = useForum();
+  const own = useRef(null), ref = inputRef || own, pick = useRef(null);
+  const [preview, setPreview] = useState(false), [drag, setDrag] = useState(false), [at, setAt] = useState(null), [ai, setAi] = useState(0);
+
+  const add = list => {
+    const next = [...list].slice(0, Math.max(0, 8 - files.length)).map(f => ({
+      id: Math.random().toString(36).slice(2), name: f.name || "image.png", file: f, pct: 0,
+      type: f.type.startsWith("image/") ? "image" : f.type.startsWith("video/") ? "video" : "document",
+      error: f.size > MAX_FILE_MB * 1048576 ? `Larger than ${MAX_FILE_MB} MB` : null,
+    }));
+    if (!next.length) return;
+    setFiles(q => [...q, ...next]);
+    const patch = (id, p) => setFiles(q => q.map(x => (x.id === id ? { ...x, ...p } : x)));
+    next.filter(f => !f.error).forEach(f => uploadFile(me.id, f.file, pct => patch(f.id, { pct })).then(url => patch(f.id, { url })).catch(() => patch(f.id, { error: "Upload failed. Remove it and try again." })));
+  };
+  const wrap = (a, b = a, line) => {
+    const el = ref.current; if (!el) return;
+    const s = el.selectionStart, e = el.selectionEnd, sel = value.slice(s, e) || "text", nl = line && s > 0 && value[s - 1] !== "\n" ? "\n" : "";
+    onChange(value.slice(0, s) + nl + a + sel + b + value.slice(e));
+    requestAnimationFrame(() => { el.focus(); const p = s + nl.length + a.length; el.setSelectionRange(p, p + sel.length); });
+  };
+  const change = e => {
+    onChange(e.target.value);
+    const m = people.length && e.target.value.slice(0, e.target.selectionStart).match(/(?:^|\s)@([\w.]*)$/);
+    setAt(m ? { q: m[1], pos: e.target.selectionStart - m[1].length - 1 } : null); setAi(0);
+  };
+  const hits = at ? people.filter(n => n.toLowerCase().includes(at.q.toLowerCase())).slice(0, 6) : [];
+  const mention = n => {
+    const el = ref.current, before = value.slice(0, at.pos) + `@${n} `;
+    onChange(before + value.slice(el.selectionStart)); setAt(null);
+    requestAnimationFrame(() => { el.focus(); el.setSelectionRange(before.length, before.length); });
+  };
+  const key = e => {
+    if (hits.length) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); setAi(i => (i + (e.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length); return; }
+      if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); mention(hits[ai]); return; }
+      if (e.key === "Escape") { e.stopPropagation(); setAt(null); return; }
+    }
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); onSubmit?.(); }
+  };
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-      <span style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 11, fontWeight: 700, color: T.green, fontFamily: "'IBM Plex Mono', monospace" }}><Icon name="trendUp" size={10} color={T.green} strokeWidth={2.2} />{bullPct}%</span>
-      <div style={{ flex: 1, height: 5, borderRadius: 4, overflow: "hidden", background: withAlpha(T.red, 0.18), minWidth: 60 }}>
-        <div style={{ width: `${bullPct}%`, height: "100%", background: `linear-gradient(90deg, ${withAlpha(T.green,0.75)}, ${T.green})`, borderRadius: 4, transition: `width ${MOTION.slow}` }} />
+    <div>
+      <div className={`fx-ed${drag ? " drag" : ""}`}
+        onDragOver={e => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
+        onDrop={e => { e.preventDefault(); setDrag(false); add(e.dataTransfer.files); }}
+        onPaste={e => { const f = [...(e.clipboardData?.files || [])]; if (f.length) { e.preventDefault(); add(f); } }}>
+        {preview
+          ? <div style={{ padding: "14px 16px", minHeight: rows * 24 + 22 }}>{value.trim() ? <Markdown text={value} /> : <span className="fx-muted">Nothing to preview yet.</span>}</div>
+          : <textarea ref={ref} rows={rows} value={value} onChange={change} onKeyDown={key} onBlur={() => setAt(null)} placeholder={placeholder} aria-label={placeholder} autoFocus={autoFocus} />}
+        {hits.length > 0 && (
+          <div className="fx-pop" style={{ left: 12, bottom: 44 }}>
+            {hits.map((n, i) => <button key={n} type="button" className={i === ai ? "on" : ""} onMouseDown={e => { e.preventDefault(); mention(n); }}><Avatar name={n} size={22} />{n}</button>)}
+          </div>
+        )}
+        <div className="fx-ed-bar">
+          {!preview && <>
+            <button type="button" aria-label="Bold" onClick={() => wrap("**")}><b>B</b></button>
+            <button type="button" aria-label="Italic" onClick={() => wrap("*")}><i>I</i></button>
+            <button type="button" aria-label="Heading" onClick={() => wrap("## ", "", true)}>H</button>
+            <button type="button" aria-label="List" onClick={() => wrap("- ", "", true)}>•&nbsp;–</button>
+            <button type="button" aria-label="Attach files" title="Attach, drag in or paste" onClick={() => pick.current.click()}><Icon name="clip" /></button>
+          </>}
+          <button type="button" className="fx-sp" onClick={() => setPreview(p => !p)}>{preview ? "Keep writing" : "Preview"}</button>
+        </div>
+        <input ref={pick} type="file" multiple hidden accept="image/*,video/mp4,video/webm,.pdf,.csv,.xlsx,.docx" onChange={e => { add(e.target.files); e.target.value = ""; }} />
       </div>
-      <span style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 11, fontWeight: 700, color: T.red, fontFamily: "'IBM Plex Mono', monospace" }}>{bearPct}%<Icon name="trendDown" size={10} color={T.red} strokeWidth={2.2} /></span>
+      {files.length > 0 && (
+        <div className="fx-files">
+          {files.map(f => (
+            <div key={f.id || f.url} className="fx-file">
+              {f.type === "image" && f.url ? <img src={f.url} alt="" /> : <Icon name={f.error ? "alert" : "doc"} />}
+              <b>{f.name || "Attachment"}</b>
+              <span className={f.error ? "fx-down" : "fx-muted"}>{f.error || (f.url ? "" : `${f.pct}%`)}</span>
+              <button type="button" aria-label={`Remove ${f.name || "attachment"}`} onClick={() => setFiles(q => q.filter(x => x !== f))}><Icon name="close" size={13} /></button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
 
-function VoteButton({ upvotes, downvotes, userVote, onVote, onLoginRequired, T, compact = false }) {
-  const h = compact ? 28 : 34;
-  const seg = (active, fill, color) => ({
-    display: "flex", alignItems: "center", justifyContent: "center", gap: 5,
-    height: h, minWidth: h, padding: compact ? "0 9px" : "0 13px", border: "none",
-    background: active ? fill : "transparent", color: active ? color : T.subtext,
-    cursor: "pointer", fontSize: compact ? 12 : 13, fontWeight: 600,
-    transition: `background ${MOTION.fast}, color ${MOTION.fast}`,
+function Media({ items }) {
+  const [big, setBig] = useState(null);
+  useEscape(() => setBig(null));
+  const ok = (items || []).filter(m => /^https:\/\//.test(m?.url || ""));
+  if (!ok.length) return null;
+  const vis = ok.filter(m => m.type === "image" || m.type === "video"), docs = ok.filter(m => !vis.includes(m));
+  return (
+    <>
+      {vis.length > 0 && <div className="fx-media">{vis.map((m, i) => m.type === "video"
+        ? <video key={i} src={m.url} controls preload="metadata" />
+        : <button key={i} type="button" aria-label={`Enlarge ${m.name || "image"}`} onClick={() => setBig(m.url)}><img src={m.url} alt={m.name || ""} loading="lazy" decoding="async" /></button>)}</div>}
+      {docs.length > 0 && <div className="fx-docs">{docs.map((m, i) => <a key={i} href={m.url} target="_blank" rel="noopener noreferrer"><Icon name="doc" size={14} />{m.name || "Document"}</a>)}</div>}
+      {big && <div className="fx-light" onClick={() => setBig(null)}><img src={big} alt="" /></div>}
+    </>
+  );
+}
+
+// ─── 7. Composers ────────────────────────────────────────────────────────────
+function TickerInput({ value, onChange, className = "fx-in", id, style }) {
+  const [hits, setHits] = useState([]), [open, setOpen] = useState(false), [ai, setAi] = useState(0);
+  const timer = useRef(), seq = useRef(0);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const change = v => {
+    v = v.toUpperCase().replace(/^\$/, ""); onChange(v); clearTimeout(timer.current);
+    const n = ++seq.current, s = likeSafe(v);
+    if (!s) { setHits([]); return; }
+    timer.current = setTimeout(async () => {
+      const q = x => encodeURIComponent(`"${x}"`);
+      const r = await db(`bhav_copy?or=(ticker.ilike.${q(`${s}*`)},name.ilike.${q(`*${s}*`)})&select=ticker,name&order=ticker.asc&limit=24`).catch(() => []);
+      if (n !== seq.current) return;
+      const uniq = [...new Map((r || []).map(x => [x.ticker, x])).values()].sort((a, b) => b.ticker.startsWith(s) - a.ticker.startsWith(s) || a.ticker.length - b.ticker.length).slice(0, 7);
+      setHits(uniq); setOpen(true); setAi(0);
+    }, 160);
+  };
+  const choose = h => { seq.current++; onChange(h.ticker); setHits([]); setOpen(false); };
+  const show = open && hits.length > 0;
+  return (
+    <div style={{ position: "relative", ...style }}>
+      <input id={id} className={`${className} fx-num`} value={value} placeholder="Stock" aria-label="Stock" autoComplete="off" role="combobox" aria-expanded={show} aria-autocomplete="list"
+        onChange={e => change(e.target.value)} onFocus={() => setOpen(true)} onBlur={() => setOpen(false)}
+        onKeyDown={e => {
+          if (!show) return;
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); setAi(i => (i + (e.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length); }
+          else if (e.key === "Enter" || e.key === "Tab") { if (e.key === "Enter") e.preventDefault(); choose(hits[ai]); }
+          else if (e.key === "Escape") { e.stopPropagation(); setOpen(false); }
+        }} />
+      {show && (
+        <div className="fx-pop" role="listbox" style={{ top: "calc(100% + 4px)", left: 0, width: 300 }}>
+          {hits.map((h, i) => <button key={h.ticker} type="button" role="option" aria-selected={i === ai} className={i === ai ? "on" : ""} onMouseDown={e => { e.preventDefault(); choose(h); }}><b className="fx-num">{h.ticker}</b><span>{h.name}</span></button>)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const createThread = (me, fields) => write("forum_threads", "POST", { author_id: me.id, author_display_name: me.name, tags: [], media_urls: [], ...fields }, "return=representation").then(first).then(t => ({ ...t, my_vote: 0, is_saved: false, full: true }));
+
+const DRAFT_QUICK = "te_forum_draft_quick";
+function QuickComposer({ seed, onPosted, onExpand }) {
+  const { me, login } = useForum();
+  const d = useRef(null); if (!d.current) d.current = local.get(DRAFT_QUICK) || {};
+  const [text, setText] = useState(d.current.text || ""), [ticker, setTicker] = useState(d.current.ticker || ""), [stance, setStance] = useState(d.current.stance || null);
+  const [question, setQuestion] = useState(d.current.question || null), [owns, setOwns] = useState(false);
+  const [open, setOpen] = useState(!!d.current.text), [busy, setBusy] = useState(false), [err, setErr] = useState("");
+  const ta = useRef(null);
+
+  useEffect(() => { // a prompt or a debate button was pressed
+    if (!seed) return;
+    setTicker(seed.ticker || ""); setStance(seed.stance || null); setQuestion(seed.question || null); setOpen(true); setErr("");
+    ta.current?.focus({ preventScroll: true }); ta.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [seed]);
+  useEffect(() => { const h = setTimeout(() => (text.trim() ? local.set(DRAFT_QUICK, { text, ticker, stance, question }) : local.del(DRAFT_QUICK)), 400); return () => clearTimeout(h); }, [text, ticker, stance, question]);
+  useLayoutEffect(() => autoGrow(ta.current), [text, open]);
+
+  if (!me) return <button type="button" className="fx-quick" onClick={login} style={{ display: "block", width: "100%", padding: "18px 18px", fontSize: 16 }}><span className="fx-muted">Log in to share your view on a stock</span></button>;
+
+  const change = v => {
+    setText(v);
+    const m = !ticker && v.match(/\$([A-Za-z][A-Za-z0-9&-]{1,14})(?=[\s.,!?])/);
+    if (m) setTicker(m[1].toUpperCase());
+  };
+  const short = text.trim().length < 10;
+  const post = async () => {
+    if (busy) return;
+    if (short) { setErr("Write a little more, at least 10 characters."); return; }
+    if (!stance) { setErr("Choose bullish, bearish or neutral first."); return; }
+    setBusy(true); setErr("");
+    try {
+      const t = await createThread(me, { ticker: ticker.trim() || null, title: question || titleFrom(text), body: text.trim(), thesis_type: stance, tags: owns ? [OWNS_TAG] : [] });
+      setText(""); setTicker(""); setStance(null); setQuestion(null); setOwns(false); setOpen(false); local.del(DRAFT_QUICK);
+      onPosted(t);
+    } catch (e) { setErr(e.message); } finally { setBusy(false); }
+  };
+  const ph = seed?.placeholder && seed.ticker === ticker ? seed.placeholder : question ? "Your answer" : "What's your view, and why?";
+  return (
+    <div className="fx-quick" id="fx-quick">
+      {question && <div className="fx-quick-q"><span>{question}</span><button type="button" aria-label="Remove question" onClick={() => setQuestion(null)}><Icon name="close" size={12} /></button></div>}
+      <div className="fx-quick-in">
+        <Avatar name={me.name} size={34} />
+        <textarea ref={ta} rows={open ? 3 : 1} value={text} placeholder={ph} aria-label="Your view" onFocus={() => setOpen(true)} onChange={e => change(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) post(); }} />
+      </div>
+      {open && (
+        <div className="fx-quick-bar">
+          <TickerInput value={ticker} onChange={setTicker} style={{ width: 130 }} />
+          <Seg label="Your stance" value={stance} options={STANCE_OPTS} onChange={v => { setStance(v); setErr(""); }} />
+          <label className="fx-check"><input type="checkbox" checked={owns} onChange={e => setOwns(e.target.checked)} />I own it</label>
+          <span className="fx-sp" />
+          <button type="button" className="fx-act" onClick={() => onExpand({ body: text, ticker, thesis_type: stance, title: question || "" })}>Write in full</button>
+          <button type="button" className="fx-btn fx-btn-main" onClick={post} disabled={busy || short}>{busy ? "Posting…" : "Post"}</button>
+        </div>
+      )}
+      <ErrorLine>{err}</ErrorLine>
+    </div>
+  );
+}
+
+// Biggest movers, taken once per visit so nothing reshuffles under the cursor.
+// Uses live quotes when the app holds enough of them, otherwise the latest session.
+function useMovers() {
+  const quotes = useQuotes(), [movers, setMovers] = useState([]), have = Object.keys(quotes || {}).length >= 30;
+  useEffect(() => {
+    let on = true;
+    const live = have ? Object.entries(quotes).map(([k, q]) => ({ k, p: quotePct(q) })).filter(x => x.p != null && Math.abs(x.p) >= 1.5 && Math.abs(x.p) <= 20.5 && !INDEX_RE.test(x.k)).sort((a, b) => Math.abs(b.p) - Math.abs(a.p)).slice(0, 4) : [];
+    if (live.length >= 3) setMovers(live); else eodMovers().then(m => on && setMovers(m));
+    return () => { on = false; };
+  }, [have]); // eslint-disable-line react-hooks/exhaustive-deps
+  return movers;
+}
+// Movers become ready-made questions, so there is always something to answer.
+function Prompts({ onPick }) {
+  const movers = useMovers();
+  const q = todaysQuestion();
+  return (
+    <div className="fx-prompts">
+      {movers.map(({ k, p, date }) => (
+        <button key={k} type="button" className="fx-prompt" onClick={() => onPick({ ticker: k, question: `Why did ${k} ${p > 0 ? "rise" : "fall"} ${Math.abs(p).toFixed(1)}% ${dayWord(date)}?`, placeholder: "What moved it, and does it last?" })}>
+          Why did {k} {p > 0 ? "rise" : "fall"} <span className={`fx-num ${tone(p)}`}>{Math.abs(p).toFixed(1)}%</span>
+        </button>
+      ))}
+      <button type="button" className="fx-prompt" onClick={() => onPick({ question: q })}>{q}</button>
+    </div>
+  );
+}
+
+const OUTLINE = "## The idea in two lines\n\n\n## What the market is missing\n\n\n## Numbers that matter\n\n- \n\n## What would change my mind\n\n";
+const FULL_FIELDS = ["ticker", "title", "body", "thesis_type", "tags", "bull_case", "bear_case", "risks", "target_price", "time_horizon", "expected_cagr"];
+
+// One sheet for writing and editing. New theses autosave as a draft.
+function ThesisSheet({ edit, seed, onClose, onDone }) {
+  const { me } = useForum(), draftKey = `te_forum_draft_full_${me.id}`;
+  const [f, setF] = useState(() => {
+    const src = edit || { ...(local.get(draftKey) || {}), ...Object.fromEntries(Object.entries(seed || {}).filter(([, v]) => v)) };
+    return Object.fromEntries(FULL_FIELDS.map(k => [k, src[k] ?? (k === "tags" ? [] : k === "thesis_type" ? null : "")]));
   });
-  const hoverIn = (active) => (e) => { if (!active) e.currentTarget.style.background = T.mutedFill; };
-  const hoverOut = (active) => (e) => { if (!active) e.currentTarget.style.background = "transparent"; };
+  const [files, setFiles] = useState(edit?.media_urls || []);
+  const [busy, setBusy] = useState(false), [err, setErr] = useState("");
+  const box = useRef(null), errBox = useRef(null);
+  const set = (k, v) => setF(x => ({ ...x, [k]: v }));
+  useEffect(() => { if (edit) return; const h = setTimeout(() => (FULL_FIELDS.some(k => (Array.isArray(f[k]) ? f[k].length : f[k])) ? local.set(draftKey, f) : local.del(draftKey)), 400); return () => clearTimeout(h); }, [f, edit, draftKey]);
+  useEffect(() => { const o = document.body.style.overflow; document.body.style.overflow = "hidden"; box.current?.querySelector("input")?.focus(); return () => { document.body.style.overflow = o; }; }, []);
+  const leave = () => { if (edit && FULL_FIELDS.some(k => String(f[k] ?? "") !== String(edit[k] ?? "")) && !window.confirm("Discard your changes?")) return; if (!edit) local.set(draftKey, f); onClose(); };
+  useEscape(leave);
+  const trap = e => {
+    if (e.key !== "Tab") return;
+    const els = [...box.current.querySelectorAll("button,input,textarea,a[href]")].filter(x => !x.disabled && x.offsetParent);
+    const end = e.shiftKey ? els[0] : els[els.length - 1];
+    if (document.activeElement === end) { e.preventDefault(); (e.shiftKey ? els[els.length - 1] : els[0]).focus(); }
+  };
+
+  const [priced, setPriced] = useState(f.ticker); // waits for typing to pause
+  useEffect(() => { const h = setTimeout(() => setPriced(f.ticker), 350); return () => clearTimeout(h); }, [f.ticker]);
+  const { price, date } = usePrice(priced), now = priced === f.ticker ? price : null, upside = now && Number(f.target_price) > 0 ? (Number(f.target_price) / now - 1) * 100 : null;
+  const fail = m => { setErr(m); requestAnimationFrame(() => errBox.current?.scrollIntoView({ block: "center" })); };
+  const submit = async () => {
+    if (busy) return;
+    if (!f.title.trim()) return fail("Add a headline.");
+    if (!f.body.trim()) return fail("Write your analysis before publishing.");
+    if (!f.thesis_type) return fail("Choose your stance.");
+    if (uploading(files)) return fail("Wait for your files to finish uploading.");
+    setBusy(true); setErr("");
+    const num = v => (v === "" || v == null || Number.isNaN(parseFloat(v)) ? null : parseFloat(v)), str = v => String(v || "").trim() || null;
+    const payload = {
+      ticker: str(f.ticker)?.toUpperCase() || null, title: f.title.trim(), body: f.body.trim(), thesis_type: f.thesis_type, tags: f.tags, media_urls: doneMedia(files),
+      bull_case: str(f.bull_case), bear_case: str(f.bear_case), risks: str(f.risks), target_price: num(f.target_price), time_horizon: str(f.time_horizon), expected_cagr: num(f.expected_cagr),
+    };
+    try {
+      if (edit) onDone({ ...payload, ...(first(await write(`forum_threads?id=eq.${edit.id}`, "PATCH", { ...payload, updated_at: new Date().toISOString() }, "return=representation")) || {}) });
+      else { const t = await createThread(me, payload); local.del(draftKey); onDone(t); }
+    } catch (e) { fail(e.message); setBusy(false); }
+  };
+  const toggleTag = t => set("tags", f.tags.includes(t) ? f.tags.filter(x => x !== t) : [...f.tags, t]);
+  const area = (k, label, ph) => <div className="fx-f"><label htmlFor={`fx-${k}`}>{label}</label><textarea id={`fx-${k}`} className="fx-in" value={f[k] || ""} placeholder={ph} onChange={e => set(k, e.target.value)} /></div>;
   return (
-    <div style={{ display: "inline-flex", alignItems: "center", borderRadius: R.sm, overflow: "hidden", border: `1px solid ${T.border}`, background: T.surface }}>
-      <button
-        onClick={(e) => { e.stopPropagation(); onVote ? onVote(1) : onLoginRequired?.(); }}
-        onMouseEnter={hoverIn(userVote === 1)} onMouseLeave={hoverOut(userVote === 1)}
-        style={seg(userVote === 1, T.posFill, T.green)} aria-label="Upvote"
-      >
-        <Icon name="trendUp" size={12} strokeWidth={2.2} /> <span style={{ fontFamily: "'IBM Plex Mono', monospace" }}>{upvotes || 0}</span>
-      </button>
-      <div style={{ width: 1, background: T.border, alignSelf: "stretch" }} />
-      <button
-        onClick={(e) => { e.stopPropagation(); onVote ? onVote(-1) : onLoginRequired?.(); }}
-        onMouseEnter={hoverIn(userVote === -1)} onMouseLeave={hoverOut(userVote === -1)}
-        style={seg(userVote === -1, T.negFill, T.red)} aria-label="Downvote"
-      >
-        <Icon name="trendDown" size={12} strokeWidth={2.2} />
-      </button>
+    <div className="fx-shade" onMouseDown={e => e.target === e.currentTarget && leave()}>
+      <div className="fx-sheet" role="dialog" aria-modal="true" aria-label={edit ? "Edit thesis" : "Write a thesis"} ref={box} onKeyDown={trap}>
+        <header><h2>{edit ? "Edit thesis" : "Write a thesis"}</h2>{!edit && <span className="fx-muted fx-hide-s">Saved as a draft while you type</span>}<button type="button" className="fx-x" aria-label="Close" onClick={leave}><Icon name="close" /></button></header>
+        <div className="fx-form">
+          {err && <div ref={errBox} className="fx-err" role="alert" style={{ padding: 0 }}><Icon name="alert" />{err}</div>}
+          <div className="fx-g2">
+            <div className="fx-f"><label htmlFor="fx-stock">Stock</label><TickerInput id="fx-stock" value={f.ticker || ""} onChange={v => set("ticker", v)} />{now ? <small>{date ? `Closed at ${inr(now)} ${dayWord(date)}` : `Trading at ${inr(now)}`}</small> : <small>Leave empty for a view on the whole market</small>}</div>
+            <div className="fx-f"><span className="fx-lab">Stance</span><div className="fx-picks">{THESIS_TYPES.map(t => <button key={t} type="button" className={`fx-pick ${t === "Bullish" ? "b" : t === "Bearish" ? "r" : ""}`} aria-pressed={f.thesis_type === t} onClick={() => set("thesis_type", t)}>{t}</button>)}</div></div>
+          </div>
+          <div className="fx-f"><label htmlFor="fx-title">Headline</label><input id="fx-title" className="fx-in big" maxLength={160} value={f.title} placeholder="Your whole argument in one line" onChange={e => set("title", e.target.value)} /></div>
+          <div className="fx-f">
+            <div style={{ display: "flex", justifyContent: "space-between" }}><span className="fx-lab">Analysis</span>{!f.body.trim() && <button type="button" className="fx-link" style={{ fontSize: 13 }} onClick={() => set("body", OUTLINE)}>Start from an outline</button>}</div>
+            <Editor value={f.body} onChange={v => set("body", v)} files={files} setFiles={setFiles} rows={10} placeholder="Lay out the evidence: numbers, sources, charts" />
+          </div>
+          <div className="fx-g2">{area("bull_case", "If it works", "The strongest reasons to own it")}{area("bear_case", "If it doesn't", "The strongest reasons to avoid it")}</div>
+          {area("risks", "Risks to watch", "Regulation, competition, valuation, execution")}
+          <div className="fx-g3">
+            <div className="fx-f"><label htmlFor="fx-tp">Target price (₹)</label><input id="fx-tp" className="fx-in fx-num" type="number" min="0" inputMode="decimal" value={f.target_price ?? ""} onChange={e => set("target_price", e.target.value)} />{upside != null && <small>{signed(upside)} from {date ? "the last close" : "today's price"}</small>}</div>
+            <div className="fx-f"><label htmlFor="fx-th">Time horizon</label><input id="fx-th" className="fx-in" value={f.time_horizon || ""} placeholder="18 months" onChange={e => set("time_horizon", e.target.value)} /></div>
+            <div className="fx-f"><label htmlFor="fx-cg">Expected CAGR (%)</label><input id="fx-cg" className="fx-in fx-num" type="number" inputMode="decimal" value={f.expected_cagr ?? ""} onChange={e => set("expected_cagr", e.target.value)} /></div>
+          </div>
+          <div className="fx-f"><span className="fx-lab">Topics</span><div className="fx-picks">{[...new Set([...TOPIC_TAGS, ...f.tags.filter(t => t !== OWNS_TAG)])].map(t => <button key={t} type="button" className="fx-pick" aria-pressed={f.tags.includes(t)} onClick={() => toggleTag(t)}>{t}</button>)}</div></div>
+          <label className="fx-check"><input type="checkbox" checked={f.tags.includes(OWNS_TAG)} onChange={() => toggleTag(OWNS_TAG)} />I own this stock. Readers will see this next to your name.</label>
+        </div>
+        <footer><span className="fx-note fx-hide-s">Shared as your opinion, not investment advice.</span><button type="button" className="fx-btn fx-btn-main" style={{ marginLeft: "auto" }} onClick={submit} disabled={busy}>{busy ? (edit ? "Saving…" : "Publishing…") : edit ? "Save changes" : "Publish thesis"}</button></footer>
+      </div>
     </div>
   );
 }
 
-function BookmarkButton({ isSaved, onToggle, onLoginRequired, T, compact = false }) {
-  const h = compact ? 28 : 34;
+// ─── 8. Debate + thesis rows ─────────────────────────────────────────────────
+function summarise(rows) {
+  const stocks = new Map(), people = new Map(), now = Date.now(), week = now - 7 * 864e5;
+  let posts = 0; const active = new Set();
+  for (const t of rows || []) {
+    const at = new Date(t.created_at).getTime(), heat = (1 + (t.upvotes || 0) + 2 * (t.reply_count || 0)) * Math.exp(-(now - at) / (14 * 864e5));
+    if (at > week) { posts++; active.add(t.author_id); }
+    if (t.ticker) {
+      const s = stocks.get(t.ticker) || { ticker: t.ticker, bull: [], bear: [], n: 0, heat: 0 };
+      s.n++; s.heat += heat; if (t.thesis_type === "Bullish") s.bull.push(t); else if (t.thesis_type === "Bearish") s.bear.push(t);
+      stocks.set(t.ticker, s);
+    }
+    const p = people.get(t.author_id) || { id: t.author_id, name: t.author_display_name || "Member", posts: 0, agrees: 0 };
+    p.posts++; p.agrees += t.upvotes || 0; people.set(t.author_id, p);
+  }
+  const best = a => a.sort((x, y) => (y.upvotes || 0) - (x.upvotes || 0) || (y.reply_count || 0) - (x.reply_count || 0));
+  const list = [...stocks.values()].map(s => ({ ...s, bull: best(s.bull), bear: best(s.bear) })).sort((a, b) => b.heat - a.heat);
+  const debate = list.filter(s => s.bull.length + s.bear.length).sort((a, b) => b.heat * (b.bull.length && b.bear.length ? 3 : 1) - a.heat * (a.bull.length && a.bear.length ? 3 : 1))[0] || null;
+  return { list, debate, posts, active: active.size, members: [...people.values()].sort((a, b) => b.agrees - a.agrees || b.posts - a.posts).slice(0, 5) };
+}
+
+function Side({ kind, s, onArgue }) {
+  const { open } = useForum(), bull = kind === "bull", t = s[kind][0], n = s[kind].length;
   return (
-    <button
-      onClick={(e) => { e.stopPropagation(); onToggle ? onToggle() : onLoginRequired?.(); }}
-      title={isSaved ? "Saved" : "Save"} aria-label={isSaved ? "Remove from saved" : "Save thesis"}
-      onMouseEnter={e => { if (!isSaved) e.currentTarget.style.background = T.mutedFill; }}
-      onMouseLeave={e => { if (!isSaved) e.currentTarget.style.background = T.surface; }}
-      style={{
-        display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6,
-        height: h, minWidth: h, padding: compact ? "0 8px" : "0 14px",
-        background: isSaved ? T.accentFill : T.surface,
-        border: `1px solid ${isSaved ? withAlpha(T.accent, 0.35) : T.border}`,
-        borderRadius: R.sm, color: isSaved ? T.accent : T.subtext, cursor: "pointer",
-        fontSize: 13, fontWeight: 600, transition: `background ${MOTION.fast}, border-color ${MOTION.fast}, color ${MOTION.fast}`,
-      }}
-    >
-      <Icon name="bookmark" size={13} strokeWidth={1.9} filled={isSaved} />
-      {!compact && <span>{isSaved ? "Saved" : "Save"}</span>}
+    <div className={`fx-side ${kind}`}>
+      <div className={`fx-side-n ${bull ? "fx-up" : "fx-down"}`}>{n ? plural(n, bull ? "bull" : "bear") : bull ? "No bulls yet" : "No bears yet"}</div>
+      {t
+        ? <button type="button" className="fx-side-t" onClick={() => open(t.id, t)} onPointerEnter={() => open.warm(t.id)}><strong>{t.title}</strong><span>{t.author_display_name || "Member"}, {timeAgo(t.created_at)}</span></button>
+        : <p className="fx-side-e">{bull ? `What would have to go right for ${s.ticker} to rise from here?` : `What would have to go wrong for ${s.ticker} to fall from here?`}</p>}
+      <button type="button" className={`fx-btn ${bull ? "fx-btn-bull" : "fx-btn-bear"}`} onClick={() => onArgue({ ticker: s.ticker, stance: bull ? "Bullish" : "Bearish", placeholder: bull ? `Why does ${s.ticker} go up from here?` : `Why does ${s.ticker} go down from here?` })}>Argue the {bull ? "bull" : "bear"} case</button>
+    </div>
+  );
+}
+function Debate({ s, onArgue, room }) {
+  const { openStock } = useForum(), { price, pct, date } = usePrice(s.ticker);
+  const b = s.bull.length, r = s.bear.length;
+  const title = b && r ? `Is ${s.ticker} a buy from here?` : b ? `Nobody has argued against ${s.ticker} yet` : r ? `Nobody has defended ${s.ticker} yet`
+    : pct != null && Math.abs(pct) >= 1.5 ? `${s.ticker} ${pct > 0 ? "rose" : "fell"} ${Math.abs(pct).toFixed(1)}% ${dayWord(date)}. ${pct > 0 ? "Chase it or sell it?" : "Buy it or avoid it?"}` : `Which way does ${s.ticker} go from here?`;
+  const sub = b && r ? "Members disagree. Read the best case on each side, then take yours." : "Good calls survive a challenge. Take the other side.";
+  return (
+    <section className="fx-debate">
+      <div className="fx-debate-top">
+        <div><h2>{title}</h2><p>{b || r ? sub : "No one has taken a side on this stock yet. Be first."}{room && openStock && <> <button type="button" className="fx-link" onClick={() => openStock(s.ticker)}>Open {s.ticker} page</button></>}</p></div>
+        {price != null && <div className="fx-debate-q"><b className="fx-num">{inr(price)}</b>{pct != null && <span className={`fx-num ${tone(pct)}`}>{signed(pct, 2)} {dayWord(date)}</span>}</div>}
+      </div>
+      <div className="fx-beam" role="img" aria-label={`${plural(b, "bull")}, ${plural(r, "bear")}`}><i className={b ? "" : "none"} style={{ flexGrow: b || (r ? 0.35 : 1) }} /><i className={r ? "" : "none"} style={{ flexGrow: r || (b ? 0.35 : 1) }} /></div>
+      <div className="fx-sides"><Side kind="bull" s={s} onArgue={onArgue} /><Side kind="bear" s={s} onArgue={onArgue} /></div>
+    </section>
+  );
+}
+
+// With no posts yet, today's biggest mover opens the debate.
+function MoverDebate({ onArgue }) {
+  const m = useMovers()[0];
+  return m ? <Debate s={{ ticker: m.k, bull: [], bear: [], n: 0 }} onArgue={onArgue} /> : null;
+}
+
+function VoteButtons({ x, onVote }) {
+  return (
+    <>
+      <button type="button" className={`fx-act${x.my_vote === 1 ? " up" : ""}`} aria-label={`Agree, ${x.upvotes || 0}`} aria-pressed={x.my_vote === 1} onClick={() => onVote(x, 1)}><Icon name="agree" /><span className="fx-hide-s">Agree</span><span className="fx-num">{x.upvotes || 0}</span></button>
+      <button type="button" className={`fx-act${x.my_vote === -1 ? " down" : ""}`} aria-label={`Disagree, ${x.downvotes || 0}`} aria-pressed={x.my_vote === -1} onClick={() => onVote(x, -1)}><Icon name="disagree" /><span className="fx-hide-s">Disagree</span><span className="fx-num">{x.downvotes || 0}</span></button>
+    </>
+  );
+}
+
+const ThesisRow = memo(function ThesisRow({ t, fresh, onVote, onSave, onShare }) {
+  const { open, openStock } = useForum();
+  const text = plain(bodyAfterTitle(t)), img = (t.media_urls || []).find(m => m?.type === "image" && /^https:/.test(m.url));
+  const n = t.reply_count || 0, href = `?thesis=${encodeURIComponent(t.id)}`;
+  const go = e => { if (e.target.closest("button")) return; const a = e.target.closest("a"); if (a && (e.metaKey || e.ctrlKey || e.shiftKey)) return; if (a) e.preventDefault(); else if (String(window.getSelection())) return; open(t.id, t); };
+  return (
+    <article className="fx-row" onClick={go} onPointerEnter={() => open.warm(t.id)} onTouchStart={() => open.warm(t.id)}>
+      <div className="fx-gut">
+        {t.ticker ? (openStock ? <button type="button" className="fx-tk fx-num" onClick={() => openStock(t.ticker)}>{t.ticker}</button> : <span className="fx-tk fx-num">{t.ticker}</span>) : <span className="fx-tk">Market</span>}
+        {t.ticker && <DayMove ticker={t.ticker} />}
+        <Stance type={t.thesis_type} />
+      </div>
+      <div style={{ minWidth: 0 }}>
+        <div className="fx-by"><Avatar name={t.author_display_name} size={22} /><b>{t.author_display_name || "Member"}</b><span>{timeAgo(t.created_at)}</span>{fresh && <span className="fx-new" title="New since your last visit" />}{(t.tags || []).includes(OWNS_TAG) && <span className="fx-chip">Owns it</span>}{t.is_pinned && <span className="fx-chip">Pinned</span>}</div>
+        <div className="fx-row-b">
+          <div>
+            <a className="fx-row-t" href={href}>{t.title}</a>
+            {t.bull_case && t.bear_case
+              ? <div className="fx-cases"><div><b className="fx-up">Bull</b><span>{plain(t.bull_case)}</span></div><div><b className="fx-down">Bear</b><span>{plain(t.bear_case)}</span></div></div>
+              : text && <p className="fx-row-x">{text}</p>}
+          </div>
+          {img && <img className="fx-thumb" src={img.url} alt="" loading="lazy" decoding="async" />}
+        </div>
+        <PriceFacts t={t} />
+        <div className="fx-acts">
+          <VoteButtons x={t} onVote={onVote} />
+          <button type="button" className="fx-act" onClick={() => open(t.id, t, true)}><Icon name="message" />{n ? <><span className="fx-num">{n}</span><span className="fx-hide-s">{n === 1 ? "reply" : "replies"}</span></> : "Be first to reply"}</button>
+          <span className="fx-sp" />
+          <button type="button" className={`fx-act${t.is_saved ? " on" : ""}`} aria-label={t.is_saved ? "Remove from saved" : "Save"} aria-pressed={!!t.is_saved} onClick={() => onSave(t)}><Icon name="bookmark" fill={t.is_saved} /></button>
+          <button type="button" className="fx-act" aria-label="Share" onClick={() => onShare(t)}><Icon name="share" /></button>
+        </div>
+      </div>
+    </article>
+  );
+});
+
+const SkeletonRows = ({ n = 4 }) => Array.from({ length: n }, (_, i) => (
+  <div key={i} className="fx-row" style={{ cursor: "default" }} aria-hidden="true"><div><div className="fx-sk" style={{ width: 78, height: 15 }} /><div className="fx-sk" style={{ width: 54, height: 12, marginTop: 9 }} /></div><div><div className="fx-sk" style={{ width: 150, height: 13 }} /><div className="fx-sk" style={{ width: "74%", height: 19, margin: "12px 0" }} /><div className="fx-sk" style={{ width: "92%", height: 13 }} /><div className="fx-sk" style={{ width: "60%", height: 13, margin: "8px 0 22px" }} /></div></div>
+));
+
+// ─── 9. Rail ─────────────────────────────────────────────────────────────────
+function StockLine({ s, on, onPick }) {
+  const b = s.bull.length, r = s.bear.length;
+  return (
+    <button type="button" className={`fx-stk${on ? " on" : ""}`} aria-pressed={on} onClick={() => onPick(on ? null : s.ticker)}>
+      <b className="fx-num" style={{ fontWeight: 600 }}>{s.ticker}</b><DayMove ticker={s.ticker} />
+      <span className="fx-split">{b + r ? <>{b > 0 && <i style={{ flexGrow: b, background: "var(--green)" }} />}{r > 0 && <i style={{ flexGrow: r, background: "var(--red)" }} />}</> : <i className="n" style={{ flexGrow: 1, background: "var(--border-strong)" }} />}</span>
+      <span className="fx-soft" style={{ fontSize: 13, gridColumn: "1/-1" }}>{b + r ? [b && plural(b, "bull"), r && plural(r, "bear")].filter(Boolean).join(", ") : plural(s.n, "post")}</span>
     </button>
   );
 }
-
-function StatPill({ icon, value, label, T }) {
+const Rail = memo(function Rail({ pulse, stock, onStock }) {
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 5, color: T.muted }}>
-      {ICON_PATHS[icon] ? <Icon name={icon} size={13} color={T.muted} /> : <span style={{ fontSize: 12 }}>{icon}</span>}
-      <span style={{ fontSize: 12.5, fontWeight: 600, fontFamily: "'IBM Plex Mono', monospace" }}>{value}</span>
-      {label && <span style={{ fontSize: 12, color: T.muted }}>{label}</span>}
-    </div>
-  );
-}
-
-function Shimmer({ T, w = "100%", h = 12, r = 6, mb = 0 }) {
-  return (
-    <div style={{ width: w, height: h, borderRadius: r, marginBottom: mb, background: `linear-gradient(90deg, ${T.mutedFill} 0%, ${withAlpha(T.text, 0.07)} 50%, ${T.mutedFill} 100%)`, backgroundSize: "800px 100%", animation: "teShimmer 1.5s linear infinite" }} />
-  );
-}
-
-function SkeletonCard({ T }) {
-  return (
-    <div className="te-fade-in" style={{ padding: "18px 22px", background: T.surface, borderRadius: R.lg, marginBottom: 12, border: `1px solid ${T.border}` }}>
-      <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
-        <Shimmer T={T} w={72} h={24} r={R.xs} />
-        <Shimmer T={T} w={84} h={24} r={R.pill} />
-      </div>
-      <Shimmer T={T} w="72%" h={20} mb={12} />
-      <Shimmer T={T} w="94%" h={13} mb={8} />
-      <Shimmer T={T} w="80%" h={13} mb={20} />
-      <div style={{ display: "flex", gap: 10, alignItems: "center", paddingTop: 14, borderTop: `1px solid ${T.borderSubtle}` }}>
-        <Shimmer T={T} w={24} h={24} r={12} />
-        <Shimmer T={T} w={110} h={11} />
-      </div>
-    </div>
-  );
-}
-
-function ToastContainer({ toasts, T }) {
-  if (!toasts.length) return null;
-  return (
-    <div style={{ position: "fixed", bottom: 28, left: "50%", transform: "translateX(-50%)", zIndex: 9999, display: "flex", flexDirection: "column", gap: 8, pointerEvents: "none" }}>
-      {toasts.map(t => (
-        <div key={t.id} style={{ display: "flex", alignItems: "center", gap: 10, background: T.text, color: T.bg, padding: "11px 20px 11px 14px", borderRadius: R.md, fontSize: 13, fontWeight: 600, boxShadow: "0 12px 32px rgba(0,0,0,.28)", animation: "teSlideInBottom 0.25s cubic-bezier(0.16,1,0.3,1) both" }}>
-          <span style={{ display: "inline-flex", width: 18, height: 18, borderRadius: "50%", alignItems: "center", justifyContent: "center", background: withAlpha(t.type === "error" ? "#fb7185" : "#4ade80", 0.2) }}>
-            <Icon name={t.type === "error" ? "alert" : "check"} size={10} color={t.type === "error" ? "#fb7185" : "#4ade80"} strokeWidth={2.4} />
-          </span>
-          {t.message}
-        </div>
-      ))}
-    </div>
-  );
-}
-
-// ─── Media Components ─────────────────────────────────────────────────────────
-function MediaUploader({ onFilesAdded, maxFiles = 8, userId, token, T, isMobile = false, pasteHandlerRef }) {
-  const [dragging, setDragging] = useState(false);
-  const [queue, setQueue] = useState([]);
-  const inputRef = useRef();
-  const queueLen = useRef(0);
-  queueLen.current = queue.length;
-
-  const processFiles = useCallback(async (files) => {
-    const toProcess = Array.from(files).slice(0, maxFiles - queueLen.current);
-    if (!toProcess.length) return;
-    const newItems = toProcess.map(f => ({ id: Math.random().toString(36).slice(2), file: f, name: f.name, type: f.type.startsWith("image/") ? "image" : f.type.startsWith("video/") ? "video" : "document", status: "uploading", progress: 0, localUrl: f.type.startsWith("image/") || f.type.startsWith("video/") ? URL.createObjectURL(f) : null }));
-    setQueue(q => [...q, ...newItems]);
-    for (const item of newItems) {
-      try {
-        const url = await uploadToStorage("forum-attachments", `${userId || "anon"}/draft/${item.id}-${item.file.name}`, item.file, token, (pct) => setQueue(q => q.map(x => x.id === item.id ? { ...x, progress: pct } : x)));
-        setQueue(q => q.map(x => x.id === item.id ? { ...x, status: "done", progress: 100, url } : x));
-        onFilesAdded?.({ type: item.type, url, name: item.name });
-      } catch { setQueue(q => q.map(x => x.id === item.id ? { ...x, status: "error" } : x)); }
-    }
-  }, [maxFiles, userId, token, onFilesAdded]);
-
-  const handlePaste = useCallback((e) => {
-    const files = Array.from(e.clipboardData?.items || []).filter(i => i.kind === "file").map(i => i.getAsFile()).filter(Boolean);
-    if (files.length) { e.preventDefault(); e.stopPropagation(); processFiles(files); }
-  }, [processFiles]);
-
-  useEffect(() => { if (pasteHandlerRef) pasteHandlerRef.current = handlePaste; }, [handlePaste, pasteHandlerRef]);
-  useEffect(() => { document.addEventListener("paste", handlePaste); return () => document.removeEventListener("paste", handlePaste); }, [handlePaste]);
-
-  return (
-    <div>
-      <div
-        onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={(e) => { e.preventDefault(); setDragging(false); processFiles(e.dataTransfer.files); }}
-        onClick={() => inputRef.current?.click()}
-        style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, border: `1px dashed ${dragging ? T.accent : T.borderStrong}`, borderRadius: R.md, padding: "10px 14px", cursor: "pointer", background: dragging ? withAlpha(T.accent, 0.06) : "transparent", transition: "all .15s" }}
-      >
-        <Icon name="paperclip" size={14} color={T.muted} strokeWidth={1.7} />
-        <div style={{ fontSize: 12.5, color: T.subtext, fontWeight: 500 }}>{dragging ? "Drop to upload" : <>Attach images or files <span style={{ color: T.muted }}>· drag, paste or click</span></>}</div>
-      </div>
-      <input ref={inputRef} type="file" multiple hidden onChange={(e) => processFiles(e.target.files)} />
-      {queue.length > 0 && (
-        <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 6 }}>
-          {queue.map(item => (
-            <div key={item.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 12px", background: T.surface, border: `1px solid ${item.status === "error" ? T.red : withAlpha(T.text, 0.08)}`, borderRadius: 10 }}>
-              {item.type === "image" && item.localUrl ? <img src={item.localUrl} alt="" style={{ width: 40, height: 40, objectFit: "cover", borderRadius: 6, flexShrink: 0, opacity: item.status === "uploading" ? 0.6 : 1 }} /> : <Icon name={item.type === "image" ? "image" : item.type === "video" ? "video" : "doc"} size={16} color={T.muted} strokeWidth={1.6} />}
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 12, fontWeight: 700, color: item.status === "error" ? T.red : T.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{item.name}</div>
-                {item.status === "uploading" && <div style={{ width: "100%", height: 3, background: T.mutedFill, borderRadius: 2, marginTop: 4 }}><div style={{ width: `${item.progress}%`, height: "100%", background: T.accent, borderRadius: 2, transition: "width .2s" }} /></div>}
-                {item.status === "error" && <div style={{ fontSize: 11, color: T.red, marginTop: 2 }}>Upload failed</div>}
-              </div>
-              {item.status === "done" && <span style={{ color: T.green, fontSize: 14 }}>✓</span>}
-              <button onClick={() => { if (item.localUrl) URL.revokeObjectURL(item.localUrl); setQueue(q => q.filter(x => x.id !== item.id)); }} style={{ background: "none", border: "none", color: T.muted, cursor: "pointer", fontSize: 14 }}>✕</button>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function MediaPreview({ items, T }) {
-  const [lightbox, setLightbox] = useState(null);
-  const imgs = (items || []).filter(m => m.type === "image");
-  const docs = (items || []).filter(m => m.type !== "image" && m.type !== "video");
-  if (!items || items.length === 0) return null;
-  return (
-    <>
-      {imgs.length > 0 && (
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10 }}>
-          {imgs.map((m, i) => (
-            <img key={i} src={m.url} alt="" onClick={() => setLightbox(m.url)} style={{ flex: "1 1 calc(50% - 3px)", minWidth: 180, maxWidth: imgs.length === 1 ? "100%" : "calc(50% - 3px)", height: "auto", maxHeight: 340, objectFit: "cover", borderRadius: 10, cursor: "zoom-in", border: `1px solid ${withAlpha(T.text, 0.08)}`, display: "block" }} />
-          ))}
-        </div>
-      )}
-      {docs.length > 0 && (
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
-          {docs.map((m, i) => (
-            <a key={i} href={m.url} target="_blank" rel="noreferrer" style={{ display: "flex", alignItems: "center", gap: 6, padding: "5px 10px", background: T.mutedFill, borderRadius: 8, border: `1px solid ${T.border}`, textDecoration: "none", color: T.subtext, fontSize: 12, fontWeight: 600 }}><Icon name="doc" size={12} color={T.muted} strokeWidth={1.8} /> {m.name || "Document"}</a>
-          ))}
-        </div>
-      )}
-      {lightbox && <div onClick={() => setLightbox(null)} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.94)", zIndex: 9999, display: "flex", alignItems: "center", justifyContent: "center", cursor: "zoom-out", backdropFilter: "blur(8px)" }}><img src={lightbox} alt="" style={{ maxWidth: "92vw", maxHeight: "90vh", borderRadius: 10, objectFit: "contain" }} /></div>}
-    </>
-  );
-}
-
-function MarkdownToolbar({ textareaRef, value, onChange, T }) {
-  const wrap = (b, a = b) => {
-    const el = textareaRef.current; if (!el) return;
-    const { selectionStart: s, selectionEnd: e } = el;
-    const next = value.slice(0, s) + b + (value.slice(s, e) || "text") + a + value.slice(e);
-    onChange(next); setTimeout(() => { el.focus(); el.setSelectionRange(s + b.length, s + b.length + (value.slice(s, e) || "text").length); }, 0);
-  };
-  const tools = [{ l: "B", fn: () => wrap("**") }, { l: "I", fn: () => wrap("*") }, { l: "H2", fn: () => wrap("## ", "") }, { l: "•", fn: () => wrap("- ", "") }, { l: "❝", fn: () => wrap("> ", "") }];
-  return (
-    <div style={{ display: "flex", gap: 2, padding: "5px 8px" }}>
-      {tools.map(t => <button key={t.l} onClick={t.fn} type="button" onMouseEnter={e => { e.currentTarget.style.background = T.mutedFill; }} onMouseLeave={e => { e.currentTarget.style.background = "transparent"; }} style={{ minWidth: 28, height: 26, padding: "0 8px", border: "none", background: "transparent", color: T.subtext, cursor: "pointer", borderRadius: 6, fontSize: 12, fontWeight: 700, fontFamily: t.l === "I" ? "Georgia, serif" : "inherit", fontStyle: t.l === "I" ? "italic" : "normal" }}>{t.l}</button>)}
-    </div>
-  );
-}
-
-// ─── Left Sidebar ─────────────────────────────────────────────────────────────
-function LeftSidebar({ session, filter, onFilterChange, onNewThread, onLoginRequired, onTickerClick, T }) {
-  const navItems = [
-    { id: "all", icon: "search", label: "Discovery" },
-    { id: "trending", icon: "flame", label: "Trending" },
-    { id: "new", icon: "bolt", label: "Latest" },
-    ...(session ? [{ id: "mine", icon: "folder", label: "My posts" }] : []),
-    ...(session ? [{ id: "saved", icon: "bookmark", label: "Saved" }] : []),
-  ];
-  return (
-    <div style={{ width: 216, flexShrink: 0, display: "flex", flexDirection: "column", gap: 14, position: "sticky", top: 84 }}>
-      <nav style={{ display: "flex", flexDirection: "column", gap: 2, padding: 6, background: T.surface, border: `1px solid ${T.border}`, borderRadius: R.lg, boxShadow: elevate(T, 1) }}>
-        {navItems.map(item => {
-          const on = filter === item.id;
-          return (
-            <button
-              key={item.id}
-              onClick={() => onFilterChange(item.id)}
-              onMouseEnter={e => { if (!on) e.currentTarget.style.background = withAlpha(T.text, 0.035); }}
-              onMouseLeave={e => { if (!on) e.currentTarget.style.background = "transparent"; }}
-              style={{
-                display: "flex", alignItems: "center", gap: 10, padding: "8px 10px",
-                border: "none", background: on ? T.accentFill : "transparent",
-                color: on ? T.accent : T.subtext, borderRadius: R.sm,
-                fontSize: 13, fontWeight: on ? 600 : 500, cursor: "pointer", textAlign: "left",
-                transition: `background ${MOTION.fast}, color ${MOTION.fast}`,
-              }}
-            >
-              <Icon name={item.icon} size={14} color={on ? T.accent : T.muted} strokeWidth={1.8} /> {item.label}
-            </button>
-          );
-        })}
-      </nav>
-
-      <div style={{ background: T.surface, border: `1px solid ${T.border}`, borderRadius: R.lg, padding: "12px 6px 6px", boxShadow: elevate(T, 1) }}>
-        <div style={{ fontSize: 12, fontWeight: 600, color: T.muted, padding: "0 10px 6px" }}>Popular tickers</div>
-        <WatchlistSidebarTickers T={T} onTickerClick={onTickerClick} />
-      </div>
-    </div>
-  );
-}
-
-function WatchlistSidebarTickers({ T, onTickerClick }) {
-  const { quotes } = useContext(QuoteContext);
-  const tickers = ["RELIANCE", "TCS", "INFY", "HDFCBANK", "ICICIBANK", "BAJFINANCE", "NIFTY50", "SENSEX"];
-  const available = tickers.filter(t => quotes?.[t]).slice(0, 6);
-  if (!available.length) return null;
-  return (
-    <div style={{ display: "flex", flexDirection: "column" }}>
-      {available.map(ticker => {
-        const q = quotes[ticker];
-        const pct = q?.pct ?? q?.change_pct ?? null;
-        const isPos = pct != null && pct >= 0;
-        return (
-          <button
-            key={ticker} onClick={() => onTickerClick?.(ticker)}
-            onMouseEnter={e => { e.currentTarget.style.background = withAlpha(T.text, 0.035); }}
-            onMouseLeave={e => { e.currentTarget.style.background = "transparent"; }}
-            style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "7px 10px", borderRadius: R.sm, background: "transparent", border: "none", cursor: onTickerClick ? "pointer" : "default", transition: `background ${MOTION.fast}` }}
-          >
-            <span style={{ fontSize: 12.5, fontWeight: 600, color: T.text, fontFamily: "'IBM Plex Mono', monospace" }}>{ticker}</span>
-            {pct != null && <span style={{ fontSize: 12, fontWeight: 600, color: isPos ? T.green : T.red, fontFamily: "'IBM Plex Mono', monospace" }}>{isPos ? "+" : ""}{pct.toFixed(2)}%</span>}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-// ─── Right Sidebar ─────────────────────────────────────────────────────────────
-function RightSidebar({ threads, T, onTickerClick }) {
-  const sentimentMap = useMemo(() => {
-    const map = {};
-    threads.forEach(t => {
-      if (!t.ticker) return;
-      if (!map[t.ticker]) map[t.ticker] = { ticker: t.ticker, bull: 0, bear: 0, count: 0 };
-      if (t.thesis_type === "Bullish") map[t.ticker].bull++;
-      else if (t.thesis_type === "Bearish") map[t.ticker].bear++;
-      map[t.ticker].count++;
-    });
-    return Object.values(map).sort((a, b) => b.count - a.count).slice(0, 6);
-  }, [threads]);
-
-  const topAuthors = useMemo(() => {
-    const map = {};
-    threads.forEach(t => {
-      const k = t.author_display_name || "Anon";
-      if (!map[k]) map[k] = { name: k, votes: 0, posts: 0 };
-      map[k].votes += (t.upvotes || 0);
-      map[k].posts++;
-    });
-    return Object.values(map).sort((a, b) => b.votes - a.votes).slice(0, 5);
-  }, [threads]);
-
-  const mostBullish = useMemo(() => {
-    const seen = new Set();
-    return threads.filter(t => t.thesis_type === "Bullish" && t.ticker)
-      .sort((a, b) => (b.upvotes || 0) - (a.upvotes || 0))
-      .filter(t => (seen.has(t.ticker) ? false : (seen.add(t.ticker), true)))
-      .slice(0, 4);
-  }, [threads]);
-
-  const empty = (txt) => <div style={{ fontSize: 12.5, color: T.muted, padding: "6px 0" }}>{txt}</div>;
-
-  return (
-    <div style={{ width: 292, flexShrink: 0, display: "flex", flexDirection: "column", gap: 14, position: "sticky", top: 84 }}>
-      <SidePanel title="Community sentiment" T={T}>
-        {sentimentMap.length === 0 ? empty("No data yet") : (
-          <div style={{ display: "flex", flexDirection: "column", gap: 13 }}>
-            {sentimentMap.map(({ ticker, bull, bear, count }) => {
-              const total = bull + bear;
-              const bullPct = total > 0 ? Math.round((bull / total) * 100) : 0;
-              const lean = total === 0 ? null : bullPct >= 50 ? { label: `${bullPct}% bullish`, color: T.green } : { label: `${100 - bullPct}% bearish`, color: T.red };
-              return (
-                <div key={ticker}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 7 }}>
-                    <button onClick={() => onTickerClick?.(ticker)} style={{ background: "none", border: "none", cursor: onTickerClick ? "pointer" : "default", padding: 0 }}>
-                      <span style={{ fontSize: 13, fontWeight: 700, color: T.text, fontFamily: "'IBM Plex Mono', monospace" }}>{ticker}</span>
-                    </button>
-                    <span style={{ fontSize: 12, fontWeight: 600, color: lean ? lean.color : T.muted }}>{lean ? lean.label : "No stance yet"}</span>
-                  </div>
-                  <div style={{ display: "flex", height: 4, borderRadius: 2, overflow: "hidden", background: T.mutedFill, gap: 1 }}>
-                    {total > 0 && <>
-                      <div style={{ width: `${bullPct}%`, background: T.green, transition: `width ${MOTION.slow}` }} />
-                      <div style={{ width: `${100 - bullPct}%`, background: T.red, transition: `width ${MOTION.slow}` }} />
-                    </>}
-                  </div>
-                  <div style={{ fontSize: 11.5, color: T.muted, marginTop: 5 }}>{count} {count === 1 ? "thesis" : "theses"}</div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </SidePanel>
-
-      <SidePanel title="Top contributors" T={T}>
-        {topAuthors.length === 0 ? empty("No contributors yet") : (
-          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-            {topAuthors.map((author, i) => (
-              <div key={author.name} style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                <span style={{ fontSize: 11.5, fontWeight: 600, color: T.muted, fontFamily: "'IBM Plex Mono', monospace", width: 16 }}>{i + 1}</span>
-                <Avatar name={author.name} size={28} T={T} />
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: 13, fontWeight: 600, color: T.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{author.name}</div>
-                  <div style={{ fontSize: 11.5, color: T.muted }}>{author.posts} {author.posts === 1 ? "post" : "posts"}</div>
-                </div>
-                <span style={{ fontSize: 12, fontWeight: 600, color: T.green, fontFamily: "'IBM Plex Mono', monospace" }}>+{author.votes}</span>
-              </div>
-            ))}
-          </div>
-        )}
-      </SidePanel>
-
-      <SidePanel title="Most bullish" T={T}>
-        {mostBullish.length === 0 ? empty("Nothing yet") : (
-          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-            {mostBullish.map(t => (
-              <div key={t.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <button onClick={() => onTickerClick?.(t.ticker)} style={{ display: "flex", alignItems: "center", gap: 7, background: "none", border: "none", cursor: onTickerClick ? "pointer" : "default", padding: 0 }}>
-                  <Icon name="trendUp" size={11} color={T.green} strokeWidth={2.2} />
-                  <span style={{ fontSize: 13, fontWeight: 600, color: T.text, fontFamily: "'IBM Plex Mono', monospace" }}>{t.ticker}</span>
-                </button>
-                <span style={{ fontSize: 12, color: T.muted, fontFamily: "'IBM Plex Mono', monospace" }}>+{t.upvotes || 0}</span>
-              </div>
-            ))}
-          </div>
-        )}
-      </SidePanel>
-    </div>
-  );
-}
-
-function SidePanel({ title, children, T }) {
-  return (
-    <div style={{ background: T.surface, border: `1px solid ${T.border}`, borderRadius: R.lg, overflow: "hidden", boxShadow: elevate(T, 1) }}>
-      <div style={{ padding: "12px 16px", borderBottom: `1px solid ${T.borderSubtle}`, fontSize: 13, fontWeight: 600, color: T.text }}>{title}</div>
-      <div style={{ padding: "14px 16px" }}>{children}</div>
-    </div>
-  );
-}
-
-// ─── Engagement: nudge, quick composer, daily prompts, activity, empty state ──
-const DAILY_PROMPTS = [
-  "Which Nifty sector will lead the next quarter, and why?",
-  "One stock you'd buy today and hold for 3 years?",
-  "What's the most overrated stock in India right now?",
-  "Which earnings result surprised you most this season?",
-  "Where do you see Nifty 12 months from now?",
-  "Your biggest investing mistake this year, and the lesson?",
-  "A small-cap everyone is ignoring that deserves a look?",
-];
-const todaysPrompts = () => {
-  const d = Math.floor(Date.now() / 86400000);
-  return [0, 1, 2].map(i => DAILY_PROMPTS[(d + i) % DAILY_PROMPTS.length]);
-};
-
-function NeedsTake({ thread, T }) {
-  if ((thread.reply_count || 0) > 0) return null;
-  return (
-    <span style={{ fontSize: 11.5, fontWeight: 600, color: T.accent, padding: "3px 10px", borderRadius: R.pill, background: withAlpha(T.accent, 0.1) }}>
-      Be the first to reply
-    </span>
-  );
-}
-
-function QuickComposer({ session, T, prefill, onPosted, onLoginRequired, onExpand }) {
-  const getToken = useToken();
-  const [text, setText] = useState("");
-  const [ticker, setTicker] = useState("");
-  const [type, setType] = useState("Bullish");
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
-  const [focused, setFocused] = useState(false);
-  useEffect(() => { if (prefill) setText(prefill); }, [prefill]);
-
-  const submit = async () => {
-    const t = text.trim();
-    if (t.length < 10) { setErr("Add a bit more detail (10+ characters)."); return; }
-    setBusy(true); setErr("");
-    try {
-      const res = await sbFetch("forum_threads", {
-        method: "POST",
-        headers: { Prefer: "return=representation" },
-        body: JSON.stringify({
-          author_id: session.user.id,
-          author_display_name: session.user.user_metadata?.full_name || session.user.email?.split("@")[0] || "Anonymous",
-          ticker: ticker.trim().toUpperCase() || null,
-          title: t.split("\n")[0].slice(0, 140),
-          body: t, tags: [], media_urls: [], thesis_type: type,
-        }),
-      }, await getToken());
-      setText(""); setTicker("");
-      onPosted?.(Array.isArray(res) ? res[0] : res);
-    } catch (e) { setErr(e.message || "Could not post. Try again."); }
-    finally { setBusy(false); }
-  };
-
-  const types = ["Bullish", "Bearish", "Neutral"];
-  const tColor = ty => ty === "Bullish" ? T.green : ty === "Bearish" ? T.red : T.subtext;
-  const disabled = busy || text.trim().length < 10;
-
-  if (!session) {
-    return (
-      <button onClick={onLoginRequired} style={{ display: "block", width: "100%", textAlign: "left", cursor: "pointer", padding: "14px 18px", marginBottom: 14, background: T.surface, border: `1px solid ${T.border}`, borderRadius: R.lg, color: T.muted, fontSize: 14, boxShadow: elevate(T, 1) }}>
-        Log in to share your view on a stock…
-      </button>
-    );
-  }
-  return (
-    <div style={{ background: T.surface, border: `1px solid ${focused ? withAlpha(T.accent, 0.5) : T.border}`, borderRadius: R.lg, padding: "14px 16px 12px", marginBottom: 14, boxShadow: focused ? `0 0 0 3px ${withAlpha(T.accent, 0.1)}, ${elevate(T, 1)}` : elevate(T, 1), transition: `border-color ${MOTION.fast}, box-shadow ${MOTION.fast}` }}>
-      <div style={{ display: "flex", gap: 12 }}>
-        <Avatar name={session.user.user_metadata?.full_name || session.user.email} size={32} T={T} />
-        <textarea
-          value={text} onChange={e => setText(e.target.value)} rows={text.length > 80 ? 3 : 2}
-          onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-          placeholder="What's your view on a stock or the market today?"
-          style={{ flex: 1, border: "none", outline: "none", resize: "none", background: "transparent", color: T.text, fontSize: 14.5, lineHeight: 1.55, fontFamily: "inherit", paddingTop: 5 }}
-        />
-      </div>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 10, paddingTop: 10, borderTop: `1px solid ${T.borderSubtle}` }}>
-        <input
-          value={ticker} onChange={e => setTicker(e.target.value.toUpperCase())} placeholder="Ticker"
-          style={{ width: 100, padding: "7px 11px", borderRadius: R.sm, border: `1px solid ${T.border}`, background: T.mutedFill, color: T.text, fontSize: 12.5, fontWeight: 700, fontFamily: "'IBM Plex Mono', monospace", outline: "none" }}
-        />
-        <div style={{ display: "flex", gap: 4 }}>
-          {types.map(ty => (
-            <button key={ty} type="button" onClick={() => setType(ty)} style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 12px", borderRadius: R.pill, cursor: "pointer", fontSize: 12.5, fontWeight: 600, border: `1px solid ${type === ty ? withAlpha(tColor(ty), 0.45) : T.border}`, background: type === ty ? withAlpha(tColor(ty), 0.1) : "transparent", color: type === ty ? tColor(ty) : T.subtext, transition: `background ${MOTION.fast}, color ${MOTION.fast}` }}>
-              {THESIS_ICON[ty] && <Icon name={THESIS_ICON[ty]} size={11} color="currentColor" strokeWidth={2.2} />}{ty}
-            </button>
-          ))}
-        </div>
-        <button type="button" onClick={onExpand} style={{ marginLeft: "auto", background: "none", border: "none", color: T.subtext, fontSize: 12.5, fontWeight: 600, cursor: "pointer", textDecoration: "underline", textUnderlineOffset: 3, textDecorationColor: T.border }}>
-          Write a full thesis
-        </button>
-        <button type="button" onClick={submit} disabled={disabled} style={{ height: 34, padding: "0 20px", ...primaryBtn(T), border: "none", borderRadius: R.sm, fontSize: 13.5, fontWeight: 700, cursor: disabled ? "not-allowed" : "pointer", opacity: disabled ? 0.4 : 1, transition: `opacity ${MOTION.fast}` }}>
-          {busy ? "Posting…" : "Post"}
-        </button>
-      </div>
-      {err && <div style={{ marginTop: 10, display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, color: T.red }}><Icon name="alert" size={12} color={T.red} />{err}</div>}
-    </div>
-  );
-}
-
-function DailyPrompt({ T, onPick }) {
-  const prompts = useMemo(todaysPrompts, []);
-  return (
-    <div style={{ marginBottom: 18 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 600, color: T.subtext, marginBottom: 8 }}><Icon name="bulb" size={12} color={T.muted} /> Today's questions · tap one to answer</div>
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        {prompts.map(p => (
-          <button key={p} type="button" onClick={() => onPick(p)}
-            style={{ textAlign: "left", padding: "6px 13px", background: T.surface, border: `1px solid ${T.border}`, borderRadius: R.pill, color: T.text, fontSize: 12.5, fontWeight: 500, cursor: "pointer", transition: `border-color ${MOTION.fast}, background ${MOTION.fast}` }}
-            onMouseEnter={e => { e.currentTarget.style.borderColor = T.borderStrong; e.currentTarget.style.background = T.mutedFill; }}
-            onMouseLeave={e => { e.currentTarget.style.borderColor = T.border; e.currentTarget.style.background = T.surface; }}>
-            {p}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function ActivityStrip({ threads, T, isMobile }) {
-  const s = useMemo(() => {
-    const cutoff = Date.now() - 86400000;
-    const recent = threads.filter(t => new Date(t.created_at).getTime() > cutoff);
-    const bull = threads.filter(t => t.thesis_type === "Bullish").length;
-    const bear = threads.filter(t => t.thesis_type === "Bearish").length;
-    return {
-      posts: recent.length,
-      people: new Set(recent.map(t => t.author_id)).size,
-      replies: threads.reduce((n, t) => n + (t.reply_count || 0), 0),
-      total: threads.length,
-      bullPct: bull + bear ? Math.round((bull / (bull + bear)) * 100) : null,
-      bull, bear,
-    };
-  }, [threads]);
-  const tiles = [
-    { l: "New theses", v: s.posts, sub: "in the last 24 hours" },
-    { l: "Active authors", v: s.people, sub: "posted today" },
-    { l: "Replies", v: s.replies.toLocaleString("en-IN"), sub: `across ${s.total} ${s.total === 1 ? "thesis" : "theses"}` },
-    { l: "Community lean", v: s.bullPct == null ? "--" : `${s.bullPct}% bull`, sub: `${s.bull} bullish · ${s.bear} bearish`, tone: s.bullPct == null ? null : s.bullPct >= 50 ? T.green : T.red, bar: s.bullPct },
-  ];
-  return (
-    <div className={isMobile ? "te-kpis te-hscroll" : "te-kpis"} style={isMobile
-      ? { display: "flex", gap: 10, overflowX: "auto", scrollSnapType: "x mandatory", margin: "0 -12px", padding: "2px 12px 6px", scrollPaddingInline: 12, scrollbarWidth: "none" }
-      : { display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 12 }}>
-      {tiles.map(t => (
-        <div key={t.l} style={{ flex: isMobile ? "0 0 64%" : undefined, scrollSnapAlign: "start", background: T.surface, border: `1px solid ${T.border}`, borderRadius: R.lg, padding: isMobile ? "12px 14px" : "14px 16px", boxShadow: elevate(T, 1), minWidth: 0 }}>
-          <div style={{ fontSize: 12.5, fontWeight: 500, color: T.subtext }}>{t.l}</div>
-          <div style={{ fontSize: isMobile ? 20 : 22, fontWeight: 600, color: t.tone || T.text, fontFamily: MONO, letterSpacing: "-0.02em", margin: "6px 0 4px", whiteSpace: "nowrap" }}>{t.v}</div>
-          {t.bar != null ? (
-            <div style={{ display: "flex", height: 4, borderRadius: 2, overflow: "hidden", background: withAlpha(T.red, 0.75), margin: "8px 0 6px" }}>
-              <div style={{ width: `${t.bar}%`, background: T.green }} />
-            </div>
-          ) : null}
-          <div style={{ fontSize: 12, color: T.muted, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{t.sub}</div>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function FeedEmptyState({ T, session, onStart, onLoginRequired, filter }) {
-  const copy = filter === "saved" ? ["Nothing saved yet", "Tap the bookmark on any thesis to keep it here.", "Browse theses"]
-    : filter === "mine" ? ["You haven't posted yet", "Share a quick take. It takes ten seconds.", "Post your first take"]
-    : ["Be the first to start the discussion", "Pick a stock you follow and say why you like or dislike it.", "Post your first take"];
-  return (
-    <div style={{ textAlign: "center", padding: "52px 24px", background: T.surface, border: `1px dashed ${T.borderStrong}`, borderRadius: R.lg }}>
-      <div style={{ display: "inline-flex", width: 48, height: 48, alignItems: "center", justifyContent: "center", borderRadius: "50%", background: T.mutedFill, marginBottom: 16 }}>
-        <Icon name="pulse" size={20} color={T.muted} strokeWidth={1.7} />
-      </div>
-      <div style={{ fontFamily: SERIF, fontSize: 17, fontWeight: 600, color: T.text, marginBottom: 6, letterSpacing: "-0.01em" }}>{copy[0]}</div>
-      <div style={{ fontSize: 14, color: T.muted, marginBottom: 20 }}>{copy[1]}</div>
-      {filter !== "saved" && (
-        <button onClick={session ? onStart : onLoginRequired} style={{ padding: "10px 24px", ...primaryBtn(T), border: "none", borderRadius: R.sm, fontSize: 14, fontWeight: 700, cursor: "pointer" }}>
-          {copy[2]}
-        </button>
-      )}
-    </div>
-  );
-}
-
-// ─── Thread Card ──────────────────────────────────────────────────────────────
-const ThreadCard = memo(function ThreadCard({ thread, onClick, session, userVotes, onVote, onLoginRequired, onTickerClick, onToggleBookmark, T, isMobile = false }) {
-  const [hov, setHov] = useState(false);
-  const myVote = userVotes?.[thread.id] ?? 0;
-  const images = (thread.media_urls || []).filter(m => m.type === "image");
-  const bodyPreview = stripMarkdown(thread.body);
-  const railColor = (TAG_META[thread.thesis_type] || {}).color || T.border;
-  const metrics = [
-    thread.target_price ? { icon: "target", label: "Target", value: `₹${Number(thread.target_price).toLocaleString("en-IN")}` } : null,
-    thread.expected_cagr ? { icon: "trendUp", label: "Exp. CAGR", value: `${thread.expected_cagr}%`, color: T.green } : null,
-    thread.time_horizon ? { icon: "clock", label: "Horizon", value: thread.time_horizon } : null,
-  ].filter(Boolean);
-  const clamp = (n) => ({ display: "-webkit-box", WebkitLineClamp: n, WebkitBoxOrient: "vertical", overflow: "hidden" });
-
-  return (
-    <article
-      onClick={onClick}
-      onMouseEnter={() => setHov(true)}
-      onMouseLeave={() => setHov(false)}
-      style={{
-        cursor: "pointer", background: T.surface, display: "flex", flexDirection: "column",
-        border: `1px solid ${hov ? T.borderStrong : T.border}`,
-        borderRadius: R.lg, marginBottom: 12, overflow: "hidden",
-        transition: `border-color ${MOTION.base}, box-shadow ${MOTION.base}, transform ${MOTION.base}`,
-        boxShadow: hov ? elevate(T, 2) : elevate(T, 1),
-        transform: hov ? "translateY(-1px)" : "translateY(0)",
-        fontFamily: "'IBM Plex Sans', sans-serif",
-      }}
-    >
-      <div style={{ height: 2, flexShrink: 0, background: `linear-gradient(90deg, ${withAlpha(railColor, 0.75)}, ${withAlpha(railColor, 0)} 75%)` }} />
-
-      <div style={{ flex: 1, minWidth: 0, padding: isMobile ? "14px 16px" : "18px 22px 16px" }}>
-        {/* Classification row */}
-        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
-          {thread.ticker && <TickerBadge ticker={thread.ticker} T={T} onTickerClick={onTickerClick} />}
-          {thread.thesis_type && <ThesisTypeBadge type={thread.thesis_type} T={T} compact />}
-          {(thread.tags || []).slice(0, 2).map(tag => (
-            <span key={tag} style={{ fontSize: 12, fontWeight: 500, color: T.muted }}>#{tag.toLowerCase()}</span>
-          ))}
-          {thread.is_pinned && (
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 5, marginLeft: "auto", fontSize: 12, fontWeight: 600, color: T.muted }}>
-              <Icon name="pin" size={11} color={T.muted} /> Pinned
-            </span>
-          )}
-        </div>
-
-        <div style={{ display: "flex", gap: 18, alignItems: "flex-start" }}>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <h2 style={{ margin: "0 0 8px", fontFamily: SERIF, fontSize: isMobile ? 16 : 17, fontWeight: 600, color: T.text, lineHeight: 1.38, letterSpacing: "-0.01em" }}>{thread.title}</h2>
-
-            {thread.bull_case ? (
-              <div style={{ display: "flex", flexDirection: isMobile ? "column" : "row", border: `1px solid ${T.border}`, borderRadius: R.md, overflow: "hidden", background: T.bg }}>
-                <div style={{ flex: 1, minWidth: 0, padding: "12px 15px", background: withAlpha(T.green, 0.04), boxShadow: `inset 2px 0 0 ${T.green}` }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12, fontWeight: 700, color: T.green, marginBottom: 5 }}>
-                    <Icon name="trendUp" size={11} color={T.green} strokeWidth={2.3} /> Bull case
-                  </div>
-                  <div style={{ fontSize: 13, color: T.subtext, lineHeight: 1.6, ...clamp(2) }}>{stripMarkdown(thread.bull_case)}</div>
-                </div>
-                {thread.bear_case && (
-                  <>
-                    <div style={{ width: isMobile ? "100%" : 1, height: isMobile ? 1 : "auto", background: T.border }} />
-                    <div style={{ flex: 1, minWidth: 0, padding: "12px 15px", background: withAlpha(T.red, 0.035), boxShadow: isMobile ? "none" : `inset 2px 0 0 ${T.red}` }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12, fontWeight: 700, color: T.red, marginBottom: 5 }}>
-                        <Icon name="trendDown" size={11} color={T.red} strokeWidth={2.3} /> Bear case
-                      </div>
-                      <div style={{ fontSize: 13, color: T.subtext, lineHeight: 1.6, ...clamp(2) }}>{stripMarkdown(thread.bear_case)}</div>
-                    </div>
-                  </>
-                )}
-              </div>
-            ) : (
-              <div style={{ fontSize: 13.5, color: T.subtext, lineHeight: 1.65, ...clamp(isMobile ? 3 : 2) }}>{bodyPreview}</div>
-            )}
-
-            {metrics.length > 0 && (
-              <div style={{ display: "flex", flexWrap: "wrap", marginTop: 12 }}>
-                {metrics.map((m, i) => (
-                  <div key={m.label} style={{ display: "flex", flexDirection: "column", gap: 3, padding: i === 0 ? "0 18px 0 0" : "0 18px", borderLeft: i > 0 ? `1px solid ${T.border}` : "none" }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12, color: T.muted, fontWeight: 500 }}>
-                      <Icon name={m.icon} size={11} color={T.muted} /> {m.label}
-                    </div>
-                    <div style={{ fontSize: 13.5, fontWeight: 600, color: m.color || T.text, fontFamily: MONO, letterSpacing: "-0.01em" }}>{m.value}</div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {images.length > 0 && !isMobile && (
-            <img src={images[0].url} alt="" style={{ width: 112, height: 84, borderRadius: R.md, objectFit: "cover", border: `1px solid ${T.border}`, flexShrink: 0 }} />
-          )}
-        </div>
-
-        {/* Footer */}
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginTop: 14, paddingTop: 12, borderTop: `1px solid ${T.borderSubtle}`, flexWrap: "wrap" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-            <Avatar name={thread.author_display_name} size={24} T={T} />
-            <span style={{ fontSize: 12.5, fontWeight: 600, color: T.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{thread.author_display_name || "Anon"}</span>
-            <span style={{ fontSize: 12.5, color: T.muted, flexShrink: 0 }}>{timeAgo(thread.created_at)}</span>
-            {isMobile && (thread.reply_count || 0) === 0 && <span style={{ fontSize: 11.5, fontWeight: 600, color: T.accent, flexShrink: 0 }}>· No replies yet</span>}
-          </div>
-          <div style={{ display: "flex", alignItems: "center", gap: isMobile ? 8 : 10, flexShrink: isMobile ? 1 : 0, flexWrap: "wrap", minWidth: 0 }}>
-            {!isMobile && <NeedsTake thread={thread} T={T} />}
-            <div onClick={e => e.stopPropagation()}>
-              <VoteButton upvotes={thread.upvotes} downvotes={thread.downvotes} userVote={myVote} onVote={session ? (v) => onVote(thread.id, "thread", v) : null} onLoginRequired={onLoginRequired} T={T} compact />
-            </div>
-            <div onClick={e => e.stopPropagation()}>
-              <BookmarkButton isSaved={!!thread.is_saved} onToggle={session ? () => onToggleBookmark?.(thread.id) : null} onLoginRequired={onLoginRequired} T={T} compact />
-            </div>
-            <StatPill icon="message" value={thread.reply_count || 0} T={T} />
-            {thread.view_count > 0 && <StatPill icon="eye" value={thread.view_count} T={T} />}
-          </div>
-        </div>
-      </div>
-    </article>
+    <aside className="fx-rail">
+      {pulse.list.length > 0 && <div><h3>Stocks being debated</h3>{pulse.list.slice(0, 6).map(s => <StockLine key={s.ticker} s={s} on={stock === s.ticker} onPick={onStock} />)}</div>}
+      {pulse.members.length > 0 && <div><h3>Members with the most agreement</h3>{pulse.members.map(m => <div key={m.id || m.name} className="fx-mem"><Avatar name={m.name} size={32} /><div><b>{m.name}</b><span>{plural(m.agrees, "agree")} on {plural(m.posts, "post")}</span></div></div>)}</div>}
+      <p className="fx-note">Posts are members' own opinions, not investment advice. Check the numbers yourself before you trade.</p>
+    </aside>
   );
 });
 
-// ─── Reply Composer ───────────────────────────────────────────────────────────
-function ReplyComposer({ threadId, parentReplyId, parentAuthor, session, onSubmitted, onCancel, T, isMobile = false }) {
-  const getToken = useToken();
-  const [body, setBody] = useState(parentAuthor ? `@${parentAuthor} ` : "");
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState("");
-  const [mediaItems, setMediaItems] = useState([]);
-  const [previewMode, setPreviewMode] = useState(false);
-  const textRef = useRef();
-  const pasteRef = useRef(null);
+// ─── 10. Feed ────────────────────────────────────────────────────────────────
+const feedKey = (v, uid) => `te_forum_feed_v4_${uid || "guest"}_${v.tab}_${v.stance || ""}_${v.stock || ""}`;
+const feedMem = new Map();
 
-  // @mention autocomplete state
-  const [mentionQuery, setMentionQuery] = useState("");       // text after @
-  const [mentionAnchor, setMentionAnchor] = useState(null);  // caret position at @
-  const [mentionSuggestions, setMentionSuggestions] = useState([]);
-  const [mentionIndex, setMentionIndex] = useState(0);
-  const [participants, setParticipants] = useState([]);
-  const mentionOpen = mentionQuery !== null && mentionQuery !== undefined && mentionAnchor !== null;
+function Feed({ hidden, bridge, pulseRows, pulseReady, refreshPulse, onCompose, onVote, onSave, onShare }) {
+  const { me } = useForum(), uid = me?.id || null;
+  const [view, setView] = useState({ tab: "latest", stance: null, stock: null });
+  const [search, setSearch] = useState(""), [q, setQ] = useState("");
+  const [items, setItems] = useState(() => local.get(feedKey({ tab: "latest" }, uid))?.items || []);
+  const [more, setMore] = useState(false), [status, setStatus] = useState("loading"), [err, setErr] = useState(""), [adding, setAdding] = useState(false);
+  const [fresh, setFresh] = useState(0), [seed, setSeed] = useState(null);
+  const [lastSeen] = useState(() => { const v = local.get("te_forum_seen"); local.set("te_forum_seen", Date.now()); return v || Date.now(); });
+  const seq = useRef(0), last = useRef(0), itemsRef = useRef(items); itemsRef.current = items;
+  const pulse = useMemo(() => summarise(pulseRows), [pulseRows]);
 
-  // Fetch thread participants once on mount
-  useEffect(() => {
-    (async () => {
-      try {
-        const token = await getToken();
-        const replies = await sbFetch(`forum_replies?thread_id=eq.${threadId}&select=author_display_name,author_id`, {}, token).catch(() => []);
-        const seen = new Set();
-        const names = [];
-        (replies || []).forEach(r => {
-          const name = r.author_display_name;
-          if (name && !seen.has(name) && r.author_id !== session?.user?.id) { seen.add(name); names.push(name); }
-        });
-        setParticipants(names);
-      } catch {}
-    })();
-  }, [threadId]); // eslint-disable-line
+  useEffect(() => { const h = setTimeout(() => setQ(search.trim()), 250); return () => clearTimeout(h); }, [search]);
+  useEffect(() => { if (!uid) setView(v => (v.tab === "mine" || v.tab === "saved" ? { ...v, tab: "latest" } : v)); }, [uid]);
 
-  const handleBodyChange = (e) => {
-    const val = e.target.value;
-    setBody(val);
-    const pos = e.target.selectionStart;
-    // Find if cursor is in an @mention
-    const textUpToCursor = val.slice(0, pos);
-    const match = textUpToCursor.match(/@([\w\s.]*)$/);
-    if (match) {
-      setMentionQuery(match[1]);
-      setMentionAnchor(pos - match[0].length);
-      setMentionIndex(0);
-      const q = match[1].toLowerCase();
-      setMentionSuggestions(participants.filter(n => n.toLowerCase().includes(q)).slice(0, 6));
-    } else {
-      setMentionQuery(null);
-      setMentionAnchor(null);
-      setMentionSuggestions([]);
+  const load = useCallback(async ({ quiet } = {}) => {
+    const n = ++seq.current, key = feedKey(view, uid);
+    if (!quiet) {
+      const hit = !q && (feedMem.get(key) || local.get(key));
+      if (hit?.items) { setItems(hit.items); setMore(!!hit.more); setStatus("ready"); if (Date.now() - hit.ts < FEED_FRESH_MS && feedMem.has(key)) return; }
+      else { setItems([]); setStatus("loading"); }
     }
-  };
-
-  const insertMention = (name) => {
-    if (mentionAnchor === null) return;
-    const before = body.slice(0, mentionAnchor);
-    const after = body.slice(textRef.current?.selectionStart ?? mentionAnchor + 1 + mentionQuery.length);
-    const inserted = `@${name} `;
-    const newBody = before + inserted + after;
-    setBody(newBody);
-    setMentionQuery(null);
-    setMentionAnchor(null);
-    setMentionSuggestions([]);
-    setTimeout(() => {
-      if (textRef.current) {
-        const cur = before.length + inserted.length;
-        textRef.current.focus();
-        textRef.current.setSelectionRange(cur, cur);
-      }
-    }, 0);
-  };
-
-  const handleKeyDown = (e) => {
-    if (!mentionOpen || !mentionSuggestions.length) return;
-    if (e.key === "ArrowDown") { e.preventDefault(); setMentionIndex(i => Math.min(i + 1, mentionSuggestions.length - 1)); }
-    else if (e.key === "ArrowUp") { e.preventDefault(); setMentionIndex(i => Math.max(i - 1, 0)); }
-    else if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); insertMention(mentionSuggestions[mentionIndex]); }
-    else if (e.key === "Escape") { setMentionQuery(null); setMentionAnchor(null); setMentionSuggestions([]); }
-  };
-
-  const submit = async () => {
-    if (!body.trim() || body.trim().length < 3) return;
-    setSubmitting(true); setError("");
+    setErr("");
     try {
-      await sbFetch("forum_replies", {
-        method: "POST",
-        body: JSON.stringify({
-          thread_id: threadId, parent_reply_id: parentReplyId || null,
-          author_id: session.user.id,
-          author_display_name: session.user.user_metadata?.full_name || session.user.email?.split("@")[0] || "Anonymous",
-          body: body.trim(), media_urls: mediaItems.filter(m => m.url),
-        })
-      }, await getToken());
-      setBody(""); setMediaItems([]);
-      onSubmitted?.();
-    } catch (err) { console.error(err); setError(err?.message || "Failed to post."); }
-    finally { setSubmitting(false); }
-  };
+      const r = await fetchFeed({ tab: view.tab, stance: view.stance, ticker: view.stock, q, userId: uid });
+      if (n !== seq.current) return;
+      // A quiet refresh must not collapse pages the reader has already loaded.
+      setItems(prev => { if (!quiet || prev.length <= PAGE_SIZE) return r.items; const ids = new Set(r.items.map(t => t.id)); return [...r.items, ...prev.filter(t => !ids.has(t.id))]; });
+      if (!quiet || itemsRef.current.length <= PAGE_SIZE) setMore(r.more);
+      setStatus("ready"); setFresh(0); last.current = Date.now();
+      if (!q) { const v = { ...r, ts: Date.now() }; feedMem.set(key, v); local.set(key, v); }
+    } catch (e) {
+      if (n !== seq.current) return;
+      if (!itemsRef.current.length || q) { setErr(e.message); setStatus("error"); }
+    }
+  }, [view, q, uid]);
+  useEffect(() => { load(); }, [load]);
 
-  return (
-    <div style={{ fontFamily: "'IBM Plex Sans', sans-serif", position: "relative" }}>
-      <div onFocusCapture={e => { e.currentTarget.style.borderColor = withAlpha(T.accent, 0.5); e.currentTarget.style.boxShadow = `0 0 0 3px ${withAlpha(T.accent, 0.1)}`; }} onBlurCapture={e => { e.currentTarget.style.borderColor = T.border; e.currentTarget.style.boxShadow = "none"; }} style={{ border: `1px solid ${T.border}`, borderRadius: R.lg, overflow: "visible", background: T.surface, position: "relative", transition: `border-color ${MOTION.fast}, box-shadow ${MOTION.fast}` }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "2px 6px 2px 0", borderBottom: `1px solid ${T.borderSubtle}`, background: withAlpha(T.text, 0.015), borderRadius: "14px 14px 0 0" }}>
-          <MarkdownToolbar textareaRef={textRef} value={body} onChange={setBody} T={T} />
-          <div style={{ display: "flex", background: T.mutedFill, borderRadius: 6, padding: 2, marginRight: 8 }}>
-            <button onClick={() => setPreviewMode(false)} type="button" style={{ padding: "3px 10px", borderRadius: 4, border: "none", background: !previewMode ? T.surface : "transparent", color: !previewMode ? T.text : T.subtext, fontSize: 11.5, fontWeight: 600, cursor: "pointer" }}>Write</button>
-            <button onClick={() => setPreviewMode(true)} type="button" style={{ padding: "3px 10px", borderRadius: 4, border: "none", background: previewMode ? T.surface : "transparent", color: previewMode ? T.text : T.subtext, fontSize: 11.5, fontWeight: 600, cursor: "pointer" }}>Preview</button>
-          </div>
-        </div>
-        {previewMode
-          ? <div style={{ padding: "12px 16px", minHeight: 100, fontSize: 14, lineHeight: 1.7, color: T.text }} dangerouslySetInnerHTML={{ __html: renderMarkdown(body) || "<span style='opacity:0.4'>Nothing yet…</span>" }} />
-          : (
-            <div style={{ position: "relative" }}>
-              <textarea
-                ref={textRef}
-                value={body}
-                onChange={handleBodyChange}
-                onKeyDown={handleKeyDown}
-                onPaste={e => { if (pasteRef.current) pasteRef.current(e); }}
-                placeholder={parentAuthor ? `Reply to @${parentAuthor}…` : "Share your perspective…"}
-                style={{ width: "100%", minHeight: 110, border: "none", outline: "none", padding: "12px 16px", fontSize: 14, color: T.text, background: "transparent", resize: "vertical", fontFamily: "inherit", lineHeight: 1.7, boxSizing: "border-box" }}
-              />
-              {/* @mention dropdown */}
-              {mentionOpen && mentionSuggestions.length > 0 && (
-                <div style={{ position: "absolute", bottom: "100%", left: 12, zIndex: 200, background: T.surface, border: `1px solid ${withAlpha(T.accent, 0.25)}`, borderRadius: 10, boxShadow: `0 8px 28px ${withAlpha(T.text, 0.15)}`, minWidth: 200, overflow: "hidden" }}>
-                  <div style={{ padding: "6px 10px 4px", fontSize: 9, fontWeight: 800, color: T.muted, textTransform: "uppercase", letterSpacing: "0.07em", borderBottom: `1px solid ${withAlpha(T.text, 0.06)}` }}>Mention a participant</div>
-                  {mentionSuggestions.map((name, i) => (
-                    <button
-                      key={name}
-                      onMouseDown={e => { e.preventDefault(); insertMention(name); }}
-                      style={{ display: "flex", alignItems: "center", gap: 8, width: "100%", padding: "8px 12px", border: "none", background: i === mentionIndex ? withAlpha(T.accent, 0.1) : "transparent", color: i === mentionIndex ? T.accent : T.text, cursor: "pointer", fontSize: 13, fontWeight: i === mentionIndex ? 700 : 500, textAlign: "left" }}
-                    >
-                      <Avatar name={name} size={22} T={T} />
-                      <span>@{name}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )
-        }
-      </div>
-      <div style={{ marginTop: 8 }}>
-        <MediaUploader onFilesAdded={m => setMediaItems(p => [...p, m])} userId={session?.user?.id} token={session?.access_token} T={T} isMobile={isMobile} pasteHandlerRef={pasteRef} />
-      </div>
-      <MediaPreview items={mediaItems} T={T} />
-      {participants.length > 0 && !mentionOpen && !previewMode && (
-        <div style={{ marginTop: 6, fontSize: 11, color: T.muted }}>
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><Icon name="bulb" size={12} color={T.muted} /> Type <span style={{ fontWeight: 700, color: T.accent }}>@</span> to mention a participant</span>
-        </div>
-      )}
-      <div style={{ display: "flex", gap: 8, marginTop: 10, justifyContent: "flex-end", alignItems: "center" }}>
-        {error && <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, color: T.red, flex: 1 }}><Icon name="alert" size={12} color={T.red} />{error}</span>}
-        {onCancel && <button onClick={onCancel} type="button" style={{ padding: "8px 16px", background: "none", border: `1px solid ${withAlpha(T.text, 0.12)}`, borderRadius: 8, color: T.subtext, cursor: "pointer", fontSize: 13, fontWeight: 600 }}>Cancel</button>}
-        <button onClick={submit} disabled={submitting || !body.trim()} type="button" style={{ height: 36, padding: "0 20px", ...primaryBtn(T), border: "none", borderRadius: R.sm, cursor: submitting || !body.trim() ? "not-allowed" : "pointer", fontSize: 13.5, fontWeight: 700, opacity: submitting || !body.trim() ? 0.4 : 1 }}>
-          {submitting ? "Posting…" : "Post Reply"}
-        </button>
-      </div>
-    </div>
-  );
-}
-
-// ─── Reply Card ───────────────────────────────────────────────────────────────
-const GhostAction = ({ icon, label, onClick, color, T, disabled }) => (
-  <button
-    onClick={onClick} disabled={disabled}
-    onMouseEnter={e => { e.currentTarget.style.background = withAlpha(color || T.text, 0.07); }}
-    onMouseLeave={e => { e.currentTarget.style.background = "transparent"; }}
-    style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "5px 10px", background: "transparent", border: "none", borderRadius: R.sm, cursor: "pointer", color: color || T.subtext, fontSize: 12.5, fontWeight: 600, transition: `background ${MOTION.fast}` }}
-  >
-    <Icon name={icon} size={12} color="currentColor" strokeWidth={1.9} /> {label}
-  </button>
-);
-
-const ReplyCard = memo(function ReplyCard({ reply, threadId, depth = 0, session, userVotes, onVote, onLoginRequired, onReplyPosted, onReplyDeleted, onReplyUpdated, T, isMobile = false, postIndex, totalPosts, refCallback, opAuthorId }) {
-  const getToken = useToken();
-  const [showComposer, setShowComposer] = useState(false);
-  const [hov, setHov] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const [editing, setEditing] = useState(false);
-  const [editBody, setEditBody] = useState(reply.body);
-  const [editSaving, setEditSaving] = useState(false);
-  const [editError, setEditError] = useState("");
-  const editRef = useRef();
-  const myVote = userVotes?.[reply.id] ?? 0;
-  const isOwner = session?.user?.id && reply.author_id === session.user.id;
-  const isOp = opAuthorId && reply.author_id === opAuthorId;
-
-  const handleDelete = async () => {
-    setDeleting(true);
+  const loadMore = async () => {
+    const n = seq.current; setAdding(true);
     try {
-      await sbFetch(`forum_replies?id=eq.${reply.id}`, { method: "DELETE" }, await getToken());
-      onReplyDeleted?.(reply.id);
-    } catch (err) { console.error(err); setDeleting(false); setConfirmDelete(false); }
+      const r = await fetchFeed({ tab: view.tab, stance: view.stance, ticker: view.stock, q, userId: uid, offset: items.length });
+      if (n === seq.current) { setItems(p => { const ids = new Set(p.map(t => t.id)); return [...p, ...r.items.filter(t => !ids.has(t.id))]; }); setMore(r.more); }
+    } catch (e) { bridge.toast(e.message, "error"); } finally { setAdding(false); }
   };
 
-  const handleEditSave = async () => {
-    if (!editBody.trim()) return;
-    setEditSaving(true); setEditError("");
-    try {
-      await sbFetch(`forum_replies?id=eq.${reply.id}`, {
-        method: "PATCH",
-        headers: { Prefer: "return=representation" },
-        body: JSON.stringify({ body: editBody.trim() })
-      }, await getToken());
-      onReplyUpdated?.(reply.id, editBody.trim());
-      setEditing(false);
-    } catch (err) { console.error(err); setEditError(err?.message || "Save failed."); }
-    finally { setEditSaving(false); }
-  };
-
-  const indent = isMobile ? 14 : 28;
-
-  return (
-    <div ref={refCallback} data-post-index={postIndex} style={{ marginLeft: depth > 0 ? indent : 0, position: "relative", fontFamily: "'IBM Plex Sans', sans-serif" }}>
-      {depth > 0 && <div style={{ position: "absolute", left: -(indent / 2), top: -10, bottom: 18, width: 1.5, background: T.border, borderRadius: 2 }} />}
-      <div
-        onMouseEnter={() => setHov(true)} onMouseLeave={() => setHov(false)}
-        style={{ background: T.surface, border: `1px solid ${hov ? T.borderStrong : T.border}`, borderRadius: R.lg, padding: isMobile ? "14px 16px" : "16px 20px", transition: `border-color ${MOTION.base}, box-shadow ${MOTION.base}`, boxShadow: hov ? elevate(T, 1) : "none" }}
-      >
-        {/* Header */}
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, marginBottom: 12 }}>
-          <div style={{ display: "flex", gap: 11, alignItems: "center", minWidth: 0 }}>
-            <Avatar name={reply.author_display_name} size={isMobile ? 28 : 30} T={T} />
-            <div style={{ minWidth: 0 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <span style={{ fontSize: 14, fontWeight: 600, color: T.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{reply.author_display_name || "Anon"}</span>
-                {isOp && <span style={{ fontSize: 11, fontWeight: 600, color: T.accent, background: withAlpha(T.accent, 0.1), padding: "1px 8px", borderRadius: R.pill }}>Author</span>}
-              </div>
-              <div style={{ fontSize: 12, color: T.muted, marginTop: 1 }}>{timeAgo(reply.created_at)}</div>
-            </div>
-          </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
-            {isOwner && !editing && (confirmDelete
-              ? <>
-                  <span style={{ fontSize: 12, color: T.muted }}>Delete this reply?</span>
-                  <button onClick={handleDelete} disabled={deleting} style={{ padding: "5px 12px", background: T.red, color: "#fff", border: "none", borderRadius: R.sm, fontSize: 12, fontWeight: 700, cursor: "pointer" }}>{deleting ? "…" : "Delete"}</button>
-                  <button onClick={() => setConfirmDelete(false)} style={{ padding: "5px 10px", background: "none", border: `1px solid ${T.border}`, borderRadius: R.sm, fontSize: 12, fontWeight: 600, color: T.subtext, cursor: "pointer" }}>Cancel</button>
-                </>
-              : <div style={{ display: "flex", gap: 2, opacity: hov || isMobile ? 1 : 0.55, transition: `opacity ${MOTION.fast}` }}>
-                  <GhostAction icon="edit" label="Edit" T={T} onClick={() => { setEditing(true); setEditBody(reply.body); }} />
-                  <GhostAction icon="trash" label="Delete" T={T} color={T.red} onClick={() => setConfirmDelete(true)} />
-                </div>
-            )}
-            {postIndex != null && <span style={{ fontSize: 12, color: T.muted, fontFamily: "'IBM Plex Mono', monospace" }}>#{postIndex}</span>}
-          </div>
-        </div>
-
-        {/* Body or edit mode */}
-        {editing ? (
-          <div style={{ marginBottom: 12 }}>
-            <textarea
-              ref={editRef} value={editBody} onChange={e => setEditBody(e.target.value)}
-              style={{ width: "100%", minHeight: 110, border: `1px solid ${withAlpha(T.accent, 0.4)}`, borderRadius: R.md, padding: "12px 14px", fontSize: 14.5, color: T.text, background: T.bg, resize: "vertical", fontFamily: "inherit", lineHeight: 1.7, outline: "none", boxSizing: "border-box" }}
-            />
-            {editError && <div style={{ fontSize: 12.5, color: T.red, marginTop: 6 }}>{editError}</div>}
-            <div style={{ display: "flex", gap: 8, marginTop: 10, justifyContent: "flex-end" }}>
-              <button onClick={() => { setEditing(false); setEditError(""); }} style={{ padding: "8px 16px", background: "none", border: `1px solid ${T.border}`, borderRadius: R.sm, color: T.subtext, cursor: "pointer", fontSize: 13, fontWeight: 600 }}>Cancel</button>
-              <button onClick={handleEditSave} disabled={editSaving || !editBody.trim()} style={{ padding: "8px 20px", ...primaryBtn(T), border: "none", borderRadius: R.sm, cursor: editSaving ? "not-allowed" : "pointer", fontSize: 13, fontWeight: 700, opacity: editSaving ? 0.6 : 1 }}>{editSaving ? "Saving…" : "Save"}</button>
-            </div>
-          </div>
-        ) : (
-          <>
-            <div dangerouslySetInnerHTML={{ __html: renderMarkdown(reply.body) }} />
-            <MediaPreview items={reply.media_urls || []} T={T} />
-          </>
-        )}
-
-        {/* Footer */}
-        {!editing && (
-          <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 12 }}>
-            <VoteButton upvotes={reply.upvotes} downvotes={reply.downvotes} userVote={myVote} onVote={session ? (v) => onVote(reply.id, "reply", v) : null} onLoginRequired={onLoginRequired} T={T} compact />
-            {depth < 4 && session && (
-              <GhostAction icon="reply" label="Reply" T={T} color={showComposer ? T.accent : undefined} onClick={() => setShowComposer(!showComposer)} />
-            )}
-          </div>
-        )}
-
-        {showComposer && !editing && (
-          <div style={{ marginTop: 16, paddingTop: 16, borderTop: `1px solid ${T.borderSubtle}` }}>
-            <ReplyComposer threadId={threadId} parentReplyId={reply.id} parentAuthor={reply.author_display_name} session={session} T={T} isMobile={isMobile} onSubmitted={() => { setShowComposer(false); onReplyPosted?.(); }} onCancel={() => setShowComposer(false)} />
-          </div>
-        )}
-      </div>
-
-      {reply.children?.map(child => (
-        <div key={child.id} style={{ marginTop: 10 }}>
-          <ReplyCard
-            reply={child} threadId={threadId} depth={depth + 1} session={session}
-            userVotes={userVotes} onVote={onVote} onLoginRequired={onLoginRequired}
-            onReplyPosted={onReplyPosted} onReplyDeleted={onReplyDeleted} onReplyUpdated={onReplyUpdated}
-            T={T} isMobile={isMobile} opAuthorId={opAuthorId}
-          />
-        </div>
-      ))}
-    </div>
-  );
-});
-
-// ─── Premium Composer ─────────────────────────────────────────────────────────
-// ─── Ticker Autocomplete ──────────────────────────────────────────────────────
-function TickerAutocomplete({ value, onChange, inputStyle, T }) {
-  const [suggestions, setSuggestions] = useState([]);
-  const [open, setOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const debounceRef = useRef(null);
-  const wrapperRef = useRef(null);
-
-  // Close dropdown on outside click
+  // Coming back to the tab refreshes quietly; an idle or hidden tab costs nothing.
   useEffect(() => {
-    const handler = (e) => { if (wrapperRef.current && !wrapperRef.current.contains(e.target)) setOpen(false); };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, []);
+    const h = () => { if (document.visibilityState === "visible" && Date.now() - last.current > FEED_FRESH_MS) { load({ quiet: true }); refreshPulse(); } };
+    document.addEventListener("visibilitychange", h); return () => document.removeEventListener("visibilitychange", h);
+  }, [load, refreshPulse]);
+  useEffect(() => {
+    const ch = supabase.channel("forum:feed")
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "forum_threads" }, p => setItems(ts => (ts.some(t => t.id === p.new.id) ? ts.map(t => (t.id === p.new.id ? { ...t, ...pickLive(p.new) } : t)) : ts)))
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "forum_threads" }, p => { if (p.new.author_id !== uid && !itemsRef.current.some(t => t.id === p.new.id)) setFresh(n => n + 1); })
+      .on("postgres_changes", { event: "DELETE", schema: "public", table: "forum_threads" }, p => setItems(ts => (ts.some(t => t.id === p.old?.id) ? ts.filter(t => t.id !== p.old.id) : ts)))
+      .subscribe();
+    return () => { supabase.removeChannel(ch); };
+  }, [uid]);
 
-  const fetchSuggestions = useCallback(async (q) => {
-    if (!q || q.length < 1) { setSuggestions([]); setOpen(false); return; }
-    setLoading(true);
-    try {
-      // Search by ticker prefix OR company name containing the query
-      const url = `bhav_copy?or=(ticker.ilike.${encodeURIComponent(q + "%")},name.ilike.${encodeURIComponent("%" + q + "%")})&select=ticker,name&order=ticker.asc&limit=8`;
-      const data = await sbFetch(url, {});
-      // Deduplicate by ticker
-      const seen = new Set();
-      const unique = (Array.isArray(data) ? data : []).filter(r => { if (seen.has(r.ticker)) return false; seen.add(r.ticker); return true; });
-      setSuggestions(unique);
-      setOpen(unique.length > 0);
-    } catch { setSuggestions([]); setOpen(false); }
-    finally { setLoading(false); }
-  }, []);
+  // Lets the root (votes, thread page, publishing) update rows without owning the list.
+  // Caches are only dropped, never edited: a cached copy may be in another order.
+  useEffect(() => {
+    bridge.patch = (id, fn) => { feedMem.clear(); setItems(ts => (ts.some(t => t.id === id) ? ts.map(t => (t.id === id ? fn(t) : t)) : ts)); };
+    bridge.remove = id => { feedMem.clear(); local.del(feedKey(view, uid)); setItems(ts => ts.filter(t => t.id !== id)); };
+    bridge.add = t => { feedMem.clear(); setItems(ts => [t, ...ts.filter(x => x.id !== t.id)]); };
+  }, [bridge, view, uid]);
 
-  const handleChange = (e) => {
-    const val = e.target.value.toUpperCase();
-    onChange(val);
-    clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(() => fetchSuggestions(val), 220);
-  };
+  const pickStock = useCallback(s => { setView(v => ({ ...v, stock: s, tab: s ? "latest" : v.tab })); setSearch(""); setQ(""); }, []);
+  const argue = useCallback(s => { if (!me) { bridge.login(); return; } setSearch(""); setQ(""); setSeed({ ...s }); }, [me, bridge]);
+  const posted = t => { if (view.tab !== "latest" || view.stance || (view.stock && view.stock !== t.ticker)) setView(v => ({ tab: "latest", stance: null, stock: v.stock === t.ticker ? v.stock : null })); bridge.add(t); refreshPulse(); bridge.toast("Posted"); };
 
-  const handleSelect = (item) => {
-    onChange(item.ticker);
-    setSuggestions([]);
-    setOpen(false);
-  };
-
+  const room = view.stock && (pulse.list.find(s => s.ticker === view.stock) || { ticker: view.stock, bull: [], bear: [], n: 0 });
+  const hero = q ? null : room || pulse.debate;
+  const tabs = [["latest", "Latest"], ["hot", "Hot"], ["top", "Most agreed"], ["unanswered", "Unanswered"], ...(me ? [["saved", "Saved"], ["mine", "Your posts"]] : [])];
+  const empty = q ? [`Nothing matches “${q}”`, "Try a ticker like CDSL, or fewer words."]
+    : view.tab === "saved" ? ["Nothing saved yet", "Use the bookmark on any thesis to keep it here."]
+    : view.tab === "mine" ? ["You haven't posted yet", "Pick a stock you follow and say where it goes next, and why."]
+    : view.tab === "unanswered" ? ["Every thesis has a reply", "Nothing is waiting for an answer right now."]
+    : ["No theses here yet", "Pick a stock you follow and say where it goes next, and why."];
   return (
-    <div ref={wrapperRef} style={{ position: "relative" }}>
-      <input
-        value={value}
-        onChange={handleChange}
-        onFocus={() => suggestions.length > 0 && setOpen(true)}
-        placeholder="RELIANCE"
-        autoComplete="off"
-        style={{ ...inputStyle, fontFamily: "'IBM Plex Mono', monospace", fontWeight: 800, letterSpacing: "0.04em" }}
-      />
-      {open && (
-        <div style={{
-          position: "absolute", top: "calc(100% + 4px)", left: 0, right: 0,
-          background: T.surface, border: `1px solid ${withAlpha(T.text, 0.12)}`,
-          borderRadius: 10, boxShadow: `0 8px 28px ${withAlpha(T.text, 0.12)}`,
-          zIndex: 2000, overflow: "hidden",
-        }}>
-          {loading && (
-            <div style={{ padding: "10px 14px", fontSize: 12, color: T.muted }}>Searching…</div>
-          )}
-          {!loading && suggestions.map((item, i) => (
-            <div
-              key={item.ticker + i}
-              onMouseDown={() => handleSelect(item)}
-              style={{
-                display: "flex", alignItems: "center", gap: 10,
-                padding: "10px 14px", cursor: "pointer",
-                borderBottom: i < suggestions.length - 1 ? `1px solid ${withAlpha(T.text, 0.06)}` : "none",
-                transition: "background 0.1s",
-              }}
-              onMouseEnter={e => e.currentTarget.style.background = withAlpha(T.accent, 0.07)}
-              onMouseLeave={e => e.currentTarget.style.background = "transparent"}
-            >
-              <span style={{ fontFamily: "'IBM Plex Mono', monospace", fontWeight: 800, fontSize: 12, color: T.accent, minWidth: 80 }}>{item.ticker}</span>
-              <span style={{ fontSize: 12, color: T.subtext, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{item.name}</span>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function ThreadComposer({ session, T, onClose, onPosted }) {
-  const { isMobile } = useViewport(); const getToken = useToken();
-  const [step, setStep] = useState(1); // 1=basics, 2=thesis
-  const [title, setTitle] = useState(""); const [ticker, setTicker] = useState(""); const [body, setBody] = useState("");
-  const [thesisType, setThesisType] = useState("Bullish");
-  const [tags, setTags] = useState([]);
-  const [bullCase, setBullCase] = useState(""); const [bearCase, setBearCase] = useState("");
-  const [risks, setRisks] = useState(""); const [targetPrice, setTargetPrice] = useState(""); const [timeHorizon, setTimeHorizon] = useState(""); const [expectedCagr, setExpectedCagr] = useState("");
-  const [mediaItems, setMediaItems] = useState([]); const [submitting, setSubmitting] = useState(false); const [error, setError] = useState("");
-  const [previewMode, setPreviewMode] = useState(false);
-  const textRef = useRef();
-
-  const submit = async () => {
-    if (!title.trim() || !body.trim()) { setError("Title and analysis are required."); return; }
-    setSubmitting(true); setError("");
-    try {
-      const payload = {
-        author_id: session.user.id,
-        author_display_name: session.user.user_metadata?.full_name || session.user.email?.split("@")[0] || "Anonymous",
-        ticker: ticker.toUpperCase().trim() || null, title: title.trim(), body: body.trim(),
-        tags, media_urls: mediaItems.filter(m => m.url),
-        thesis_type: thesisType,
-        bull_case: bullCase.trim() || null, bear_case: bearCase.trim() || null,
-        risks: risks.trim() || null,
-        target_price: targetPrice ? parseFloat(targetPrice) : null,
-        time_horizon: timeHorizon.trim() || null,
-        expected_cagr: expectedCagr ? parseFloat(expectedCagr) : null,
-      };
-      const res = await sbFetch("forum_threads", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify(payload) }, await getToken());
-      onPosted?.(Array.isArray(res) ? res[0] : res);
-      onClose();
-    } catch (err) { console.error(err); setError(err.message || "Publish failed."); }
-    finally { setSubmitting(false); }
-  };
-
-  const inputStyle = { width: "100%", padding: "10px 13px", borderRadius: R.md, border: `1px solid ${T.border}`, background: T.surface, color: T.text, fontSize: 14, outline: "none", fontFamily: "inherit", boxSizing: "border-box" };
-  const labelStyle = { fontSize: 12.5, fontWeight: 600, color: T.subtext, display: "block", marginBottom: 7 };
-
-  return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(8,14,24,0.55)", backdropFilter: "blur(6px)", zIndex: 1000, display: "flex", alignItems: isMobile ? "flex-end" : "center", justifyContent: "center", padding: isMobile ? 0 : 24, fontFamily: "'IBM Plex Sans', sans-serif" }}>
-      <div className="te-scale-in" style={{ background: T.bg, width: "100%", maxWidth: 820, maxHeight: isMobile ? "96vh" : "90vh", borderRadius: isMobile ? "18px 18px 0 0" : R.xl, display: "flex", flexDirection: "column", overflow: "hidden", border: `1px solid ${T.border}`, boxShadow: "0 30px 80px rgba(0,0,0,0.28)" }}>
-
-        {/* Header */}
-        <div style={{ padding: "16px 24px", background: T.surface, borderBottom: `1px solid ${T.border}`, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <div>
-            <h2 style={{ fontSize: isMobile ? 17 : 19, fontWeight: 600, color: T.text, margin: 0, letterSpacing: "-0.015em" }}>Publish an investment thesis</h2>
-            <p style={{ fontSize: 12.5, color: T.muted, margin: "3px 0 0" }}>Structure your thesis like professional research.</p>
-          </div>
-          <button onClick={onClose} aria-label="Close" style={{ width: 32, height: 32, display: "inline-flex", alignItems: "center", justifyContent: "center", background: T.mutedFill, border: "none", borderRadius: R.sm, color: T.subtext, cursor: "pointer" }}><Icon name="close" size={13} strokeWidth={2} /></button>
-        </div>
-
-        {/* Step tabs */}
-        <div style={{ display: "flex", gap: 0, borderBottom: `1px solid ${T.border}`, padding: "0 16px", background: T.surface }}>
-          {[{ n: 1, label: "Basics" }, { n: 2, label: "Thesis" }].map(s => (
-            <button key={s.n} onClick={() => setStep(s.n)} style={{ padding: "10px 20px", borderTop: "none", borderLeft: "none", borderRight: "none", background: "transparent", color: step === s.n ? T.accent : T.muted, fontSize: 13, fontWeight: step === s.n ? 600 : 500, cursor: "pointer", borderBottom: step === s.n ? `2px solid ${T.accent}` : "2px solid transparent", marginBottom: -1 }}>
-              {s.n}. {s.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Content */}
-        <div style={{ flex: 1, overflowY: "auto", padding: isMobile ? "18px 16px" : "24px 28px" }}>
-          {error && <div style={{ marginBottom: 16, padding: "10px 14px", background: withAlpha(T.red, 0.08), border: `1px solid ${withAlpha(T.red, 0.25)}`, borderRadius: R.sm, color: T.red, fontSize: 13, display: "flex", alignItems: "center", gap: 8 }}><Icon name="alert" size={13} color={T.red} />{error}</div>}
-
-          {step === 1 && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-              <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 16 }}>
-                <div>
-                  <label style={labelStyle}>Ticker</label>
-                  <TickerAutocomplete value={ticker} onChange={setTicker} inputStyle={inputStyle} T={T} />
-                </div>
-                <div>
-                  <label style={labelStyle}>Thesis Type</label>
-                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                    {THESIS_TYPES.map(type => {
-                      const color = type === "Bullish" ? T.green : type === "Bearish" ? T.red : T.accent;
-                      return (
-                        <button key={type} onClick={() => setThesisType(type)} type="button" style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 12px", borderRadius: R.pill, border: `1px solid ${thesisType === type ? withAlpha(color, 0.5) : T.border}`, background: thesisType === type ? withAlpha(color, 0.1) : T.surface, color: thesisType === type ? color : T.subtext, fontSize: 12.5, fontWeight: 600, cursor: "pointer" }}>
-                          {THESIS_ICON[type] && <Icon name={THESIS_ICON[type]} size={11} color="currentColor" strokeWidth={2.2} />}{type}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-
-              <div>
-                <label style={labelStyle}>Headline</label>
-                <input value={title} onChange={e => setTitle(e.target.value)} placeholder="A compelling one-line investment case…" style={{ ...inputStyle, fontSize: isMobile ? 15 : 16.5, fontWeight: 600, letterSpacing: "-0.01em" }} />
-              </div>
-
-              <div>
-                <label style={labelStyle}>Tags</label>
-                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                  {["Thesis", "Risk", "Fundamental", "Technical", "Macro", "News"].map(tag => (
-                    <button key={tag} onClick={() => setTags(p => p.includes(tag) ? p.filter(t => t !== tag) : [...p, tag])} type="button" style={{ padding: "5px 12px", borderRadius: R.pill, border: `1px solid ${tags.includes(tag) ? withAlpha(T.accent, 0.5) : T.border}`, background: tags.includes(tag) ? T.accentFill : T.surface, color: tags.includes(tag) ? T.accent : T.subtext, fontSize: 12.5, fontWeight: 600, cursor: "pointer" }}>#
-                      {tag}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                  <label style={{ ...labelStyle, marginBottom: 0 }}>Analysis</label>
-                  <div style={{ display: "flex", background: T.mutedFill, borderRadius: 6, padding: 2 }}>
-                    <button onClick={() => setPreviewMode(false)} type="button" style={{ padding: "3px 10px", borderRadius: 4, border: "none", background: !previewMode ? T.surface : "transparent", color: !previewMode ? T.text : T.subtext, fontSize: 11.5, fontWeight: 600, cursor: "pointer" }}>Write</button>
-                    <button onClick={() => setPreviewMode(true)} type="button" style={{ padding: "3px 10px", borderRadius: 4, border: "none", background: previewMode ? T.surface : "transparent", color: previewMode ? T.text : T.subtext, fontSize: 11.5, fontWeight: 600, cursor: "pointer" }}>Preview</button>
-                  </div>
-                </div>
-                <div style={{ border: `1px solid ${T.border}`, borderRadius: R.md, overflow: "hidden", background: T.surface }}>
-                  <div style={{ borderBottom: `1px solid ${T.borderSubtle}`, background: withAlpha(T.text, 0.015) }}><MarkdownToolbar textareaRef={textRef} value={body} onChange={setBody} T={T} /></div>
-                  {previewMode
-                    ? <div style={{ padding: "14px 16px", minHeight: 180, fontSize: 14, lineHeight: 1.7, color: T.text }} dangerouslySetInnerHTML={{ __html: renderMarkdown(body) || "<span style='opacity:0.4'>Empty</span>" }} />
-                    : <textarea ref={textRef} value={body} onChange={e => setBody(e.target.value)} placeholder="Your detailed investment analysis, supported by data and reasoning…" style={{ width: "100%", minHeight: 200, border: "none", outline: "none", padding: "14px 16px", fontSize: 14, color: T.text, background: "transparent", resize: "vertical", fontFamily: "inherit", lineHeight: 1.7, boxSizing: "border-box" }} />
-                  }
-                </div>
-              </div>
-
-              <MediaUploader onFilesAdded={m => setMediaItems(p => [...p, m])} userId={session?.user?.id} token={session?.access_token} T={T} isMobile={isMobile} />
-              <MediaPreview items={mediaItems} T={T} />
-            </div>
-          )}
-
-          {step === 2 && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-              <div style={{ background: T.surface, border: `1px solid ${T.border}`, borderRadius: R.md, padding: 18 }}>
-                <p style={{ fontSize: 12.5, color: T.muted, margin: "0 0 16px", lineHeight: 1.6 }}>Structure your thesis like a professional research note. Fill as many sections as relevant — this dramatically increases post quality and discoverability.</p>
-                {[
-                  { label: "Bull Case", val: bullCase, set: setBullCase, placeholder: "Key reasons why this investment should work…", color: T.green },
-                  { label: "Bear Case", val: bearCase, set: setBearCase, placeholder: "Key risks or reasons this may not work…", color: T.red },
-                  { label: "Key Risks", val: risks, set: setRisks, placeholder: "Regulatory, competitive, macro, execution risks…", color: T.amber },
-                ].map(({ label, val, set, placeholder, color }) => (
-                  <div key={label} style={{ marginBottom: 16 }}>
-                    <label style={{ ...labelStyle, color, display: "flex", alignItems: "center", gap: 6 }}><span style={{ width: 3, height: 12, borderRadius: 2, background: color }} />{label}</label>
-                    <textarea value={val} onChange={e => set(e.target.value)} placeholder={placeholder} style={{ ...inputStyle, minHeight: 80, resize: "vertical", lineHeight: 1.6 }} />
-                  </div>
-                ))}
-              </div>
-
-              {/* Price targets */}
-              <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr 1fr", gap: 14 }}>
-                <div>
-                  <label style={labelStyle}>Target Price (₹)</label>
-                  <input value={targetPrice} onChange={e => setTargetPrice(e.target.value)} placeholder="e.g. 3200" type="number" style={{ ...inputStyle, fontFamily: "'IBM Plex Mono', monospace" }} />
-                </div>
-                <div>
-                  <label style={labelStyle}>Time Horizon</label>
-                  <input value={timeHorizon} onChange={e => setTimeHorizon(e.target.value)} placeholder="e.g. 12–18 months" style={inputStyle} />
-                </div>
-                <div>
-                  <label style={labelStyle}>Expected CAGR (%)</label>
-                  <input value={expectedCagr} onChange={e => setExpectedCagr(e.target.value)} placeholder="e.g. 24" type="number" style={{ ...inputStyle, fontFamily: "'IBM Plex Mono', monospace" }} />
-                </div>
-              </div>
-
-              {/* Summary preview */}
-              {(ticker || title) && (
-                <div style={{ background: T.surface, border: `1px solid ${withAlpha(T.text, 0.08)}`, borderRadius: 12, padding: 16 }}>
-                  <div style={{ fontSize: 12, fontWeight: 600, color: T.muted, marginBottom: 12 }}>Preview in the feed</div>
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
-                    {ticker && <TickerBadge ticker={ticker} T={T} />}
-                    <ThesisTypeBadge type={thesisType} T={T} />
-                  </div>
-                  <div style={{ fontSize: 16, fontWeight: 600, color: T.text, marginBottom: 6 }}>{title || "Your headline…"}</div>
-                  <div style={{ fontSize: 13, color: T.subtext, lineHeight: 1.55 }}>{stripMarkdown(body).slice(0, 120) || "Your analysis preview…"}</div>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* Footer */}
-        <div style={{ padding: isMobile ? "12px 16px" : "14px 24px", borderTop: `1px solid ${T.border}`, display: "flex", justifyContent: "space-between", alignItems: "center", background: T.surface }}>
-          <div style={{ display: "flex", gap: 8 }}>
-            {step > 1 && <button onClick={() => setStep(s => s - 1)} type="button" style={{ height: 38, padding: "0 18px", background: T.surface, border: `1px solid ${T.border}`, borderRadius: R.md, color: T.subtext, cursor: "pointer", fontSize: 13, fontWeight: 600 }}>← Back</button>}
-          </div>
-          <div style={{ display: "flex", gap: 8 }}>
-            {step < 2
-              ? <button onClick={() => setStep(s => s + 1)} type="button" style={{ height: 38, padding: "0 22px", ...primaryBtn(T), border: "none", borderRadius: R.md, fontSize: 13.5, fontWeight: 600, cursor: "pointer" }}>Continue →</button>
-              : <button onClick={submit} disabled={submitting} type="button" style={{ height: 38, padding: "0 24px", ...primaryBtn(T), border: "none", borderRadius: R.md, fontSize: 13.5, fontWeight: 600, cursor: "pointer", opacity: submitting ? 0.6 : 1 }}>{submitting ? "Publishing…" : "Publish thesis"}</button>
-            }
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ─── Case card (bull / bear / risks) ──────────────────────────────────────────
-function CaseCard({ id, title, icon, color, text, T, span }) {
-  return (
-    <div id={id} style={{ gridColumn: span ? "1 / -1" : "auto", background: withAlpha(color, 0.04), border: `1px solid ${T.border}`, boxShadow: `inset 3px 0 0 ${color}`, borderRadius: R.md, padding: "14px 18px" }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, fontSize: 13.5, fontWeight: 600, color }}>
-        <Icon name={icon} size={13} color={color} strokeWidth={2.3} />{title}
-      </div>
-      <div dangerouslySetInnerHTML={{ __html: renderMarkdown(text) }} />
-    </div>
-  );
-}
-
-// ─── Thesis article ───────────────────────────────────────────────────────────
-function ThesisArticle({ thread, T, isMobile, onTickerClick, myVote, onVote, onToggleBookmark, onLoginRequired, session }) {
-  const railColor = (TAG_META[thread.thesis_type] || {}).color || T.accent;
-  const words = [thread.body, thread.bull_case, thread.bear_case, thread.risks].join(" ").split(/\s+/).filter(Boolean).length;
-  const mins = Math.max(1, Math.round(words / 210));
-  const pad = isMobile ? "0 18px" : "0 44px";
-  const metrics = [
-    thread.target_price ? { icon: "target", label: "Target price", value: `₹${Number(thread.target_price).toLocaleString("en-IN")}` } : null,
-    thread.time_horizon ? { icon: "clock", label: "Time horizon", value: thread.time_horizon } : null,
-    thread.expected_cagr ? { icon: "trendUp", label: "Expected CAGR", value: `~${thread.expected_cagr}%`, color: T.green } : null,
-  ].filter(Boolean);
-  const hasCases = thread.bull_case || thread.bear_case || thread.risks;
-
-  return (
-    <article
-      style={{
-        background: T.surface, border: `1px solid ${T.border}`, borderRadius: R.lg, boxShadow: elevate(T, 1),
-        overflow: "hidden", marginBottom: 16, fontFamily: "'IBM Plex Sans', sans-serif",
-      }}
-    >
-      <div style={{ height: 3, background: `linear-gradient(90deg, ${withAlpha(railColor, 0.8)}, ${withAlpha(railColor, 0)} 80%)` }} />
-
-      <header style={{ padding: isMobile ? "20px 18px 0" : "34px 44px 0" }}>
-        <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-          {thread.ticker && <TickerBadge ticker={thread.ticker} T={T} onTickerClick={onTickerClick} size="lg" />}
-          {thread.thesis_type && <ThesisTypeBadge type={thread.thesis_type} T={T} />}
-          {(thread.tags || []).map(tag => (
-            <span key={tag} style={{ fontSize: 12.5, fontWeight: 500, color: T.muted }}>#{tag.toLowerCase()}</span>
-          ))}
-        </div>
-        <h1 style={{ margin: "16px 0 18px", fontSize: isMobile ? 22 : 30, lineHeight: 1.22, fontWeight: 600, letterSpacing: "-0.022em", color: T.text, fontFamily: SERIF, maxWidth: 880 }}>
-          {thread.title}
-        </h1>
-        <div style={{ display: "flex", alignItems: "center", gap: 12, paddingBottom: 22 }}>
-          <Avatar name={thread.author_display_name} size={36} T={T} />
-          <div>
-            <div style={{ fontSize: 14.5, fontWeight: 600, color: T.text }}>{thread.author_display_name || "Anonymous"}</div>
-            <div style={{ fontSize: 13, color: T.muted, marginTop: 1 }}>{timeAgo(thread.created_at)}, {mins} min read</div>
-          </div>
+    <div className="fx-wrap" hidden={hidden}>
+      <header className="fx-head">
+        <div><h1>Forum</h1><p>{pulse.posts > 0 ? `${plural(pulse.posts, "new thesis", "new theses")} this week from ${plural(pulse.active, "member")}` : "Test your ideas against other investors"}</p></div>
+        <div className="fx-head-r">
+          <div className="fx-search"><Icon name="search" size={14} /><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search stocks and theses" aria-label="Search stocks and theses" />{search && <button type="button" aria-label="Clear search" onClick={() => setSearch("")}><Icon name="close" size={12} /></button>}</div>
+          <button type="button" className="fx-btn fx-btn-main" onClick={() => onCompose()}><Icon name="edit" size={14} />Write a thesis</button>
         </div>
       </header>
 
-      {metrics.length > 0 && (
-        <div style={{ padding: pad, marginBottom: 8 }}>
-          <div style={{ display: "grid", gridTemplateColumns: `repeat(${isMobile ? 1 : metrics.length}, 1fr)`, border: `1px solid ${T.border}`, borderRadius: R.lg, overflow: "hidden", background: T.bg }}>
-            {metrics.map((m, i) => (
-              <div key={m.label} style={{ padding: "14px 20px", borderLeft: !isMobile && i > 0 ? `1px solid ${T.border}` : "none", borderTop: isMobile && i > 0 ? `1px solid ${T.border}` : "none" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, color: T.subtext, marginBottom: 6 }}>
-                  <Icon name={m.icon} size={12} color={T.muted} /> {m.label}
-                </div>
-                <div style={{ fontSize: isMobile ? 19 : 22, fontWeight: 600, color: m.color || T.text, fontFamily: MONO, letterSpacing: "-0.02em" }}>{m.value}</div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+      {hero ? <Debate s={hero} room={!!room} onArgue={argue} /> : !q && !pulseReady ? <div className="fx-debate" style={{ height: 292 }} aria-hidden="true" /> : !q ? <MoverDebate onArgue={argue} /> : null}
+      {pulse.list.length > 1 && !q && <div className="fx-stkbar">{pulse.list.slice(0, 10).map(s => <button key={s.ticker} type="button" className="fx-prompt" style={view.stock === s.ticker ? { borderColor: "var(--accent)" } : undefined} aria-pressed={view.stock === s.ticker} onClick={() => pickStock(view.stock === s.ticker ? null : s.ticker)}><b className="fx-num" style={{ color: "var(--text)", fontWeight: 600 }}>{s.ticker}</b><DayMove ticker={s.ticker} /></button>)}</div>}
 
-      <div style={{ padding: isMobile ? "20px 18px 4px" : "26px 44px 4px", maxWidth: 940 }}>
-        <div dangerouslySetInnerHTML={{ __html: renderMarkdown(thread.body, { article: true }) }} />
-        <MediaPreview items={thread.media_urls || []} T={T} />
+      <div className="fx-cols">
+        <main style={{ minWidth: 0 }}>
+          {!q && <><QuickComposer seed={seed} onPosted={posted} onExpand={onCompose} /><Prompts onPick={argue} /></>}
+          <div className="fx-tabs">
+            <div className="fx-tabs-l" role="tablist" aria-label="Theses">{tabs.map(([id, l]) => <button key={id} type="button" role="tab" className="fx-tab" aria-selected={view.tab === id} onClick={() => setView(v => ({ ...v, tab: id }))}>{l}</button>)}</div>
+            <Seg label="Filter by stance" value={view.stance} options={[[null, "All"], ["Bullish", "Bulls", "b"], ["Bearish", "Bears", "r"]]} onChange={s => setView(v => ({ ...v, stance: s }))} />
+          </div>
+          {view.stock && <div style={{ display: "flex", justifyContent: "space-between", padding: "12px 0", borderBottom: "1px solid var(--border-subtle)" }}><span>Showing <b className="fx-num">{view.stock}</b> only</span><button type="button" className="fx-link" onClick={() => pickStock(null)}>Show all stocks</button></div>}
+          {fresh > 0 && <button type="button" className="fx-newpill" onClick={() => { load({ quiet: true }); refreshPulse(); }}>Show {plural(fresh, "new thesis", "new theses")}</button>}
+
+          {status === "error" ? <div className="fx-empty" role="alert"><h3>Couldn't load theses</h3><p>{err}</p><button type="button" className="fx-btn fx-btn-main" onClick={() => load()}>Try again</button></div>
+            : status === "loading" && !items.length ? <SkeletonRows />
+            : !items.length ? <div className="fx-empty"><h3>{empty[0]}</h3><p>{empty[1]}</p>{!q && !["saved", "unanswered"].includes(view.tab) && <button type="button" className="fx-btn fx-btn-main" onClick={() => argue({ ticker: view.stock || "" })}>{me ? "Post your view" : "Log in to post"}</button>}</div>
+            : <>{items.map(t => <ThesisRow key={t.id} t={t} fresh={t.author_id !== uid && new Date(t.created_at).getTime() > lastSeen} onVote={onVote} onSave={onSave} onShare={onShare} />)}
+              {more && <div style={{ textAlign: "center", padding: "24px 0" }}><button type="button" className="fx-btn fx-btn-line" disabled={adding} onClick={loadMore}>{adding ? "Loading…" : "Load more"}</button></div>}</>}
+        </main>
+        <Rail pulse={pulse} stock={view.stock} onStock={pickStock} />
       </div>
-
-      {hasCases && (
-        <section id="h-cases" style={{ padding: isMobile ? "20px 18px 4px" : "22px 44px 4px", scrollMarginTop: 24 }}>
-          <h2 style={{ margin: "0 0 14px", fontSize: 18, fontWeight: 600, letterSpacing: "-0.012em", color: T.text, fontFamily: SERIF }}>Bull, bear and risks</h2>
-          <div style={{ display: "grid", gridTemplateColumns: isMobile || !(thread.bull_case && thread.bear_case) ? "1fr" : "1fr 1fr", gap: 14 }}>
-            {thread.bull_case && <CaseCard title="Bull case" icon="trendUp" color={T.green} text={thread.bull_case} T={T} />}
-            {thread.bear_case && <CaseCard title="Bear case" icon="trendDown" color={T.red} text={thread.bear_case} T={T} />}
-            {thread.risks && <CaseCard title="Key risks" icon="alert" color={T.amber} text={thread.risks} T={T} span />}
-          </div>
-        </section>
-      )}
-
-      <footer style={{ margin: isMobile ? "20px 18px 0" : "26px 44px 0", padding: "16px 0 20px", borderTop: `1px solid ${T.border}`, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-        <VoteButton upvotes={thread.upvotes} downvotes={thread.downvotes} userVote={myVote} onVote={session ? onVote : null} onLoginRequired={onLoginRequired} T={T} />
-        <BookmarkButton isSaved={!!thread.is_saved} onToggle={session ? onToggleBookmark : null} onLoginRequired={onLoginRequired} T={T} />
-        <div style={{ marginLeft: "auto", display: "flex", gap: 16 }}>
-          <StatPill icon="message" value={thread.reply_count || 0} T={T} />
-          {thread.view_count > 0 && <StatPill icon="eye" value={thread.view_count} T={T} />}
-        </div>
-      </footer>
-    </article>
+      <button type="button" className="fx-fab fx-only-s" onClick={() => onCompose()}><Icon name="edit" size={16} />Write</button>
+    </div>
   );
 }
 
-// ─── Sticky rail: contents + join-the-discussion nudge (desktop only) ─────────
-function ThesisRail({ thread, replyCount, T, onJoin }) {
-  const heads = useMemo(() => extractHeadings(thread.body), [thread.body]);
-  const items = [
-    ...heads,
-    ...((thread.bull_case || thread.bear_case || thread.risks) ? [{ id: "h-cases", text: "Bull, bear and risks" }] : []),
-    { id: "discussion", text: `Discussion (${replyCount})` },
-  ];
-  const [active, setActive] = useState(items[0]?.id);
+// ─── 11. Thread page ─────────────────────────────────────────────────────────
+function PriceTrack({ t }) {
+  const { price: now, date } = usePrice(t.ticker), entry = Number(t.price_at_post) || null, target = Number(t.target_price) || null;
+  if (!target && !entry && !now && !t.time_horizon && !t.expected_cagr) return null;
+  const ret = now && entry ? (now / entry - 1) * 100 : null, left = now && target ? (target / now - 1) * 100 : null;
+  const pts = [entry, now, target].filter(Boolean), lo = Math.min(...pts), hi = Math.max(...pts), x = v => (hi === lo ? 50 : ((v - lo) / (hi - lo)) * 100), from = entry || null;
+  const good = ret == null ? null : t.thesis_type === "Bearish" ? ret < 0 : ret > 0;
+  return (
+    <section className="fx-track" aria-label="Price against the thesis">
+      <div className="fx-track-n">
+        {entry && <div>When posted<b className="fx-num">{inr(entry)}</b></div>}
+        {now && <div>{priceWord(date)}<b className="fx-num">{inr(now)}</b></div>}
+        {ret != null && <div>Since posted<b className={`fx-num ${tone(ret)}`}>{signed(ret)}</b></div>}
+        {target && <div>Target<b className="fx-num">{inr(target)}</b></div>}
+        {left != null && <div>Left to target<b className="fx-num">{signed(left)}</b></div>}
+        {t.time_horizon && <div>Horizon<b>{t.time_horizon}</b></div>}
+        {t.expected_cagr ? <div>Expected CAGR<b className="fx-num">{t.expected_cagr}%</b></div> : null}
+      </div>
+      {pts.length > 1 && now && <>
+        <div className="fx-line" aria-hidden="true">
+          {from && <i style={{ left: `${Math.min(x(from), x(now))}%`, width: `${Math.abs(x(now) - x(from))}%`, background: ret >= 0 ? "var(--green)" : "var(--red)" }} />}
+          {entry && <u style={{ left: `${x(entry)}%` }} />}{target && <u className="tgt" style={{ left: `${x(target)}%` }} />}<u className="now" style={{ left: `${x(now)}%` }} />
+        </div>
+        <div className="fx-line-k">{entry && <span>○ Posted</span>}<span>● {priceWord(date)}</span>{target && <span>◇ Target</span>}{good != null && ["Bullish", "Bearish"].includes(t.thesis_type) && Math.abs(ret) >= 0.1 && <span style={{ marginLeft: "auto" }}>{good ? "Moving the author's way so far" : "Moving against the author so far"}</span>}</div>
+      </>}
+    </section>
+  );
+}
 
+function ReplyBox({ thread, parent, people, onPosted, onCancel, inputRef, stance, setStance }) {
+  const { me } = useForum(), key = `te_forum_draft_r_${thread.id}_${parent?.id || ""}`;
+  const [body, setBody] = useState(() => local.get(key) || (parent ? `@${parent.author_display_name || "Member"} ` : "")), [files, setFiles] = useState([]);
+  const [busy, setBusy] = useState(false), [err, setErr] = useState("");
+  useEffect(() => { const h = setTimeout(() => (body.trim().length > 3 ? local.set(key, body) : local.del(key)), 400); return () => clearTimeout(h); }, [body, key]);
+  const post = async () => {
+    if (busy || body.trim().length < 3) return;
+    if (uploading(files)) { setErr("Wait for your files to finish uploading."); return; }
+    setBusy(true); setErr("");
+    const row = { thread_id: thread.id, parent_reply_id: parent?.id || null, author_id: me.id, author_display_name: me.name, body: body.trim(), media_urls: doneMedia(files) };
+    const send = r => write("forum_replies", "POST", r, "return=representation").then(first);
+    try {
+      const r = await (stance ? send({ ...row, stance }).catch(e => { if (e.code === "PGRST204") return send(row); throw e; }) : send(row));
+      setBody(""); setFiles([]); setStance?.(null); local.del(key); onPosted(r);
+    } catch (e) { setErr(e.message); } finally { setBusy(false); }
+  };
+  return (
+    <div>
+      <Editor value={body} onChange={setBody} files={files} setFiles={setFiles} rows={parent ? 3 : 4} people={people} inputRef={inputRef} autoFocus={!!parent} onSubmit={post}
+        placeholder={parent ? "Write a reply" : stance === "Bullish" ? "What makes you agree with the bulls?" : stance === "Bearish" ? "What are the bulls missing?" : "Add a number, a source or a counter-argument"} />
+      <ErrorLine>{err && <span style={{ paddingTop: 8 }}>{err}</span>}</ErrorLine>
+      <div style={{ display: "flex", gap: 10, alignItems: "center", marginTop: 10, flexWrap: "wrap" }}>
+        {!parent && upgraded === true && <Seg label="Your stance" value={stance} options={STANCE_OPTS} onChange={v => setStance(v === stance ? null : v)} />}
+        <span style={{ marginLeft: "auto" }} />
+        {onCancel && <button type="button" className="fx-act" onClick={onCancel}>Cancel</button>}
+        <button type="button" className="fx-btn fx-btn-main" onClick={post} disabled={busy || body.trim().length < 3}>{busy ? "Posting…" : "Post reply"}</button>
+      </div>
+    </div>
+  );
+}
+
+const Reply = memo(function Reply({ r, thread, people, onVote, onPosted, onChange, onRemove }) {
+  const { me, toast, login } = useForum(), mine = me && r.author_id === me.id;
+  const [mode, setMode] = useState(null), [draft, setDraft] = useState(""), [files, setFiles] = useState([]), [busy, setBusy] = useState(false);
+  const saveEdit = async () => {
+    if (!draft.trim() || uploading(files)) return; setBusy(true);
+    try { await write(`forum_replies?id=eq.${r.id}`, "PATCH", { body: draft.trim(), media_urls: doneMedia(files) }); onChange(r.id, { body: draft.trim(), media_urls: doneMedia(files) }); setMode(null); }
+    catch (e) { toast(e.message, "error"); } finally { setBusy(false); }
+  };
+  const del = async () => { setBusy(true); try { await write(`forum_replies?id=eq.${r.id}`, "DELETE"); onRemove(r.id); toast("Reply deleted"); } catch (e) { toast(e.message, "error"); setBusy(false); setMode(null); } };
+  return (
+    <div className="fx-reply">
+      <div className="fx-by"><Avatar name={r.author_display_name} size={30} /><b style={{ fontSize: 14 }}>{r.author_display_name || "Member"}</b>{r.author_id === thread.author_id && <span className="fx-chip">Author</span>}<span>{timeAgo(r.created_at)}</span>{r.stance && <Stance type={r.stance} />}</div>
+      <div className="fx-reply-b">
+        {mode === "edit" ? <><Editor value={draft} onChange={setDraft} files={files} setFiles={setFiles} rows={4} autoFocus placeholder="Edit your reply" onSubmit={saveEdit} /><div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 8 }}><button type="button" className="fx-act" onClick={() => setMode(null)}>Cancel</button><button type="button" className="fx-btn fx-btn-main fx-btn-sm" onClick={saveEdit} disabled={busy || !draft.trim()}>{busy ? "Saving…" : "Save changes"}</button></div></>
+          : <><Markdown text={r.body} /><Media items={r.media_urls} />
+            <div className="fx-acts">
+              <VoteButtons x={r} onVote={onVote} />
+              <button type="button" className="fx-act" onClick={() => (me ? setMode(mode === "reply" ? null : "reply") : login())}><Icon name="message" />Reply</button>
+              {mine && <><span className="fx-sp" />{mode === "del" ? <><button type="button" className="fx-btn fx-btn-red fx-btn-sm" onClick={del} disabled={busy}>Delete reply</button><button type="button" className="fx-act" onClick={() => setMode(null)}>Keep</button></>
+                : <><button type="button" className="fx-act" aria-label="Edit reply" onClick={() => { setDraft(r.body); setFiles(r.media_urls || []); setMode("edit"); }}><Icon name="edit" size={14} /></button><button type="button" className="fx-act" aria-label="Delete reply" onClick={() => setMode("del")}><Icon name="trash" size={14} /></button></>}</>}
+            </div></>}
+        {mode === "reply" && <div style={{ margin: "8px 0 4px" }}><ReplyBox thread={thread} parent={r} people={people} onCancel={() => setMode(null)} onPosted={x => { setMode(null); onPosted(x); }} /></div>}
+      </div>
+      {r.children.length > 0 && <div className="fx-kids">{r.children.map(c => <Reply key={c.id} r={c} thread={thread} people={people} onVote={onVote} onPosted={onPosted} onChange={onChange} onRemove={onRemove} />)}</div>}
+    </div>
+  );
+});
+
+function Contents({ items }) {
+  const [on, setOn] = useState(items[0]?.id), ids = items.map(i => i.id).join("|");
   useEffect(() => {
-    const els = items.map(i => document.getElementById(i.id)).filter(Boolean);
-    if (!els.length) return;
-    const io = new IntersectionObserver(entries => {
-      const hit = entries.filter(e => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
-      if (hit) setActive(hit.target.id);
-    }, { rootMargin: "-8% 0px -70% 0px" });
-    els.forEach(e => io.observe(e));
+    const io = new IntersectionObserver(es => { const h = es.filter(e => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0]; if (h) setOn(h.target.id); }, { rootMargin: "-10% 0px -65% 0px" });
+    ids.split("|").forEach(id => { const el = document.getElementById(id); if (el) io.observe(el); });
     return () => io.disconnect();
-  }, [thread.id, items.length]); // eslint-disable-line
-
-  const go = id => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
-
-  return (
-    <aside style={{ position: "sticky", top: 24, display: "flex", flexDirection: "column", gap: 16, fontFamily: "'IBM Plex Sans', sans-serif" }}>
-      <nav style={{ background: T.surface, border: `1px solid ${T.border}`, borderRadius: R.lg, padding: "14px 8px 8px", boxShadow: elevate(T, 1) }}>
-        <div style={{ fontSize: 12, fontWeight: 600, color: T.muted, padding: "0 12px 8px" }}>In this thesis</div>
-        {items.map(it => {
-          const on = active === it.id;
-          return (
-            <button key={it.id} onClick={() => go(it.id)}
-              onMouseEnter={e => { if (!on) e.currentTarget.style.color = T.text; }}
-              onMouseLeave={e => { if (!on) e.currentTarget.style.color = T.muted; }}
-              style={{ display: "block", width: "100%", textAlign: "left", padding: "7px 12px", border: "none", background: "transparent", cursor: "pointer", fontSize: 13, lineHeight: 1.45, color: on ? T.text : T.muted, fontWeight: on ? 600 : 500, borderLeft: `2px solid ${on ? T.accent : "transparent"}`, transition: `color ${MOTION.fast}, border-color ${MOTION.fast}` }}>
-              {it.text}
-            </button>
-          );
-        })}
-      </nav>
-
-      <div style={{ background: T.surface, border: `1px solid ${T.border}`, borderRadius: R.lg, padding: "18px 18px 16px", boxShadow: elevate(T, 1) }}>
-        <div style={{ fontSize: 14, fontWeight: 600, color: T.text, marginBottom: 6, fontFamily: SERIF }}>Agree or disagree?</div>
-        <div style={{ fontSize: 13, color: T.muted, lineHeight: 1.55, marginBottom: 14 }}>
-          Share your view, or challenge the assumptions. The best replies add a number or a source.
-        </div>
-        <button onClick={onJoin} style={{ width: "100%", padding: "10px 14px", ...primaryBtn(T), border: "none", borderRadius: R.sm, fontSize: 13.5, fontWeight: 700, cursor: "pointer" }}>
-          Add your take
-        </button>
-      </div>
-    </aside>
-  );
+  }, [ids]);
+  return <nav aria-label="In this thesis"><h3>In this thesis</h3><div className="fx-toc">{items.map(i => <button key={i.id} type="button" className={on === i.id ? "on" : ""} onClick={() => scrollToId(i.id)}>{i.text}</button>)}</div></nav>;
 }
 
-// ─── Thread View: render ──────────────────────────────────────────────────────
-function ThreadViewBody({ thread, replies, loadingReplies, displayedReplies, replySort, setReplySort, session, userVotes, myThreadVote, T, isMobile, wide, isAuthor, confirmDeleteThread, setConfirmDeleteThread, deletingThread, onBack, onLoginRequired, onTickerClick, handleVote, handleToggleBookmark, handleDeleteThread, loadReplies, setReplies, addToast, setShowEditComposer }) {
-  const sorts = [{ id: "oldest", label: "Oldest" }, { id: "newest", label: "Newest" }, { id: "top", label: "Top" }];
-  const ghost = (extra = {}) => ({ display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 14px", background: "transparent", border: `1px solid ${T.border}`, borderRadius: R.sm, color: T.subtext, cursor: "pointer", fontSize: 13, fontWeight: 600, transition: `border-color ${MOTION.fast}, color ${MOTION.fast}, background ${MOTION.fast}`, ...extra });
+function ThreadPage({ id, seed, toDiscussion, bridge, pulseRows, onBack, onSave, onShare }) {
+  const { me, login, toast, open, openStock } = useForum(), uid = me?.id || null;
+  const [t, setT] = useState(seed || null), [replies, setReplies] = useState(null), [err, setErr] = useState("");
+  const [sort, setSort] = useState("top"), [editing, setEditing] = useState(false), [asking, setAsking] = useState(false), [stance, setStance] = useState(null);
+  const box = useRef(null), pending = useRef(new Set()), jumped = useRef(false);
 
-  return (
-    <>
-      {/* Back + author actions */}
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-        <button
-          onClick={onBack}
-          style={{ display: "inline-flex", alignItems: "center", gap: 8, padding: "7px 14px 7px 10px", background: T.surface, border: `1px solid ${T.border}`, borderRadius: R.pill, color: T.subtext, cursor: "pointer", fontSize: 13, fontWeight: 600, transition: `color ${MOTION.fast}, border-color ${MOTION.fast}` }}
-          onMouseEnter={e => { e.currentTarget.style.color = T.text; e.currentTarget.style.borderColor = T.borderStrong; }}
-          onMouseLeave={e => { e.currentTarget.style.color = T.subtext; e.currentTarget.style.borderColor = T.border; }}
-        >
-          <span style={{ display: "inline-flex", transform: "rotate(180deg)" }}><Icon name="chevronRight" size={11} strokeWidth={2.2} /></span>
-          All theses
-        </button>
-        {isAuthor && (
-          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-            <button
-              onClick={() => setShowEditComposer(true)} style={ghost()}
-              onMouseEnter={e => { e.currentTarget.style.borderColor = T.borderStrong; e.currentTarget.style.color = T.text; }}
-              onMouseLeave={e => { e.currentTarget.style.borderColor = T.border; e.currentTarget.style.color = T.subtext; }}
-            >
-              <Icon name="edit" size={12} strokeWidth={2} /> Edit
-            </button>
-            {confirmDeleteThread
-              ? <>
-                  <button onClick={handleDeleteThread} disabled={deletingThread} style={{ padding: "7px 14px", background: T.red, color: "#fff", border: "none", borderRadius: R.sm, cursor: "pointer", fontSize: 13, fontWeight: 700 }}>{deletingThread ? "…" : "Confirm delete"}</button>
-                  <button onClick={() => setConfirmDeleteThread(false)} style={ghost()}>Cancel</button>
-                </>
-              : <button
-                  onClick={() => setConfirmDeleteThread(true)}
-                  style={ghost({ color: T.red, borderColor: withAlpha(T.red, 0.25) })}
-                  onMouseEnter={e => { e.currentTarget.style.background = withAlpha(T.red, 0.07); }}
-                  onMouseLeave={e => { e.currentTarget.style.background = "transparent"; }}
-                >
-                  <Icon name="trash" size={12} strokeWidth={2} /> Delete
-                </button>
-            }
-          </div>
-        )}
-      </div>
-
-      <div style={{ display: "grid", gridTemplateColumns: wide ? "minmax(0,1fr) 300px" : "minmax(0,1fr)", gap: 24, alignItems: "start" }}>
-        <div style={{ minWidth: 0 }}>
-          <ThesisArticle
-            thread={thread} T={T} isMobile={isMobile} session={session}
-            onTickerClick={onTickerClick} onLoginRequired={onLoginRequired}
-            myVote={myThreadVote} onVote={(v) => handleVote(thread.id, "thread", v)}
-            onToggleBookmark={handleToggleBookmark}
-          />
-
-          {/* Reply composer */}
-          {session && (
-            <div id="discussion" style={{ scrollMarginTop: 24, background: T.surface, border: `1px solid ${T.border}`, borderRadius: R.lg, padding: isMobile ? "16px" : "18px 22px", marginBottom: 20, boxShadow: elevate(T, 1) }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 14 }}>
-                <Avatar name={session.user.user_metadata?.full_name || session.user.email} size={30} T={T} />
-                <div style={{ fontSize: 14.5, fontWeight: 600, color: T.text, fontFamily: SERIF }}>Add to the discussion</div>
-              </div>
-              <ReplyComposer threadId={thread.id} session={session} T={T} isMobile={isMobile} onSubmitted={() => { loadReplies(); addToast("Reply posted"); }} />
-            </div>
-          )}
-
-          {/* Replies */}
-          {(replies.length > 0 || loadingReplies) && (
-            <section>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-                <h2 style={{ margin: 0, fontSize: 17, fontWeight: 600, color: T.text, fontFamily: SERIF, letterSpacing: "-0.01em" }}>
-                  {replies.length} {replies.length === 1 ? "reply" : "replies"}
-                </h2>
-                <div style={{ display: "flex", background: T.mutedFill, borderRadius: R.sm, padding: 3 }}>
-                  {sorts.map(s => (
-                    <button key={s.id} onClick={() => setReplySort(s.id)} style={{ padding: "5px 13px", borderRadius: R.xs, border: "none", background: replySort === s.id ? T.surface : "transparent", color: replySort === s.id ? T.text : T.subtext, boxShadow: replySort === s.id ? elevate(T, 1) : "none", fontSize: 12.5, fontWeight: 600, cursor: "pointer", transition: `background ${MOTION.fast}, color ${MOTION.fast}` }}>{s.label}</button>
-                  ))}
-                </div>
-              </div>
-
-              {loadingReplies ? [1, 2].map(i => <SkeletonCard key={i} T={T} />) : (
-                <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                  {displayedReplies.map((reply, idx) => (
-                    <ReplyCard
-                      key={reply.id} reply={reply} threadId={thread.id} session={session}
-                      userVotes={userVotes} onVote={handleVote} onLoginRequired={onLoginRequired}
-                      T={T} isMobile={isMobile} postIndex={idx + 2} totalPosts={1 + replies.length}
-                      opAuthorId={thread.author_id}
-                      onReplyPosted={() => { loadReplies(); }}
-                      onReplyDeleted={(id) => setReplies(rs => rs.filter(r => r.id !== id))}
-                      onReplyUpdated={(id, newBody) => setReplies(rs => rs.map(r => r.id === id ? { ...r, body: newBody } : r))}
-                    />
-                  ))}
-                </div>
-              )}
-            </section>
-          )}
-
-          {session && replies.length === 0 && !loadingReplies && (
-            <div style={{ textAlign: "center", padding: "28px 24px", border: `1px dashed ${T.borderStrong}`, borderRadius: R.xl, color: T.muted, fontSize: 14 }}>
-              No replies yet. Add the first take above.
-            </div>
-          )}
-
-          {!session && (
-            <div id="discussion" style={{ scrollMarginTop: 24, textAlign: "center", padding: "36px 28px", background: T.surface, borderRadius: R.xl, border: `1px solid ${T.border}`, boxShadow: elevate(T, 1) }}>
-              <div style={{ fontFamily: SERIF, fontSize: 17, fontWeight: 600, color: T.text, marginBottom: 6 }}>Join the discussion</div>
-              <div style={{ fontSize: 14, color: T.muted, marginBottom: 18 }}>Log in to reply, vote and save theses.</div>
-              <button onClick={onLoginRequired} style={{ padding: "10px 28px", ...primaryBtn(T), border: "none", borderRadius: R.sm, fontSize: 14, fontWeight: 700, cursor: "pointer" }}>Log in to reply</button>
-            </div>
-          )}
-        </div>
-
-        {wide && (
-          <ThesisRail
-            thread={thread} replyCount={replies.length} T={T}
-            onJoin={() => document.getElementById("discussion")?.scrollIntoView({ behavior: "smooth", block: "start" })}
-          />
-        )}
-      </div>
-    </>
-  );
-}
-
-// ─── Thread View ──────────────────────────────────────────────────────────────
-function ThreadView({ thread: initialThread, session, onBack, onLoginRequired, onTickerClick, addToast, T }) {
-  const { isMobile, isTablet } = useViewport(); const wide = !isMobile && !isTablet; const getToken = useToken();
-  const [thread, setThread] = useState(initialThread);
-  const [replies, setReplies] = useState([]);
-  const [loadingReplies, setLoadingReplies] = useState(true);
-  const [showReplyComposer, setShowReplyComposer] = useState(false);
-  const [userVotes, setUserVotes] = useState({});
-  const [myThreadVote, setMyThreadVote] = useState(0);
-  const [replySort, setReplySort] = useState("oldest");
-  const [showEditComposer, setShowEditComposer] = useState(false);
-  const [confirmDeleteThread, setConfirmDeleteThread] = useState(false);
-  const [deletingThread, setDeletingThread] = useState(false);
-  const isAuthor = session?.user?.id && thread.author_id === session.user.id;
-
-  const displayedReplies = useMemo(() => {
-    let sorted = [...replies];
-    if (replySort === "newest") sorted.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
-    else if (replySort === "top") sorted.sort((a, b) => (b.upvotes || 0) - (a.upvotes || 0));
-    else sorted.sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
-    const roots = []; const byId = new Map(sorted.map(r => [r.id, { ...r, children: [] }]));
-    byId.forEach(r => { if (r.parent_reply_id && byId.has(r.parent_reply_id)) byId.get(r.parent_reply_id).children.push(r); else roots.push(r); });
-    return roots;
-  }, [replies, replySort]);
-
-  const loadReplies = useCallback(async () => {
-    setLoadingReplies(true);
+  const pull = useCallback(async force => {
     try {
-      const data = await sbFetch(`forum_replies?thread_id=eq.${thread.id}&order=created_at.asc`, {}, await getToken());
-      setReplies(Array.isArray(data) ? data : []);
-      if (session && data.length) {
-        const votes = await sbFetch(`forum_votes?user_id=eq.${session.user.id}&target_type=eq.reply&target_id=in.(${data.map(r => r.id).join(",")})`, {}, await getToken()).catch(() => []);
-        const vmap = {}; votes.forEach(v => vmap[v.target_id] = v.vote); setUserVotes(vmap);
-        const tv = await sbFetch(`forum_votes?user_id=eq.${session.user.id}&target_id=eq.${thread.id}&target_type=eq.thread`, {}, await getToken()).catch(() => []);
-        setMyThreadVote(tv?.[0]?.vote ?? 0);
-      }
-    } catch (err) { console.error(err); }
-    finally { setLoadingReplies(false); }
-  }, [thread.id, session, getToken]);
+      const r = await loadThread(id, uid, force);
+      if (!r) { setErr("This thesis was deleted, or the link is wrong."); return; }
+      setErr(""); setT(r.thread); setReplies(r.replies);
+    } catch (e) { setErr(e.message); }
+  }, [id, uid]);
+  useEffect(() => { pull(); }, [pull]);
+  useEffect(() => { if (toDiscussion && replies && !jumped.current) { jumped.current = true; requestAnimationFrame(() => scrollToId("discussion")); } }, [toDiscussion, replies]);
 
-  useEffect(() => { loadReplies(); }, [loadReplies]);
-
+  // Live updates touch only the row that changed: no refetch, no flash.
+  const upsert = useCallback(row => setReplies(rs => { const l = rs || []; return l.some(r => r.id === row.id) ? l.map(r => (r.id === row.id ? { ...r, ...row } : r)) : [...l, { my_vote: 0, ...row }]; }), []);
+  const dropReply = useCallback(rid => setReplies(rs => (rs || []).filter(r => r.id !== rid)), []);
+  const editReply = useCallback((rid, p) => setReplies(rs => rs.map(r => (r.id === rid ? { ...r, ...p } : r))), []);
   useEffect(() => {
-    const ch1 = supabase.channel(`thread:${thread.id}`).on("postgres_changes", { event: "UPDATE", schema: "public", table: "forum_threads", filter: `id=eq.${thread.id}` }, p => setThread(t => ({ ...t, ...p.new }))).subscribe();
-    const ch2 = supabase.channel(`replies:${thread.id}`).on("postgres_changes", { event: "*", schema: "public", table: "forum_replies", filter: `thread_id=eq.${thread.id}` }, () => loadReplies()).subscribe();
-    return () => { supabase.removeChannel(ch1); supabase.removeChannel(ch2); };
-  }, [thread.id, loadReplies]);
-
-  const handleVote = useCallback(async (tid, ty, vote) => {
-    if (!session) return;
-    const prev = ty === "thread" ? myThreadVote : (userVotes[tid] ?? 0);
-    const newVote = prev === vote ? 0 : vote;
-    if (ty === "thread") {
-      setMyThreadVote(newVote);
-      const upDelta = (newVote === 1 ? 1 : 0) - (prev === 1 ? 1 : 0);
-      const downDelta = (newVote === -1 ? 1 : 0) - (prev === -1 ? 1 : 0);
-      setThread(t => ({ ...t, upvotes: Math.max(0, (t.upvotes || 0) + upDelta), downvotes: Math.max(0, (t.downvotes || 0) + downDelta) }));
-    } else {
-      const upDelta = (newVote === 1 ? 1 : 0) - (prev === 1 ? 1 : 0);
-      const downDelta = (newVote === -1 ? 1 : 0) - (prev === -1 ? 1 : 0);
-      setUserVotes(v => ({ ...v, [tid]: newVote }));
-      setReplies(rs => rs.map(r => r.id !== tid ? r : { ...r, upvotes: Math.max(0, (r.upvotes || 0) + upDelta), downvotes: Math.max(0, (r.downvotes || 0) + downDelta) }));
-    }
-    try {
-      const targetId = ty === "thread" ? thread.id : tid;
-      if (newVote === 0) {
-        await sbFetch(`forum_votes?user_id=eq.${session.user.id}&target_id=eq.${targetId}&target_type=eq.${ty}`, { method: "DELETE" }, await getToken());
-      } else {
-        await sbFetch("forum_votes", { method: "POST", headers: { Prefer: "resolution=merge-duplicates" }, body: JSON.stringify({ user_id: session.user.id, target_id: targetId, target_type: ty, vote: newVote }) }, await getToken());
-      }
-    } catch (err) { console.error("Vote failed:", err); }
-  }, [session, myThreadVote, userVotes, thread.id, getToken]);
-
-  const handleDeleteThread = async () => {
-    setDeletingThread(true);
-    try {
-      await sbFetch(`forum_threads?id=eq.${thread.id}`, { method: "DELETE" }, await getToken());
-      addToast("Thread deleted.");
-      onBack();
-    } catch (err) { console.error(err); setDeletingThread(false); setConfirmDeleteThread(false); }
-  };
-
-  const handleToggleBookmark = useCallback(async () => {
-    if (!session) return;
-    const prevSaved = !!thread.is_saved;
-    const nextSaved = !prevSaved;
-    setThread(t => ({ ...t, is_saved: nextSaved }));
-    try {
-      const token = await getToken();
-      if (nextSaved) {
-        await sbFetch("forum_bookmarks", {
-          method: "POST",
-          headers: { Prefer: "resolution=merge-duplicates" },
-          body: JSON.stringify({ user_id: session.user.id, thread_id: thread.id }),
-        }, token);
-        addToast("Saved to bookmarks.");
-      } else {
-        await sbFetch(`forum_bookmarks?user_id=eq.${session.user.id}&thread_id=eq.${thread.id}`, { method: "DELETE" }, token);
-        addToast("Removed from saved.");
-      }
-    } catch (err) {
-      console.error("Bookmark update failed:", err);
-      setThread(t => ({ ...t, is_saved: prevSaved }));
-      addToast("Could not update saved posts.", "error");
-    }
-  }, [session, thread.id, thread.is_saved, getToken, addToast]);
-
-  return (
-    <div style={{ flex: 1, overflowY: "auto", background: T.bg, fontFamily: "'IBM Plex Sans', sans-serif" }}>
-      <div style={{ maxWidth: 1440, margin: "0 auto", padding: isMobile ? "16px 12px 120px" : "26px 28px 72px" }}>
-        <ThreadViewBody
-          thread={thread} replies={replies} loadingReplies={loadingReplies} displayedReplies={displayedReplies}
-          replySort={replySort} setReplySort={setReplySort} session={session} userVotes={userVotes}
-          myThreadVote={myThreadVote} T={T} isMobile={isMobile} wide={wide} isAuthor={isAuthor}
-          confirmDeleteThread={confirmDeleteThread} setConfirmDeleteThread={setConfirmDeleteThread}
-          deletingThread={deletingThread} onBack={onBack} onLoginRequired={onLoginRequired}
-          onTickerClick={onTickerClick} handleVote={handleVote} handleToggleBookmark={handleToggleBookmark}
-          handleDeleteThread={handleDeleteThread} loadReplies={loadReplies} setReplies={setReplies}
-          addToast={addToast} setShowEditComposer={setShowEditComposer}
-        />
-      </div>
-
-      {showEditComposer && (
-        <EditThreadComposer thread={thread} session={session} T={T} onClose={() => setShowEditComposer(false)} onSaved={(updated) => { setThread(t => ({ ...t, ...updated })); addToast("Updated"); }} />
-      )}
-    </div>
-  );
-}
-
-// ─── Edit Composer ────────────────────────────────────────────────────────────
-function EditThreadComposer({ thread, session, T, onClose, onSaved }) {
-  const { isMobile } = useViewport(); const getToken = useToken();
-  const [step, setStep] = useState(1);
-  const [ticker, setTicker] = useState(thread.ticker || "");
-  const [title, setTitle] = useState(thread.title || "");
-  const [body, setBody] = useState(thread.body || "");
-  const [thesisType, setThesisType] = useState(thread.thesis_type || "Bullish");
-  const [tags, setTags] = useState(thread.tags || []);
-  const [bullCase, setBullCase] = useState(thread.bull_case || "");
-  const [bearCase, setBearCase] = useState(thread.bear_case || "");
-  const [risks, setRisks] = useState(thread.risks || "");
-  const [targetPrice, setTargetPrice] = useState(thread.target_price != null ? String(thread.target_price) : "");
-  const [timeHorizon, setTimeHorizon] = useState(thread.time_horizon || "");
-  const [expectedCagr, setExpectedCagr] = useState(thread.expected_cagr != null ? String(thread.expected_cagr) : "");
-  const [previewMode, setPreviewMode] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState("");
-  const textRef = useRef();
-
-  const submit = async () => {
-    if (!title.trim() || !body.trim()) { setError("Title and analysis are required."); return; }
-    setSubmitting(true); setError("");
-    try {
-      const payload = {
-        ticker: ticker.toUpperCase().trim() || null,
-        title: title.trim(), body: body.trim(),
-        thesis_type: thesisType, tags,
-        bull_case: bullCase.trim() || null, bear_case: bearCase.trim() || null,
-        risks: risks.trim() || null,
-        target_price: targetPrice ? parseFloat(targetPrice) : null,
-        time_horizon: timeHorizon.trim() || null,
-        expected_cagr: expectedCagr ? parseFloat(expectedCagr) : null,
-        updated_at: new Date().toISOString(),
-      };
-      const res = await sbFetch(`forum_threads?id=eq.${thread.id}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(payload) }, await getToken());
-      onSaved?.(Array.isArray(res) ? res[0] : res); onClose();
-    } catch (err) { console.error(err); setError(err.message || "Save failed."); } finally { setSubmitting(false); }
-  };
-
-  const inputStyle = { width: "100%", padding: "10px 13px", borderRadius: R.md, border: `1px solid ${T.border}`, background: T.surface, color: T.text, fontSize: 14, outline: "none", fontFamily: "inherit", boxSizing: "border-box" };
-  const labelStyle = { fontSize: 12.5, fontWeight: 600, color: T.subtext, display: "block", marginBottom: 7 };
-
-  return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(8,14,24,0.55)", backdropFilter: "blur(6px)", zIndex: 1000, display: "flex", alignItems: isMobile ? "flex-end" : "center", justifyContent: "center", padding: isMobile ? 0 : 24, fontFamily: "'IBM Plex Sans', sans-serif" }}>
-      <div className="te-scale-in" style={{ background: T.bg, width: "100%", maxWidth: 820, maxHeight: isMobile ? "96vh" : "90vh", borderRadius: isMobile ? "18px 18px 0 0" : R.xl, display: "flex", flexDirection: "column", overflow: "hidden", border: `1px solid ${T.border}`, boxShadow: "0 30px 80px rgba(0,0,0,0.28)" }}>
-
-        {/* Header */}
-        <div style={{ padding: "16px 24px", background: T.surface, borderBottom: `1px solid ${T.border}`, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <div>
-            <h2 style={{ fontSize: isMobile ? 17 : 19, fontWeight: 600, color: T.text, margin: 0, letterSpacing: "-0.015em" }}>Edit thesis</h2>
-            <p style={{ fontSize: 12.5, color: T.muted, margin: "3px 0 0" }}>All fields are editable — update any part of your thesis.</p>
-          </div>
-          <button onClick={onClose} aria-label="Close" style={{ width: 32, height: 32, display: "inline-flex", alignItems: "center", justifyContent: "center", background: T.mutedFill, border: "none", borderRadius: R.sm, color: T.subtext, cursor: "pointer" }}><Icon name="close" size={13} strokeWidth={2} /></button>
-        </div>
-
-        {/* Step tabs — identical to ThreadComposer */}
-        <div style={{ display: "flex", gap: 0, borderBottom: `1px solid ${T.border}`, padding: "0 16px", background: T.surface }}>
-          {[{ n: 1, label: "Basics" }, { n: 2, label: "Thesis" }].map(s => (
-            <button key={s.n} onClick={() => setStep(s.n)} style={{ padding: "10px 20px", borderTop: "none", borderLeft: "none", borderRight: "none", background: "transparent", color: step === s.n ? T.accent : T.muted, fontSize: 13, fontWeight: step === s.n ? 600 : 500, cursor: "pointer", borderBottom: step === s.n ? `2px solid ${T.accent}` : "2px solid transparent", marginBottom: -1 }}>
-              {s.n}. {s.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Content */}
-        <div style={{ flex: 1, overflowY: "auto", padding: isMobile ? "18px 16px" : "24px 28px" }}>
-          {error && <div style={{ marginBottom: 16, padding: "10px 14px", background: withAlpha(T.red, 0.08), border: `1px solid ${withAlpha(T.red, 0.25)}`, borderRadius: R.sm, color: T.red, fontSize: 13, display: "flex", alignItems: "center", gap: 8 }}><Icon name="alert" size={13} color={T.red} />{error}</div>}
-
-          {step === 1 && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-              <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 16 }}>
-                <div>
-                  <label style={labelStyle}>Ticker</label>
-                  <TickerAutocomplete value={ticker} onChange={setTicker} inputStyle={inputStyle} T={T} />
-                </div>
-                <div>
-                  <label style={labelStyle}>Thesis Type</label>
-                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                    {THESIS_TYPES.map(type => {
-                      const color = type === "Bullish" ? T.green : type === "Bearish" ? T.red : T.accent;
-                      return (
-                        <button key={type} onClick={() => setThesisType(type)} type="button" style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 12px", borderRadius: R.pill, border: `1px solid ${thesisType === type ? withAlpha(color, 0.5) : T.border}`, background: thesisType === type ? withAlpha(color, 0.1) : T.surface, color: thesisType === type ? color : T.subtext, fontSize: 12.5, fontWeight: 600, cursor: "pointer" }}>
-                          {THESIS_ICON[type] && <Icon name={THESIS_ICON[type]} size={11} color="currentColor" strokeWidth={2.2} />}{type}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-
-              <div>
-                <label style={labelStyle}>Headline</label>
-                <input value={title} onChange={e => setTitle(e.target.value)} placeholder="A compelling one-line investment case…" style={{ ...inputStyle, fontSize: isMobile ? 15 : 16.5, fontWeight: 600, letterSpacing: "-0.01em" }} />
-              </div>
-
-              <div>
-                <label style={labelStyle}>Tags</label>
-                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                  {["Thesis", "Risk", "Fundamental", "Technical", "Macro", "News"].map(tag => (
-                    <button key={tag} onClick={() => setTags(p => p.includes(tag) ? p.filter(t => t !== tag) : [...p, tag])} type="button" style={{ padding: "5px 12px", borderRadius: R.pill, border: `1px solid ${tags.includes(tag) ? withAlpha(T.accent, 0.5) : T.border}`, background: tags.includes(tag) ? T.accentFill : T.surface, color: tags.includes(tag) ? T.accent : T.subtext, fontSize: 12.5, fontWeight: 600, cursor: "pointer" }}>#
-                      {tag}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                  <label style={{ ...labelStyle, marginBottom: 0 }}>Analysis</label>
-                  <div style={{ display: "flex", background: T.mutedFill, borderRadius: 6, padding: 2 }}>
-                    <button onClick={() => setPreviewMode(false)} type="button" style={{ padding: "3px 10px", borderRadius: 4, border: "none", background: !previewMode ? T.surface : "transparent", color: !previewMode ? T.text : T.subtext, fontSize: 11.5, fontWeight: 600, cursor: "pointer" }}>Write</button>
-                    <button onClick={() => setPreviewMode(true)} type="button" style={{ padding: "3px 10px", borderRadius: 4, border: "none", background: previewMode ? T.surface : "transparent", color: previewMode ? T.text : T.subtext, fontSize: 11.5, fontWeight: 600, cursor: "pointer" }}>Preview</button>
-                  </div>
-                </div>
-                <div style={{ border: `1px solid ${T.border}`, borderRadius: R.md, overflow: "hidden", background: T.surface }}>
-                  <div style={{ borderBottom: `1px solid ${T.borderSubtle}`, background: withAlpha(T.text, 0.015) }}><MarkdownToolbar textareaRef={textRef} value={body} onChange={setBody} T={T} /></div>
-                  {previewMode
-                    ? <div style={{ padding: "14px 16px", minHeight: 180, fontSize: 14, lineHeight: 1.7, color: T.text }} dangerouslySetInnerHTML={{ __html: renderMarkdown(body) || "<span style='opacity:0.4'>Empty</span>" }} />
-                    : <textarea ref={textRef} value={body} onChange={e => setBody(e.target.value)} placeholder="Your detailed investment analysis…" style={{ width: "100%", minHeight: 200, border: "none", outline: "none", padding: "14px 16px", fontSize: 14, color: T.text, background: "transparent", resize: "vertical", fontFamily: "inherit", lineHeight: 1.7, boxSizing: "border-box" }} />
-                  }
-                </div>
-              </div>
-            </div>
-          )}
-
-          {step === 2 && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-              <div style={{ background: T.surface, border: `1px solid ${T.border}`, borderRadius: R.md, padding: 18 }}>
-                <p style={{ fontSize: 12.5, color: T.muted, margin: "0 0 16px", lineHeight: 1.6 }}>Structure your thesis like a professional research note. Fill as many sections as relevant.</p>
-                {[
-                  { label: "Bull Case", val: bullCase, set: setBullCase, placeholder: "Key reasons why this investment should work…", color: T.green },
-                  { label: "Bear Case", val: bearCase, set: setBearCase, placeholder: "Key risks or reasons this may not work…", color: T.red },
-                  { label: "Key Risks", val: risks, set: setRisks, placeholder: "Regulatory, competitive, macro, execution risks…", color: T.amber },
-                ].map(({ label, val, set, placeholder, color }) => (
-                  <div key={label} style={{ marginBottom: 16 }}>
-                    <label style={{ ...labelStyle, color, display: "flex", alignItems: "center", gap: 6 }}><span style={{ width: 3, height: 12, borderRadius: 2, background: color }} />{label}</label>
-                    <textarea value={val} onChange={e => set(e.target.value)} placeholder={placeholder} style={{ ...inputStyle, minHeight: 80, resize: "vertical", lineHeight: 1.6 }} />
-                  </div>
-                ))}
-              </div>
-
-              <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr 1fr", gap: 14 }}>
-                <div>
-                  <label style={labelStyle}>Target Price (₹)</label>
-                  <input type="number" value={targetPrice} onChange={e => setTargetPrice(e.target.value)} placeholder="e.g. 2500" style={{ ...inputStyle, fontFamily: "'IBM Plex Mono', monospace" }} />
-                </div>
-                <div>
-                  <label style={labelStyle}>Time Horizon</label>
-                  <input value={timeHorizon} onChange={e => setTimeHorizon(e.target.value)} placeholder="e.g. 12–18 months" style={inputStyle} />
-                </div>
-                <div>
-                  <label style={labelStyle}>Expected CAGR (%)</label>
-                  <input type="number" value={expectedCagr} onChange={e => setExpectedCagr(e.target.value)} placeholder="e.g. 25" style={{ ...inputStyle, fontFamily: "'IBM Plex Mono', monospace" }} />
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Footer */}
-        <div style={{ padding: isMobile ? "12px 16px" : "14px 24px", borderTop: `1px solid ${T.border}`, background: T.surface, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
-          <div style={{ display: "flex", gap: 8 }}>
-            {step > 1 && <button onClick={() => setStep(s => s - 1)} type="button" style={{ height: 38, padding: "0 18px", background: T.surface, border: `1px solid ${T.border}`, borderRadius: R.md, color: T.subtext, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>← Back</button>}
-          </div>
-          <div style={{ display: "flex", gap: 8 }}>
-            {step < 2
-              ? <button onClick={() => setStep(s => s + 1)} type="button" style={{ height: 38, padding: "0 22px", ...primaryBtn(T), border: "none", borderRadius: R.md, fontSize: 13.5, fontWeight: 600, cursor: "pointer" }}>Continue →</button>
-              : <button onClick={submit} disabled={submitting} style={{ height: 38, padding: "0 24px", ...primaryBtn(T), border: "none", borderRadius: R.md, fontSize: 13.5, fontWeight: 600, cursor: "pointer", opacity: submitting ? 0.6 : 1 }}>{submitting ? "Saving…" : "Save changes"}</button>
-            }
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ─── Forum Feed ───────────────────────────────────────────────────────────────
-function ForumFeed({ session, onViewThread, onNewThread, onLoginRequired, onTickerClick, T, addToast }) {
-  const { isMobile, isTablet } = useViewport(); const getToken = useToken();
-  // Supabase hands back a fresh `session` object on every token refresh / tab
-  // focus even when nothing changed. Depending on the object identity made
-  // loadThreads unstable, so the load effect re-fired and the feed blinked.
-  const userId = session?.user?.id || null;
-  const [threads, setThreads] = useState([]); const [loading, setLoading] = useState(true); const [error, setError] = useState(null);
-  const [filter, setFilter] = useState("all"); const [sort, setSort] = useState("latest");
-  const [search, setSearch] = useState(""); const [searchDebounced, setSearchDebounced] = useState("");
-  const [page, setPage] = useState(1); const [userVotes, setUserVotes] = useState({});
-  const [prefill, setPrefill] = useState("");
-  const searchTimer = useRef();
-  // Mirror of `threads` so callbacks can read the latest list without listing
-  // `threads` as a dependency (which would rebuild them on every fetch and
-  // re-render every memoised ThreadCard).
-  const threadsRef = useRef(threads);
-  useEffect(() => { threadsRef.current = threads; }, [threads]);
-
-  useEffect(() => { clearTimeout(searchTimer.current); searchTimer.current = setTimeout(() => setSearchDebounced(search), 300); return () => clearTimeout(searchTimer.current); }, [search]);
-
-  useEffect(() => {
-    if (!session && (filter === "mine" || filter === "saved")) {
-      setFilter("all");
-      setPage(1);
-    }
-  }, [session, filter]);
-
-  const loadThreads = useCallback(async (backgroundRefresh = false) => {
-    const cacheKey = `${FORUM_CACHE_KEY}_${sort}_${filter}_${userId || "anon"}`;
-    const canUseCache = filter !== "saved";
-    // On first load: show cache immediately, skip spinner
-    if (!backgroundRefresh && canUseCache) {
-      const cached = readForumCache(cacheKey);
-      if (cached) {
-        setThreads(cached.data);
-        setLoading(false);
-        if (!cached.stale) return; // fresh — no network call needed
-        // Stale: fall through to background revalidation without showing spinner
-      } else {
-        setLoading(true);
-      }
-    }
-    setError(null);
-    try {
-      const token = await getToken();
-      const orderMap = { latest: "created_at.desc", top: "upvotes.desc", discussed: "reply_count.desc" };
-      let threads = [];
-      if (filter === "saved" && userId) {
-        const bookmarks = await fetchUserBookmarks(userId, token);
-        const bookmarkedIds = bookmarks.map(b => b.thread_id).filter(Boolean);
-        if (bookmarkedIds.length > 0) {
-          const data = await sbFetch(`forum_threads?select=*&id=in.(${bookmarkedIds.join(",")})`, {}, token);
-          const fetched = Array.isArray(data) ? data : [];
-          const fetchMap = new Map(fetched.map(t => [t.id, t]));
-          const bookmarkMap = new Map(bookmarks.map(b => [b.thread_id, b.created_at]));
-          threads = bookmarkedIds.map(id => fetchMap.get(id)).filter(Boolean).map(t => ({
-            ...t,
-            is_saved: true,
-            saved_at: bookmarkMap.get(t.id) || null,
-          }));
-          threads = sortSavedThreads(threads, sort);
-        }
-      } else {
-        let qs = `forum_threads?select=*&order=is_pinned.desc,${orderMap[sort] || "created_at.desc"}`;
-        if (filter === "mine" && userId) qs += `&author_id=eq.${userId}`;
-        if (filter === "trending") qs += `&created_at=gte.${new Date(Date.now() - 7 * 864e5).toISOString()}`;
-        const data = await sbFetch(qs, {}, token);
-        threads = Array.isArray(data) ? data : [];
-      }
-      const bookmarkRows = userId && threads.length ? await fetchUserBookmarks(userId, token, threads.map(t => t.id)) : [];
-      const enrichedThreads = userId ? applySavedFlags(threads, bookmarkRows) : threads;
-      // Only update if data actually changed (avoids needless re-renders)
-      setThreads(prev => {
-        const prevIds = prev.map(t => `${t.id}:${t.upvotes}:${t.reply_count}:${t.is_saved ? 1 : 0}`).join();
-        const nextIds = enrichedThreads.map(t => `${t.id}:${t.upvotes}:${t.reply_count}:${t.is_saved ? 1 : 0}`).join();
-        return prevIds === nextIds ? prev : enrichedThreads;
-      });
-      if (filter !== "saved") writeForumCache(cacheKey, enrichedThreads);
-      if (userId && enrichedThreads.length) {
-        const votes = await sbFetch(`forum_votes?user_id=eq.${userId}&target_type=eq.thread&target_id=in.(${enrichedThreads.map(t => t.id).join(",")})`, {}, token).catch(() => []);
-        const vmap = {}; votes.forEach(v => vmap[v.target_id] = v.vote);
-        // Swap only on a real change — a fresh object here would re-render every
-        // memoised ThreadCard and produce the same visible blink.
-        setUserVotes(prev => {
-          const pk = Object.keys(prev), nk = Object.keys(vmap);
-          if (pk.length === nk.length && nk.every(k => prev[k] === vmap[k])) return prev;
-          return vmap;
-        });
-      }
-    } catch (err) {
-        const isJwtExpired = err.message?.includes("JWT expired") || err.message?.includes("PGRST303");
-        if (isJwtExpired) {
-            await supabase.auth.signOut();
-            return; // App's auth listener will handle redirect
-        }
-        if (!backgroundRefresh) setError(err.message);
-    } finally {
-      if (!backgroundRefresh) setLoading(false);
-    }
-  }, [sort, filter, userId, getToken]);
-
-  useEffect(() => { loadThreads(); }, [loadThreads]);
-
-  // Background revalidation every 60s — keeps data fresh without any visible blink
-  useEffect(() => {
-    const id = setInterval(() => loadThreads(true), 60_000);
-    return () => clearInterval(id);
-  }, [loadThreads]);
-
-  // Realtime — updates wrapped in startTransition so they render in background without blinking
-  useEffect(() => {
-    const ch = supabase.channel("forum:feed")
-      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "forum_threads" }, p => {
-        startTransition(() => setThreads(ts => ts.map(t => t.id === p.new.id ? { ...t, ...p.new } : t)));
-      })
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "forum_threads" }, p => {
-        startTransition(() => setThreads(ts => ts.find(t => t.id === p.new.id) ? ts : [p.new, ...ts]));
-      })
+    const ch = supabase.channel(`forum:thread:${id}`)
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "forum_threads", filter: `id=eq.${id}` }, p => setT(x => (x ? { ...x, ...pickLive(p.new) } : x)))
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "forum_replies", filter: `thread_id=eq.${id}` }, p => upsert(p.new))
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "forum_replies", filter: `thread_id=eq.${id}` }, p => upsert(p.new))
+      .on("postgres_changes", { event: "DELETE", schema: "public", table: "forum_replies" }, p => p.old?.id && dropReply(p.old.id))
       .subscribe();
-    return () => supabase.removeChannel(ch);
-  }, []);
+    return () => { supabase.removeChannel(ch); };
+  }, [id, upsert, dropReply]);
+  // Keep the cache and the feed row in step with what the reader sees here.
+  useEffect(() => {
+    if (!t?.full || !replies) return;
+    threadCache.set(id, { promise: Promise.resolve({ thread: t, replies }), ts: Date.now(), userId: uid });
+    bridge.patch?.(id, x => ({ ...x, ...pickLive(t), my_vote: t.my_vote, is_saved: t.is_saved, reply_count: replies.length }));
+  }, [t, replies, id, uid, bridge]);
 
-  const handleVote = useCallback(async (tid, ty, vote) => {
-    if (!session) return;
-    const prev = userVotes[tid] ?? 0; const newVote = prev === vote ? 0 : vote;
-    const upDelta = (newVote === 1 ? 1 : 0) - (prev === 1 ? 1 : 0);
-    const downDelta = (newVote === -1 ? 1 : 0) - (prev === -1 ? 1 : 0);
-    setUserVotes(v => ({ ...v, [tid]: newVote }));
-    setThreads(ts => ts.map(t => t.id !== tid ? t : { ...t, upvotes: Math.max(0, (t.upvotes || 0) + upDelta), downvotes: Math.max(0, (t.downvotes || 0) + downDelta) }));
-    try {
-      if (newVote === 0) {
-        await sbFetch(`forum_votes?user_id=eq.${session.user.id}&target_id=eq.${tid}&target_type=eq.${ty}`, { method: "DELETE" }, await getToken());
-      } else {
-        await sbFetch("forum_votes", { method: "POST", headers: { Prefer: "resolution=merge-duplicates" }, body: JSON.stringify({ user_id: session.user.id, target_id: tid, target_type: ty, vote: newVote }) }, await getToken());
-      }
-    } catch (err) {
-      console.error("Vote failed:", err);
-      setUserVotes(v => ({ ...v, [tid]: prev }));
-      setThreads(ts => ts.map(t => t.id !== tid ? t : { ...t, upvotes: Math.max(0, (t.upvotes || 0) - upDelta), downvotes: Math.max(0, (t.downvotes || 0) - downDelta) }));
-    }
-  }, [session, userVotes, getToken]);
+  const vote = async v => {
+    if (!me) return login();
+    if (pending.current.has("t")) return;
+    const before = t, next = t.my_vote === v ? 0 : v; pending.current.add("t"); setT(applyVote(t, next));
+    if (next && upgraded === true && ["Bullish", "Bearish"].includes(t.thesis_type)) setStance((next === 1) === (t.thesis_type === "Bullish") ? "Bullish" : "Bearish");
+    try { await saveVote(uid, "thread", id, next); } catch (e) { setT(x => applyVote(x, before.my_vote || 0)); toast(e.message, "error"); } finally { pending.current.delete("t"); }
+  };
+  const voteReply = useCallback(async (r, v) => {
+    if (!uid) return login();
+    if (pending.current.has(r.id)) return;
+    const prev = r.my_vote || 0, next = prev === v ? 0 : v, put = n => setReplies(rs => rs.map(x => (x.id === r.id ? applyVote(x, n) : x)));
+    pending.current.add(r.id); put(next);
+    try { await saveVote(uid, "reply", r.id, next); } catch (e) { put(prev); toast(e.message, "error"); } finally { pending.current.delete(r.id); }
+  }, [uid, login, toast]);
+  const save = async () => { const on = !t.is_saved; if (!me) return login(); setT(x => ({ ...x, is_saved: on })); if (!(await onSave(t, true))) setT(x => ({ ...x, is_saved: !on })); };
+  const remove = async () => { try { await write(`forum_threads?id=eq.${id}`, "DELETE"); bridge.remove(id); bridge.refreshPulse(); threadCache.delete(id); toast("Thesis deleted"); onBack(); } catch (e) { toast(e.message, "error"); setAsking(false); } };
+  const replied = useCallback(r => { upsert(r); toast("Reply posted"); }, [upsert, toast]);
 
-  const handleToggleBookmark = useCallback(async (tid) => {
-    if (!session) return;
-    const current = threadsRef.current.find(t => t.id === tid);
-    const prevSaved = !!current?.is_saved;
-    const nextSaved = !prevSaved;
-    const cacheKey = `${FORUM_CACHE_KEY}_${sort}_${filter}_${userId || "anon"}`;
-    let nextThreads = null;
-    setThreads(ts => {
-      if (filter === "saved" && !nextSaved) return ts.filter(t => t.id !== tid);
-      const updated = ts.map(t => t.id !== tid ? t : { ...t, is_saved: nextSaved, saved_at: nextSaved ? (t.saved_at || new Date().toISOString()) : null });
-      nextThreads = updated;
-      return updated;
-    });
-    try {
-      const token = await getToken();
-      if (nextSaved) {
-        await sbFetch("forum_bookmarks", {
-          method: "POST",
-          headers: { Prefer: "resolution=merge-duplicates" },
-          body: JSON.stringify({ user_id: session.user.id, thread_id: tid }),
-        }, token);
-        if (filter === "saved") setThreads(ts => sortSavedThreads(ts, sort));
-        addToast("Saved to bookmarks.");
-      } else {
-        await sbFetch(`forum_bookmarks?user_id=eq.${session.user.id}&thread_id=eq.${tid}`, { method: "DELETE" }, token);
-        addToast("Removed from saved.");
-      }
-      if (filter !== "saved" && Array.isArray(nextThreads)) writeForumCache(cacheKey, nextThreads);
-    } catch (err) {
-      console.error("Bookmark update failed:", err);
-      setThreads(ts => {
-        if (filter === "saved" && !prevSaved) return ts;
-        const reverted = ts.map(t => t.id !== tid ? t : { ...t, is_saved: prevSaved, saved_at: prevSaved ? t.saved_at : null });
-        if (filter !== "saved") writeForumCache(cacheKey, reverted);
-        return reverted;
-      });
-      addToast("Could not update saved posts.", "error");
-    }
-  }, [session, userId, filter, sort, getToken, addToast]);
+  const people = useMemo(() => [...new Set([t?.author_display_name, ...(replies || []).map(r => r.author_display_name)])].filter(n => n && n !== me?.name), [replies, t?.author_display_name, me?.name]);
+  const tree = useMemo(() => {
+    const m = new Map((replies || []).map(r => [r.id, { ...r, children: [] }])), roots = [];
+    m.forEach(r => (m.get(r.parent_reply_id) || { children: roots }).children.push(r));
+    const time = r => new Date(r.created_at).getTime(), score = r => (r.upvotes || 0) - (r.downvotes || 0);
+    return roots.sort(sort === "newest" ? (a, b) => time(b) - time(a) : sort === "oldest" ? (a, b) => time(a) - time(b) : (a, b) => score(b) - score(a) || time(a) - time(b));
+  }, [replies, sort]);
 
-  const displayed = useMemo(() => {
-    let list = [...threads];
-    if (searchDebounced.trim()) {
-      const q = searchDebounced.toLowerCase();
-      list = list.filter(t => t.title.toLowerCase().includes(q) || (t.ticker || "").toLowerCase().includes(q) || stripMarkdown(t.body).toLowerCase().includes(q) || (t.tags || []).some(tag => tag.toLowerCase().includes(q)));
-    }
-    return list;
-  }, [threads, searchDebounced]);
+  const back = <div className="fx-back"><button type="button" className="fx-act" style={{ marginLeft: -10 }} onClick={onBack}><Icon name="back" size={14} />All theses</button></div>;
+  if (!t) return <div className="fx-wrap">{back}{err ? <div className="fx-empty" role="alert"><h3>Couldn't open this thesis</h3><p>{err}</p><button type="button" className="fx-btn fx-btn-main" onClick={() => pull(true)}>Try again</button></div> : <div className="fx-art" aria-hidden="true"><div className="fx-sk" style={{ width: 120, height: 18 }} /><div className="fx-sk" style={{ width: "85%", height: 38, margin: "18px 0" }} /><div className="fx-sk" style={{ width: "100%", height: 220 }} /></div>}</div>;
 
-  const paged = displayed.slice(0, page * PAGE_SIZE);
-  const hasMore = displayed.length > page * PAGE_SIZE;
-  const showSidebars = !isMobile && !isTablet;
-  const showEngagement = filter !== "saved" && !searchDebounced.trim();
-  const tabs = [{ id: "all", label: "All", icon: null }, { id: "trending", label: "Hot", icon: "flame" }, { id: "new", label: "New", icon: "bolt" }, ...(session ? [{ id: "mine", label: "My posts", icon: null }, { id: "saved", label: "Saved", icon: "bookmark" }] : [])];
-  const selectStyle = { appearance: "none", WebkitAppearance: "none", background: T.surface, color: T.text, border: `1px solid ${T.border}`, borderRadius: R.md, height: 36, padding: "0 32px 0 12px", fontSize: 13, fontWeight: 600, outline: "none", cursor: "pointer" };
-
+  const body = bodyAfterTitle(t), ready = t.full, n = replies ? replies.length : t.reply_count || 0;
+  const mins = Math.round([t.body, t.bull_case, t.bear_case, t.risks].join(" ").split(/\s+/).length / 210);
+  const cases = ready && (t.bull_case || t.bear_case || t.risks), up = t.upvotes || 0, dn = t.downvotes || 0;
+  const toc = [...headingsOf(body), ...(cases ? [{ id: "cases", text: "Bull case, bear case, risks" }] : []), { id: "verdict", text: "Agree or disagree" }, { id: "discussion", text: n ? `Discussion (${n})` : "Discussion" }];
+  const next = (pulseRows || []).filter(x => x.id !== id).sort((a, b) => (b.ticker && b.ticker === t.ticker) - (a.ticker && a.ticker === t.ticker) || (b.reply_count || 0) - (a.reply_count || 0)).slice(0, 4);
   return (
-    <div style={{ flex: 1, overflowY: "auto", background: T.bg, fontFamily: "'IBM Plex Sans', sans-serif" }}>
-      <div style={{ maxWidth: 1440, margin: "0 auto", padding: isMobile ? "16px 12px 100px" : "26px 28px 56px" }}>
-        {/* Page header */}
-        <header style={{ marginBottom: 16 }}>
-          <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 16, flexWrap: "wrap", marginBottom: 16 }}>
-            <div style={{ minWidth: 0 }}>
-              <div style={{ fontFamily: MONO, fontSize: 11, fontWeight: 600, letterSpacing: "0.14em", textTransform: "uppercase", color: T.accent, marginBottom: 6 }}>Community · Forum</div>
-              <h1 style={{ fontSize: isMobile ? 24 : 30, fontWeight: 600, color: T.text, margin: 0, letterSpacing: "-0.022em", lineHeight: 1.15 }}>What investors are saying</h1>
-              <p style={{ fontSize: isMobile ? 13.5 : 14, color: T.subtext, margin: "6px 0 0", maxWidth: 640, lineHeight: 1.55 }}>Structured theses with a bull case, a bear case and a price target. Challenge them, or add your own.</p>
-            </div>
-            {!isMobile && (
-              <button onClick={session ? onNewThread : onLoginRequired}
-                style={{ display: "inline-flex", alignItems: "center", gap: 8, height: 38, padding: "0 18px", ...primaryBtn(T), border: "none", borderRadius: R.md, fontSize: 13.5, fontWeight: 600, cursor: "pointer", transition: `transform ${MOTION.fast}` }}
-                onMouseEnter={e => { e.currentTarget.style.transform = "translateY(-1px)"; }}
-                onMouseLeave={e => { e.currentTarget.style.transform = "translateY(0)"; }}>
-                <Icon name="edit" size={14} color={onAccent(T)} strokeWidth={2} /> New thesis
-              </button>
-            )}
-          </div>
-          <ActivityStrip threads={threads} T={T} isMobile={isMobile} />
-        </header>
-
-        {/* Sticky filter bar */}
-        <div style={{ position: "sticky", top: 0, zIndex: 20, padding: "8px 0", marginBottom: 8, background: withAlpha(T.bg, 0.9), backdropFilter: "blur(16px)", WebkitBackdropFilter: "blur(16px)" }}>
-        <div style={{ display: "flex", gap: isMobile ? 6 : 8, alignItems: "center", flexWrap: "wrap", padding: isMobile ? 6 : 8, background: T.surface, border: `1px solid ${T.border}`, borderRadius: R.lg, boxShadow: elevate(T, 1) }}>
-          <div style={{ position: "relative", flex: isMobile ? "1 1 0" : "0 1 340px", minWidth: 0 }}>
-            <span style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", display: "flex", pointerEvents: "none" }}><Icon name="search" size={14} color={T.muted} strokeWidth={1.8} /></span>
-            <input
-              value={search} onChange={e => setSearch(e.target.value)} placeholder="Search tickers, theses, tags…"
-              onFocus={e => { e.currentTarget.style.borderColor = withAlpha(T.accent, 0.55); e.currentTarget.style.boxShadow = `0 0 0 3px ${withAlpha(T.accent, 0.1)}`; }}
-              onBlur={e => { e.currentTarget.style.borderColor = T.border; e.currentTarget.style.boxShadow = "none"; }}
-              style={{ width: "100%", height: 36, padding: "0 14px 0 36px", borderRadius: R.md, background: T.mutedFill, border: `1px solid ${T.border}`, color: T.text, fontSize: 13, outline: "none", boxSizing: "border-box", transition: `border-color ${MOTION.fast}, box-shadow ${MOTION.fast}` }}
-            />
-          </div>
-
-          {!showSidebars && <div className="te-hscroll" style={{ display: "flex", background: T.mutedFill, borderRadius: R.md, padding: 3, overflowX: "auto", flex: isMobile ? "1 1 100%" : "0 1 auto", order: isMobile ? 3 : 0 }}>
-            {tabs.map(f => (
-              <button key={f.id} onClick={() => { setFilter(f.id); setPage(1); }} style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 13px", borderRadius: R.sm, border: "none", fontSize: 13, fontWeight: 600, cursor: "pointer", background: filter === f.id ? T.surface : "transparent", color: filter === f.id ? T.text : T.subtext, transition: `background ${MOTION.fast}, color ${MOTION.fast}, box-shadow ${MOTION.fast}`, whiteSpace: "nowrap", boxShadow: filter === f.id ? elevate(T, 1) : "none" }}>
-                {f.icon && <Icon name={f.icon} size={12} color={filter === f.id ? T.text : T.subtext} strokeWidth={1.8} />}
-                {f.label}
-              </button>
-            ))}
-          </div>}
-
-          {!isMobile && <span style={{ marginLeft: "auto", fontSize: 12, color: T.muted, fontFamily: MONO, whiteSpace: "nowrap" }}>{displayed.length} {displayed.length === 1 ? "thesis" : "theses"}</span>}
-          <div style={{ position: "relative", display: "flex", flexShrink: 0 }}>
-            <select value={sort} onChange={e => { setSort(e.target.value); setPage(1); }} style={selectStyle} aria-label="Sort theses">
-              <option value="latest">Latest</option>
-              <option value="top">{isMobile ? "Top" : "Top voted"}</option>
-              <option value="discussed">{isMobile ? "Discussed" : "Most discussed"}</option>
-            </select>
-            <span style={{ position: "absolute", right: 12, top: "50%", transform: "translateY(-50%)", display: "flex", pointerEvents: "none" }}><Icon name="chevronDown" size={12} color={T.muted} strokeWidth={2} /></span>
-          </div>
-
-        </div>
-        </div>
-
-        {/* Main layout */}
-        <div style={{ display: "flex", gap: 24, alignItems: "flex-start" }}>
-          {showSidebars && (
-            <LeftSidebar session={session} filter={filter} onFilterChange={(f) => { setFilter(f); setPage(1); }} onNewThread={onNewThread} onLoginRequired={onLoginRequired} onTickerClick={onTickerClick} T={T} />
-          )}
-
-          <div style={{ flex: 1, minWidth: 0 }}>
-            {showEngagement && (
-              <>
-                <QuickComposer
-                  session={session} T={T} prefill={prefill}
-                  onLoginRequired={onLoginRequired} onExpand={onNewThread}
-                  onPosted={(t) => { if (t) { setThreads(ts => ts.find(x => x.id === t.id) ? ts : [t, ...ts]); addToast("Posted"); } }}
-                />
-                <DailyPrompt T={T} onPick={setPrefill} />
-              </>
-            )}
-
-            {loading && page === 1 ? (
-              [1, 2, 3].map(i => <SkeletonCard key={i} T={T} />)
-            ) : error ? (
-              <div style={{ textAlign: "center", padding: "44px 24px", background: T.surface, border: `1px solid ${T.border}`, borderRadius: R.lg }}>
-                <div style={{ display: "inline-flex", width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: "50%", background: withAlpha(T.red, 0.1), marginBottom: 14 }}><Icon name="alert" size={18} color={T.red} strokeWidth={1.8} /></div>
-                <div style={{ fontFamily: SERIF, fontSize: 17, fontWeight: 600, color: T.text, marginBottom: 6 }}>Couldn't load theses</div>
-                <div style={{ fontSize: 13.5, color: T.muted, marginBottom: 18, wordBreak: "break-word" }}>{error}</div>
-                <button onClick={() => loadThreads()} style={{ padding: "9px 22px", ...primaryBtn(T), border: "none", borderRadius: R.sm, fontSize: 13.5, fontWeight: 700, cursor: "pointer" }}>Try again</button>
-              </div>
-            ) : (
-              <>
-                {paged.map(t => (
-                  <ThreadCard key={t.id} thread={t} T={T} session={session} userVotes={userVotes} onVote={handleVote} onLoginRequired={onLoginRequired} onTickerClick={onTickerClick} onToggleBookmark={handleToggleBookmark} onClick={() => onViewThread(t)} isMobile={isMobile} />
-                ))}
-                {hasMore && (
-                  <div style={{ textAlign: "center", marginTop: 24, paddingBottom: 48 }}>
-                    <button
-                      onClick={() => setPage(p => p + 1)}
-                      onMouseEnter={e => { e.currentTarget.style.borderColor = T.borderStrong; }}
-                      onMouseLeave={e => { e.currentTarget.style.borderColor = T.border; }}
-                      style={{ padding: "11px 36px", background: T.surface, border: `1px solid ${T.border}`, borderRadius: R.md, color: T.text, fontWeight: 600, cursor: "pointer", fontSize: 13.5, boxShadow: elevate(T, 1), transition: `border-color ${MOTION.fast}` }}
-                    >Load more</button>
-                  </div>
-                )}
-                {displayed.length === 0 && (
-                  searchDebounced.trim()
-                    ? <div style={{ textAlign: "center", padding: "56px 24px", color: T.muted, fontSize: 14.5 }}>No theses match "{searchDebounced.trim()}".</div>
-                    : <FeedEmptyState T={T} session={session} filter={filter} onStart={onNewThread} onLoginRequired={onLoginRequired} />
-                )}
-              </>
-            )}
-          </div>
-
-          {showSidebars && <RightSidebar threads={threads} T={T} onTickerClick={onTickerClick} />}
-        </div>
+    <div className="fx-wrap">
+      <div className="fx-back">
+        <button type="button" className="fx-act" style={{ marginLeft: -10 }} onClick={onBack}><Icon name="back" size={14} />All theses</button><span style={{ marginLeft: "auto" }} />
+        <button type="button" className={`fx-act${t.is_saved ? " on" : ""}`} aria-pressed={!!t.is_saved} aria-label={t.is_saved ? "Remove from saved" : "Save"} onClick={save}><Icon name="bookmark" fill={t.is_saved} /><span className="fx-hide-s">{t.is_saved ? "Saved" : "Save"}</span></button>
+        <button type="button" className="fx-act" aria-label="Share" onClick={() => onShare(t)}><Icon name="share" /><span className="fx-hide-s">Share</span></button>
+        {me && t.author_id === me.id && (asking ? <><button type="button" className="fx-btn fx-btn-red fx-btn-sm" onClick={remove}>Delete thesis</button><button type="button" className="fx-act" onClick={() => setAsking(false)}>Keep</button></>
+          : <><button type="button" className="fx-act" disabled={!ready} aria-label="Edit" onClick={() => setEditing(true)}><Icon name="edit" size={14} /><span className="fx-hide-s">Edit</span></button><button type="button" className="fx-act" aria-label="Delete" onClick={() => setAsking(true)}><Icon name="trash" size={14} /></button></>)}
       </div>
-
-      {isMobile && (
-        <button
-          onClick={session ? onNewThread : onLoginRequired}
-          aria-label="New thesis"
-          style={{ position: "fixed", bottom: 24, right: 20, width: 54, height: 54, borderRadius: "50%", ...primaryBtn(T), border: "none", display: "flex", alignItems: "center", justifyContent: "center", boxShadow: elevate(T, 3), zIndex: 100, cursor: "pointer" }}
-        >
-          <Icon name="edit" size={19} color={onAccent(T)} strokeWidth={2} />
-        </button>
-      )}
+      <div className="fx-cols">
+        <main style={{ minWidth: 0 }}>
+          <article className="fx-art">
+            <header>
+              <div className="fx-meta">{t.ticker ? (openStock ? <button type="button" className="fx-tk fx-num" onClick={() => openStock(t.ticker)}>{t.ticker}</button> : <span className="fx-tk fx-num">{t.ticker}</span>) : <span className="fx-tk">Market</span>}{t.ticker && <DayMove ticker={t.ticker} />}<Stance type={t.thesis_type} /></div>
+              <h1>{t.title}</h1>
+              <div className="fx-by" style={{ fontSize: 14, margin: 0 }}><Avatar name={t.author_display_name} size={36} /><div><b style={{ display: "block", lineHeight: 1.3 }}>{t.author_display_name || "Member"}</b><span>{timeAgo(t.created_at)}{ready && mins > 1 ? `, ${mins} min read` : ""}</span></div>{(t.tags || []).filter(x => x !== OWNS_TAG).map(x => <span key={x} className="fx-chip">{x}</span>)}{(t.tags || []).includes(OWNS_TAG) && <span className="fx-chip">Owns it</span>}</div>
+            </header>
+            <PriceTrack t={t} />
+            {body && <Markdown text={body} article />}
+            {!ready && !err && <div className="fx-sk" style={{ height: 160, marginTop: 16 }} aria-hidden="true" />}
+            {!ready && err && <p className="fx-err" role="alert" style={{ padding: "16px 0" }}>{err} <button type="button" className="fx-link" onClick={() => pull(true)}>Try again</button></p>}
+            <Media items={t.media_urls} />
+            {cases && <section id="cases" className={`fx-two${t.bull_case && t.bear_case ? "" : " one"}`}>
+              {t.bull_case && <div className="bull"><h2 className="fx-up">If it works</h2><Markdown text={t.bull_case} /></div>}
+              {t.bear_case && <div className="bear"><h2 className="fx-down">If it doesn't</h2><Markdown text={t.bear_case} /></div>}
+              {t.risks && <div className="risk"><h2 className="fx-risk">Risks to watch</h2><Markdown text={t.risks} /></div>}
+            </section>}
+            <section className="fx-verdict" id="verdict">
+              <h2>{t.my_vote ? "What decided it for you?" : "Do you agree?"}</h2>
+              <p>{t.my_vote ? <>One line of reasoning helps more than a vote. <button type="button" className="fx-link" onClick={() => { scrollToId("discussion"); box.current?.focus({ preventScroll: true }); }}>Say why</button></> : "Vote to see where other members stand."}</p>
+              <div className="fx-verdict-b">
+                <button type="button" className={`fx-btn fx-btn-bull${t.my_vote === 1 ? " on" : ""}`} aria-pressed={t.my_vote === 1} onClick={() => vote(1)}><Icon name="agree" />Agree</button>
+                <button type="button" className={`fx-btn fx-btn-bear${t.my_vote === -1 ? " on" : ""}`} aria-pressed={t.my_vote === -1} onClick={() => vote(-1)}><Icon name="disagree" />Disagree</button>
+              </div>
+              {(t.my_vote || (me && me.id === t.author_id)) && up + dn > 0 ? <><div className="fx-beam">{up > 0 && <i style={{ flexGrow: up, background: "var(--green)" }} />}{dn > 0 && <i style={{ flexGrow: dn, background: "var(--red)" }} />}</div><div className="fx-verdict-k"><span className="fx-up">{up} agree</span><span className="fx-down">{dn} disagree</span></div></> : null}
+            </section>
+          </article>
+          <section className="fx-disc" id="discussion">
+            <div className="fx-disc-h"><h2>{n ? plural(n, "reply", "replies") : "Discussion"}</h2>{n > 1 && <Seg label="Sort replies" value={sort} options={[["top", "Best"], ["newest", "Newest"], ["oldest", "Oldest"]]} onChange={setSort} />}</div>
+            {me ? <ReplyBox thread={t} people={people} inputRef={box} stance={stance} setStance={setStance} onPosted={replied} /> : <div className="fx-verdict" style={{ margin: 0, display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap" }}><p style={{ margin: 0 }}>Log in to reply, vote and save theses.</p><button type="button" className="fx-btn fx-btn-main" style={{ marginLeft: "auto" }} onClick={login}>Log in</button></div>}
+            {!replies && !err ? <div style={{ paddingTop: 24 }} aria-hidden="true"><div className="fx-sk" style={{ height: 14, width: 160 }} /><div className="fx-sk" style={{ height: 48, marginTop: 10 }} /></div> : tree.map(r => <Reply key={r.id} r={r} thread={t} people={people} onVote={voteReply} onPosted={replied} onChange={editReply} onRemove={dropReply} />)}
+            {replies && !n && <p className="fx-soft" style={{ paddingTop: 18 }}>No replies yet. The first one sets the tone.</p>}
+          </section>
+          {next.length > 0 && <section className="fx-more"><h2>Keep reading</h2>{next.map(x => <button key={x.id} type="button" onPointerEnter={() => open.warm(x.id)} onClick={() => open(x.id, x)}><span className="fx-num" style={{ fontWeight: 600 }}>{x.ticker || "Market"}</span><strong>{x.title}</strong><span className="fx-soft">{x.reply_count ? plural(x.reply_count, "reply", "replies") : "No replies"}</span></button>)}</section>}
+        </main>
+        <aside className="fx-rail"><Contents items={toc} /><p className="fx-note">This is a member's own opinion, not investment advice.</p></aside>
+      </div>
+      {editing && <ThesisSheet edit={t} onClose={() => setEditing(false)} onDone={p => { setT(x => ({ ...x, ...p })); setEditing(false); bridge.refreshPulse(); toast("Changes saved"); }} />}
     </div>
   );
 }
 
-// ─── Root ─────────────────────────────────────────────────────────────────────
-export default function ForumModule({ T, session, getToken: getTokenProp, onTickerClick, onLoginRequired: onLoginRequiredProp }) {
-  // Keep the prop in a ref so `getToken` never changes identity. A parent that
-  // passes an inline arrow (very common) would otherwise hand us a new function
-  // on every one of its renders — including pure hover re-renders on the nav —
-  // which cascades into a full feed refetch and a visible blink.
-  const getTokenPropRef = useRef(getTokenProp);
-  useEffect(() => { getTokenPropRef.current = getTokenProp; }, [getTokenProp]);
-  const getToken = useCallback(async () => {
-    if (getTokenPropRef.current) return getTokenPropRef.current();
-    // Always fetch a live session so Supabase can auto-refresh an expired JWT
-    const { data } = await supabase.auth.getSession();
-    return data?.session?.access_token ?? null;
+// ─── 12. Root ────────────────────────────────────────────────────────────────
+const PARAM = "thesis";
+const readParam = () => { try { return new URLSearchParams(window.location.search).get(PARAM); } catch { return null; } };
+const urlFor = id => { const u = new URL(window.location.href); if (id) u.searchParams.set(PARAM, id); else u.searchParams.delete(PARAM); return u; };
+
+// The forum always scrolls inside its own box. CSS caps the box at the screen height, so it can
+// scroll in any app shell; this trims it to the space really visible below the app header, and
+// keeps it right when the shell changes size, appears later or animates in.
+function useFit(ref) {
+  useLayoutEffect(() => {
+    const el = ref.current; let raf = 0;
+    const fit = () => {
+      const top = el.getBoundingClientRect().top;
+      if (!el.offsetParent && !el.getClientRects().length) return; // hidden for now
+      let bottom = window.innerHeight;
+      for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+        const box = p.getBoundingClientRect();
+        if (getComputedStyle(p).overflowY !== "visible" && box.height > 200) bottom = Math.min(bottom, box.bottom);
+      }
+      const h = `${Math.max(320, Math.floor(bottom - Math.max(top, 0)))}px`;
+      if (el.style.maxHeight !== h) { el.style.maxHeight = h; el.style.height = h; }
+    };
+    const soon = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(fit); };
+    fit();
+    const ro = new ResizeObserver(soon);
+    for (let p = el; p; p = p.parentElement) ro.observe(p);
+    const ev = ["resize", "transitionend", "animationend", "load"], late = [100, 400, 1200, 3000].map(ms => setTimeout(fit, ms));
+    ev.forEach(e => window.addEventListener(e, soon));
+    return () => { ro.disconnect(); cancelAnimationFrame(raf); late.forEach(clearTimeout); ev.forEach(e => window.removeEventListener(e, soon)); };
+  }, [ref]);
+}
+
+export default function ForumModule({ T, session, getToken, onTickerClick, onLoginRequired }) {
+  auth.getToken = getToken || (async () => session?.access_token ?? null);
+  // Supabase hands over a new session object on every refresh; identity is what matters here.
+  const uid = session?.user?.id || null, name = session?.user?.user_metadata?.full_name || session?.user?.email?.split("@")[0] || "Member";
+  const me = useMemo(() => (uid ? { id: uid, name } : null), [uid, name]);
+  const cb = useRef({}); cb.current = { onTickerClick, onLoginRequired };
+
+  const [toasts, setToasts] = useState([]);
+  const toast = useCallback((message, type) => { const id = Math.random(); setToasts(t => [...t.slice(-2), { id, message, type }]); setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), 3500); }, []);
+  const login = useCallback(() => (cb.current.onLoginRequired ? cb.current.onLoginRequired() : toast("Log in to continue", "error")), [toast]);
+
+  const [page, setPage] = useState(() => { const id = readParam(); return id ? { id } : null; });
+  const [sheet, setSheet] = useState(null);
+  const root = useRef(null), feedY = useRef(0), pageRef = useRef(page); pageRef.current = page;
+
+  // Each thesis has its own link, and the browser's back button returns to the same spot in the feed.
+  const open = useMemo(() => {
+    const fn = (id, seed, toDiscussion) => {
+      if (!pageRef.current) feedY.current = root.current?.scrollTop || 0;
+      window.history.pushState({ ...window.history.state, fxDepth: (window.history.state?.fxDepth || 0) + 1 }, "", urlFor(id));
+      setPage({ id: String(id), seed, toDiscussion });
+    };
+    fn.warm = id => { loadThread(id, uid).catch(() => {}); };
+    return fn;
+  }, [uid]);
+  const back = useCallback(() => {
+    const depth = window.history.state?.fxDepth || 0;
+    if (depth) window.history.go(-depth); // popstate below closes the page
+    else { window.history.replaceState(window.history.state, "", urlFor(null)); setPage(null); }
   }, []);
-  const [view, setView] = useState("feed");
-  const [activeThread, setActiveThread] = useState(null);
-  const [showComposer, setShowComposer] = useState(false);
-  const { toasts, addToast } = useToast();
+  useEffect(() => { const h = () => { const id = readParam(); setPage(p => (id ? (p?.id === id ? p : { id }) : null)); }; window.addEventListener("popstate", h); return () => window.removeEventListener("popstate", h); }, []);
+  useFit(root);
+  useLayoutEffect(() => { root.current.scrollTop = page ? 0 : feedY.current; }, [page?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const handleLoginRequired = useCallback(() => {
-    if (onLoginRequiredProp) onLoginRequiredProp(); else addToast("Please log in to continue", "error");
-  }, [onLoginRequiredProp, addToast]);
+  const [pulse, setPulse] = useState(() => local.get(PULSE_KEY)?.rows || null), [pulseReady, setPulseReady] = useState(!!pulse);
+  const refreshPulse = useCallback(() => fetchPulse().then(rows => { setPulse(rows || []); local.set(PULSE_KEY, { rows, ts: Date.now() }); }).catch(() => {}).finally(() => setPulseReady(true)), []);
+  useEffect(() => { refreshPulse(); }, [refreshPulse]);
 
-  const handleViewThread = useCallback((t) => { setActiveThread(t); setView("thread"); window.scrollTo(0, 0); }, []);
-  const handlePosted = useCallback((t) => { if (t) { setActiveThread(t); setView("thread"); addToast("Thesis published"); } }, [addToast]);
+  const bridge = useRef({}).current; bridge.toast = toast; bridge.login = login; bridge.refreshPulse = refreshPulse;
+  const busy = useRef(new Set());
+  const onVote = useCallback(async (t, v) => {
+    if (!uid) return login();
+    if (busy.current.has(t.id)) return;
+    const prev = t.my_vote || 0, next = prev === v ? 0 : v; busy.current.add(t.id); threadCache.delete(t.id);
+    bridge.patch(t.id, x => applyVote(x, next));
+    try { await saveVote(uid, "thread", t.id, next); } catch (e) { bridge.patch(t.id, x => applyVote(x, prev)); toast(e.message, "error"); } finally { busy.current.delete(t.id); }
+  }, [uid, login, toast, bridge]);
+  const onSave = useCallback(async t => {
+    if (!uid) { login(); return false; }
+    const on = !t.is_saved, put = v => bridge.patch(t.id, x => ({ ...x, is_saved: v })); threadCache.delete(t.id); put(on);
+    try { await saveBookmark(uid, t.id, on); toast(on ? "Saved" : "Removed from saved"); return true; } catch (e) { put(!on); toast(e.message, "error"); return false; }
+  }, [uid, login, toast, bridge]);
+  const onShare = useCallback(async t => {
+    const url = urlFor(t.id).href;
+    try { if (navigator.share && matchMedia("(pointer:coarse)").matches) await navigator.share({ title: t.title, url }); else { await navigator.clipboard.writeText(url); toast("Link copied"); } }
+    catch (e) { if (e.name !== "AbortError") toast("Couldn't copy the link. Copy it from the address bar instead.", "error"); }
+  }, [toast]);
+  const compose = useCallback(seed => (uid ? setSheet({ seed }) : login()), [uid, login]);
 
+  const hasStock = !!onTickerClick;
+  const ctx = useMemo(() => ({ me, login, toast, open, openStock: hasStock ? t => cb.current.onTickerClick(t) : null }), [me, login, toast, open, hasStock]);
+  const vars = useMemo(() => themeVars(T), [T]);
   return (
-    <TokenContext.Provider value={getToken}>
-      <style>{GLOBAL_CSS + ARTICLE_CSS + `
-        @keyframes slideInBottom {
-          from { opacity: 0; transform: translateY(16px); }
-          to   { opacity: 1; transform: translateY(0); }
-        }
-      `}</style>
-      <div className="te-forum" style={{ "--md-text": T.text, "--md-sub": T.subtext, "--md-muted": T.muted, "--md-border": T.border, "--md-accent": T.accent, "--md-fill": T.mutedFill, "--te-focus": T.accent, display: "flex", flexDirection: "column", flex: 1, width: "100%", minWidth: 0, maxWidth: "100vw", overflowX: "clip", background: T.bg, minHeight: "100vh", position: "relative", fontFamily: "'IBM Plex Sans', sans-serif" }}>
-        {view === "feed" && (
-          <ForumFeed
-            session={session} onViewThread={handleViewThread}
-            onNewThread={() => setShowComposer(true)}
-            onLoginRequired={handleLoginRequired}
-            onTickerClick={onTickerClick}
-            addToast={addToast} T={T}
-          />
-        )}
-        {view === "thread" && activeThread && (
-          <ThreadView
-            thread={activeThread} session={session}
-            onBack={() => { setView("feed"); setActiveThread(null); }}
-            onLoginRequired={handleLoginRequired}
-            onTickerClick={onTickerClick}
-            addToast={addToast} T={T}
-          />
-        )}
-        {showComposer && session && (
-          <ThreadComposer session={session} T={T} onClose={() => setShowComposer(false)} onPosted={handlePosted} />
-        )}
-        <ToastContainer toasts={toasts} T={T} />
+    <ForumCtx.Provider value={ctx}>
+      <style>{CSS}</style>
+      <div className="fx" style={vars} ref={root}>
+        <Feed key={uid || "guest"} hidden={!!page} bridge={bridge} pulseRows={pulse} pulseReady={pulseReady} refreshPulse={refreshPulse} onCompose={compose} onVote={onVote} onSave={onSave} onShare={onShare} />
+        {page && <ThreadPage key={`${page.id}-${uid || ""}`} id={page.id} seed={page.seed} toDiscussion={page.toDiscussion} bridge={bridge} pulseRows={pulse} onBack={back} onSave={onSave} onShare={onShare} />}
+        {sheet && me && <ThesisSheet seed={sheet.seed} onClose={() => setSheet(null)} onDone={t => { setSheet(null); local.del(DRAFT_QUICK); bridge.add?.(t); refreshPulse(); open(t.id, t); toast("Thesis published"); }} />}
+        <div className="fx-toasts" role="status">{toasts.map(t => <div key={t.id} className="fx-toast"><Icon name={t.type === "error" ? "alert" : "check"} size={14} />{t.message}</div>)}</div>
       </div>
-    </TokenContext.Provider>
+    </ForumCtx.Provider>
   );
 }

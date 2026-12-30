@@ -282,7 +282,6 @@ function NoteDialog({ note, company, onClose }) {
             .catch(e => { if (!ac.signal.aborted) { console.warn("[TradeEdge] concall_summaries failed:", e); setError(true); } });
         return () => ac.abort();
     }, [note.id, tries]);
-    const odd = list(data && data.figures_to_check);
     return (
         <dialog ref={ref} className="sd-dialog" aria-labelledby="sd-dialog-title" onCancel={e => { e.preventDefault(); onClose(); }} onClick={e => { if (e.target === ref.current) onClose(); }}>
             <div className="sd-dialog-in">
@@ -311,7 +310,6 @@ function NoteDialog({ note, company, onClose }) {
                     ))}
                     {data && (
                         <footer>
-                            {odd.length > 0 && <p className="sd-odd">Couldn't match to the transcript: {odd.join(", ")}. Check before using {odd.length > 1 ? "these figures" : "this figure"}.</p>}
                             <p>Written by AI, which can get names and figures wrong. <Out href={note.href}>Check the transcript</Out> before relying on it.</p>
                         </footer>
                     )}
@@ -548,7 +546,6 @@ const styles = D => {
     .sd-dialog-body strong { font-weight: 600; }
     .sd-dialog footer { padding-top: 18px; font-size: 13px; line-height: 1.6; color: ${D.subtext}; }
     .sd-dialog footer p { margin: 0; }
-    .sd-dialog footer .sd-odd { margin-bottom: 6px; color: ${dark ? "#fbbf24" : "#9a5200"}; }
     .sd-dialog footer a { color: ${D.text}; text-underline-offset: 3px; }
     .sd-dialog-body > .sd-sub { margin-top: 24px; }
     .sd-wait i { display: block; height: 16px; margin-top: 16px; border-radius: 6px; background: ${D.border}; animation: ptdPulse 1.4s ease-in-out infinite; }

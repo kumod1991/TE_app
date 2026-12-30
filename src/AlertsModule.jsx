@@ -8,6 +8,7 @@
  *
  * Backend: alerts_backend.sql (user_alerts, alert_events, evaluate_user_alerts()).
  * Alerts are checked once each trading day after the close, against stock_analytics.
+ * Insider alerts (insider_alerts.sql) are checked when fetch_nse_insider.py saves new filings.
  */
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { createPortal } from "react-dom";
@@ -45,8 +46,8 @@ function withAlpha(c, a) {
 }
 const isDark = (T) => { const h = String(T?.bg || "#fff").replace("#", ""); if (h.length < 6) return false; const n = parseInt(h.slice(0, 6), 16); return (((n >> 16) & 255) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000 < 110; };
 
-export function openAlertDialog(ticker) {
-    try { window.dispatchEvent(new CustomEvent(OPEN, { detail: { ticker: ticker || "" } })); } catch { /* old browsers */ }
+export function openAlertDialog(ticker, kind) {      // kind is optional: preselects a condition, e.g. "insider_buy"
+    try { window.dispatchEvent(new CustomEvent(OPEN, { detail: { ticker: ticker || "", kind: typeof kind === "string" ? kind : "" } })); } catch { /* old browsers */ }
 }
 const notifyChanged = () => { try { window.dispatchEvent(new Event(CHANGED)); } catch { /* ignore */ } };
 
@@ -63,7 +64,9 @@ function useApi(getToken) {
             if (!res.ok) {
                 let msg = `Request failed (${res.status})`;
                 try { const j = await res.json(); msg = j.message || j.hint || msg; } catch { /* not JSON */ }
-                if (/user_alerts_params_ok/.test(msg)) msg = "Enter a value greater than zero.";
+                if (/user_alerts_insider_params_ok/.test(msg)) msg = "Enter a value above zero, and at least 2 people for insiders buying together.";
+                else if (/user_alerts\w*_check/.test(msg)) msg = "Insider alerts aren't set up on the server yet.";
+                else if (/user_alerts_params_ok/.test(msg)) msg = "Enter a value greater than zero.";
                 throw new Error(msg);
             }
             if (raw) return res;
@@ -99,6 +102,7 @@ function useApi(getToken) {
             },
             snapshot: (t) => call(`stock_analytics?ticker=eq.${encodeURIComponent(t)}&select=${SNAP_COLS}`).then(r => (r && r[0]) || null),
             snapshots: (ts) => (ts.length ? call(`stock_analytics?ticker=in.(${ts.map(encodeURIComponent).join(",")})&select=${SNAP_COLS}`) : Promise.resolve([])),
+            insiderStatus: (ts) => (ts.length ? call("rpc/get_insider_alert_status", { method: "POST", body: { p_tickers: ts } }) : Promise.resolve([])).then(r => Object.fromEntries((r || []).map(x => [x.ticker, x]))).catch(() => ({})),
             search: (q) => {
                 const s = q.replace(/[^A-Za-z0-9&\-. ]/g, "").trim();
                 if (!s) return Promise.resolve([]);
@@ -122,8 +126,19 @@ const KINDS = {
     cross_below_sma200: { group: "Trend",    label: "Closes below 200-day avg",   input: "none" },
     rs_above:           { group: "Strength", label: "RS rating reaches",          unit: "", input: "rs", def: () => "80" },
     rel_vol_above:      { group: "Strength", label: "Volume spike",               unit: "×", input: "mult", def: () => "2" },
+    insider_buy:        { group: "Insiders", label: "Promoters buy",             unit: "Cr", input: "cr", def: () => "1" },
+    insider_sell:       { group: "Insiders", label: "Promoters sell",            unit: "Cr", input: "cr", def: () => "10" },
+    insider_cluster:    { group: "Insiders", label: "Insiders buy together",     unit: "", input: "people", def: () => "3" },
+    pledge_up:          { group: "Insiders", label: "Pledge increases",          unit: "%", input: "pledge", def: () => "1" },
 };
-const GROUPS = ["Price", "Trend", "Strength"];
+const isInsider = (k) => KINDS[k]?.group === "Insiders";
+const INSIDER_HINT = {
+    insider_buy: "Counts open-market purchases disclosed by promoters over 30 days. It won't fire if promoters sold over ten times as much.",
+    insider_sell: "Counts open-market sales disclosed by promoters over 30 days. The reason for selling isn't disclosed. It won't fire if promoters bought over ten times as much.",
+    insider_cluster: "Counts different promoters, directors and key managers buying within 30 days. Together they must have bought at least ₹1 Cr.",
+    pledge_up: "Counts shares newly pledged by promoters, directors and key managers over 30 days, minus shares released.",
+};
+const GROUPS = ["Price", "Trend", "Strength", "Insiders"];
 
 function describe(a) {
     const t = a.threshold;
@@ -140,12 +155,24 @@ function describe(a) {
         case "cross_below_sma200": return "Closes below its 200-day average";
         case "rs_above": return `RS rating reaches ${num(t, 0)}`;
         case "rel_vol_above": return `Trades ${num(t, t % 1 ? 1 : 0)}× normal volume`;
+        case "insider_buy": return `Promoters buy ₹${num(t, t % 1 ? 1 : 0)} Cr or more`;
+        case "insider_sell": return `Promoters sell ₹${num(t, t % 1 ? 1 : 0)} Cr or more`;
+        case "insider_cluster": return `${num(t, 0)} or more insiders buy within 30 days`;
+        case "pledge_up": return `Insiders pledge ${num(t, t % 1 ? 1 : 0)}% more of the company`;
         default: return a.kind;
     }
 }
 
 /* Where the stock stands now relative to the alert: { met, text, pct (0..1 progress) } */
-function standing(a, s) {
+function standing(a, s, ins) {
+    if (isInsider(a.kind)) {
+        if (!ins) return null;
+        const t = +a.threshold, b = +(a.kind === "insider_sell" ? ins.sell_cr : ins.buy_cr), n = +ins.buyers, p = +ins.pledge_pct;
+        const bar = (v) => Math.max(0, Math.min(1, v / t));
+        if (a.kind === "insider_buy" || a.kind === "insider_sell") return { met: b >= t, text: b > 0 ? `₹${num(b, b < 1 ? 2 : 1)} Cr in 30 days` : "None in 30 days", pct: bar(b) };
+        if (a.kind === "insider_cluster") return { met: n >= t && +ins.all_cr >= 1, text: n ? `${n} bought in 30 days` : "None in 30 days", pct: bar(n) };
+        return { met: p >= t, text: p > 0.005 ? `+${num(p, 2)}% in 30 days` : p < -0.005 ? `−${num(Math.abs(p), 2)}% in 30 days` : "No change in 30 days", pct: bar(p) };
+    }
     if (!s) return null;
     const t = +a.threshold, c = +s.close;
     const dist = (to) => `${num(Math.abs((to / c - 1) * 100), 1)}% away`;
@@ -194,7 +221,7 @@ function Ico({ n, s = 16, w = 2 }) {
         default: return null;
     }
 }
-const kindIcon = (k) => (k.startsWith("price_above") || k === "move_up_pct" || k.includes("above") || k === "near_high" ? "up" : k.includes("below") || k === "move_down_pct" ? "down" : "pulse");
+const kindIcon = (k) => (k === "pledge_up" || k === "insider_sell" ? "down" : k === "insider_buy" || k === "insider_cluster" ? "up" : k.startsWith("price_above") || k === "move_up_pct" || k.includes("above") || k === "near_high" ? "up" : k.includes("below") || k === "move_down_pct" ? "down" : "pulse");
 
 /* ── Shared CSS (scoped by .al-) ─────────────────────────────────────────── */
 function css(T) {
@@ -234,7 +261,7 @@ function css(T) {
 /* ════════════════════════════════════════════════════════════════════════════
    Create / edit dialog
    ════════════════════════════════════════════════════════════════════════════ */
-export function AlertDialog({ T, getToken, open, ticker: presetTicker, editing, onClose, onSaved }) {
+export function AlertDialog({ T, getToken, open, ticker: presetTicker, kind: presetKind, editing, onClose, onSaved }) {
     const api = useApi(getToken);
     const [mobile, setMobile] = useState(() => typeof window !== "undefined" && window.innerWidth < 640);
     const [ticker, setTicker] = useState("");
@@ -242,6 +269,7 @@ export function AlertDialog({ T, getToken, open, ticker: presetTicker, editing, 
     const [results, setResults] = useState([]);
     const [snap, setSnap] = useState(null);
     const [snapState, setSnapState] = useState("idle");
+    const [insider, setInsider] = useState(null);
     const [kind, setKind] = useState("price_above");
     const [value, setValue] = useState("");
     const [stage, setStage] = useState("stage2");
@@ -263,10 +291,10 @@ export function AlertDialog({ T, getToken, open, ticker: presetTicker, editing, 
             setRepeat(!!editing.repeat); setNote(editing.note || "");
         } else {
             const t = (presetTicker || "").toUpperCase();
-            setTicker(t); setQuery(t); setKind("price_above"); setValue(""); setStage("stage2"); setRepeat(false); setNote("");
+            setTicker(t); setQuery(t); setKind(KINDS[presetKind] ? presetKind : "price_above"); setValue(""); setStage("stage2"); setRepeat(false); setNote("");
             if (!t) setTimeout(() => searchRef.current && searchRef.current.focus(), 60);
         }
-    }, [open, editing, presetTicker]);
+    }, [open, editing, presetTicker, presetKind]);
 
     // Snapshot for the chosen ticker
     useEffect(() => {
@@ -277,6 +305,16 @@ export function AlertDialog({ T, getToken, open, ticker: presetTicker, editing, 
             .catch(() => { if (alive) { setSnap(null); setSnapState("error"); } });
         return () => { alive = false; };
     }, [open, ticker, api]);
+
+    // Recent insider activity, only when an insider alert is being set
+    const wantInsider = isInsider(kind);
+    useEffect(() => {
+        setInsider(null);
+        if (!open || !ticker || !wantInsider) return undefined;
+        let alive = true;
+        api.insiderStatus([ticker]).then(m => { if (alive) setInsider(m[ticker] || null); });
+        return () => { alive = false; };
+    }, [open, ticker, wantInsider, api]);
 
     // Default threshold when kind or snapshot changes (new alerts only)
     useEffect(() => {
@@ -308,8 +346,8 @@ export function AlertDialog({ T, getToken, open, ticker: presetTicker, editing, 
     if (!open) return null;
     const k = KINDS[kind];
     const draft = { kind, threshold: k.input === "stage" || k.input === "none" ? null : +value, stage: k.input === "stage" ? stage : null, base_price: snap ? snap.close : null, ticker };
-    const st = snap ? standing(draft, snap) : null;
-    const valueOk = k.input === "stage" || k.input === "none" || (+value > 0);
+    const st = snap ? standing(draft, snap, insider) : null;
+    const valueOk = k.input === "stage" || k.input === "none" || (k.input === "people" ? Number.isInteger(+value) && +value >= 2 : +value > 0);
     const canSave = !!ticker && snapState === "ready" && valueOk && !saving;
 
     const save = async () => {
@@ -329,7 +367,10 @@ export function AlertDialog({ T, getToken, open, ticker: presetTicker, editing, 
         ? (kind === "price_above" ? [2, 5, 10, 20] : [2, 5, 10, 20]).map(p => ({ label: `${kind === "price_above" ? "+" : "−"}${p}%`, v: roundPrice(snap.close * (1 + (kind === "price_above" ? p : -p) / 100)) }))
         : k.input === "pct" ? (kind === "near_high" ? [0.5, 2, 5, 10] : [5, 10, 15, 25]).map(p => ({ label: kind === "near_high" && p === 0.5 ? "New high" : `${p}%`, v: String(p) }))
             : k.input === "rs" ? [70, 80, 90].map(p => ({ label: String(p), v: String(p) }))
-                : k.input === "mult" ? [1.5, 2, 3].map(p => ({ label: `${p}×`, v: String(p) })) : [];
+                : k.input === "mult" ? [1.5, 2, 3].map(p => ({ label: `${p}×`, v: String(p) }))
+                    : k.input === "cr" ? (kind === "insider_sell" ? [5, 10, 50, 100] : [1, 5, 10, 50]).map(p => ({ label: `₹${p} Cr`, v: String(p) }))
+                        : k.input === "people" ? [2, 3, 5].map(p => ({ label: `${p} people`, v: String(p) }))
+                            : k.input === "pledge" ? [0.5, 1, 5].map(p => ({ label: `${p}%`, v: String(p) })) : [];
 
     const D = isDark(T);
     const label = (t) => <div style={{ fontSize: 12.5, fontWeight: 600, color: T.subtext, marginBottom: 7 }}>{t}</div>;
@@ -351,7 +392,7 @@ export function AlertDialog({ T, getToken, open, ticker: presetTicker, editing, 
                     <span style={{ width: 34, height: 34, borderRadius: 10, display: "inline-flex", alignItems: "center", justifyContent: "center", background: withAlpha(T.accent, D ? 0.18 : 0.1), color: T.accent }}><Ico n="bell" s={17} /></span>
                     <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ fontSize: 16.5, fontWeight: 650, letterSpacing: "-0.01em" }}>{editing ? "Edit alert" : "New alert"}</div>
-                        <div style={{ fontSize: 12.5, color: T.muted, marginTop: 2 }}>Checked every trading day after the close</div>
+                        <div style={{ fontSize: 12.5, color: T.muted, marginTop: 2 }}>{wantInsider ? "Checked when new insider filings are saved" : "Checked every trading day after the close"}</div>
                     </div>
                     <button type="button" className="al-icon-btn" onClick={onClose} aria-label="Close"><Ico n="x" s={15} /></button>
                 </div>
@@ -409,7 +450,7 @@ export function AlertDialog({ T, getToken, open, ticker: presetTicker, editing, 
 
                     {/* Condition */}
                     <div>
-                        {label("Alert me when it")}
+                        {label("Alert me when")}
                         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                             {GROUPS.map(g => (
                                 <div key={g} style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
@@ -427,7 +468,7 @@ export function AlertDialog({ T, getToken, open, ticker: presetTicker, editing, 
                     {/* Value */}
                     {k.input !== "none" && (
                         <div>
-                            {label(k.input === "stage" ? "Stage" : k.input === "price" ? "Price" : k.input === "rs" ? "RS rating (1–99)" : k.input === "mult" ? "Times normal volume" : kind === "near_high" ? "Within this % of the 52-week high" : "Move size")}
+                            {label(k.input === "stage" ? "Stage" : k.input === "price" ? "Price" : k.input === "rs" ? "RS rating (1–99)" : k.input === "mult" ? "Times normal volume" : k.input === "cr" ? `Amount ${kind === "insider_sell" ? "sold" : "bought"}, in ₹ crore` : k.input === "people" ? "Number of people (2 or more)" : k.input === "pledge" ? "Extra pledged, as % of the company" : kind === "near_high" ? "Within this % of the 52-week high" : "Move size")}
                             {k.input === "stage" ? (
                                 <div style={{ display: "grid", gridTemplateColumns: mobile ? "1fr 1fr" : "repeat(4, 1fr)", gap: 6 }}>
                                     {["stage1", "stage2", "stage3", "stage4"].map(s => (
@@ -448,6 +489,7 @@ export function AlertDialog({ T, getToken, open, ticker: presetTicker, editing, 
                                     ))}
                                 </div>
                             )}
+                            {INSIDER_HINT[kind] && <div style={{ fontSize: 12.5, lineHeight: 1.5, color: T.muted, marginTop: 8 }}>{INSIDER_HINT[kind]}</div>}
                         </div>
                     )}
 
@@ -456,9 +498,11 @@ export function AlertDialog({ T, getToken, open, ticker: presetTicker, editing, 
                         <div className="al-fade" style={{ display: "flex", gap: 12, alignItems: "flex-start", padding: "12px 14px", borderRadius: 12, background: st && st.met ? withAlpha(T.amber || "#b7791f", D ? 0.14 : 0.08) : withAlpha(T.accent, D ? 0.14 : 0.06), border: `1px solid ${st && st.met ? withAlpha(T.amber || "#b7791f", 0.3) : withAlpha(T.accent, 0.22)}` }}>
                             <span style={{ color: st && st.met ? (T.amber || "#b7791f") : T.accent, paddingTop: 1 }}><Ico n={st && st.met ? "clock" : "bell"} s={16} /></span>
                             <div style={{ minWidth: 0, fontSize: 13.5, lineHeight: 1.55 }}>
-                                <div style={{ fontWeight: 600 }}>{ticker}: {describe(draft).replace(/^./, c => c.toLowerCase()).replace(/^/, "alert when it ")}</div>
+                                <div style={{ fontWeight: 600 }}>{ticker}: {describe(draft).replace(/^./, c => c.toLowerCase()).replace(/^/, wantInsider ? "alert when " : "alert when it ")}</div>
                                 <div style={{ color: T.subtext, marginTop: 2 }}>
-                                    {st && st.met
+                                    {st && st.met && (kind === "insider_buy" || kind === "insider_sell")
+                                        ? `Already true: ${st.text}. It will fire on the next filing that shows a ${kind === "insider_sell" ? "sale" : "purchase"} this large.`
+                                        : st && st.met
                                         ? "This is already true today, so it will fire the next time it becomes true (after it resets)."
                                         : st && st.text ? `${st.text}.` : "We'll notify you in the bell when it happens."}
                                 </div>
@@ -766,6 +810,7 @@ export default function AlertsPage({ T, session, getToken, onTickerClick, onLogi
     const [alerts, setAlerts] = useState(null);
     const [events, setEvents] = useState(null);
     const [snaps, setSnaps] = useState({});
+    const [insiders, setInsiders] = useState({});
     const [tab, setTab] = useState("active");
     const [q, setQ] = useState("");
     const [error, setError] = useState("");
@@ -780,6 +825,8 @@ export default function AlertsPage({ T, session, getToken, onTickerClick, onLogi
         try {
             const [a, e] = await Promise.all([api.listAlerts(), api.listEvents(40)]);
             setAlerts(a || []); setEvents(e || []);
+            const its = [...new Set((a || []).filter(x => isInsider(x.kind)).map(x => x.ticker))].slice(0, 300);
+            if (its.length) api.insiderStatus(its).then(setInsiders);
             const ts = [...new Set((a || []).map(x => x.ticker))].slice(0, 300);
             if (ts.length) { const s = await api.snapshots(ts); setSnaps(Object.fromEntries((s || []).map(x => [x.ticker, x]))); }
         } catch (err) { setError(err.message || "Could not load alerts."); setAlerts(a => a || []); setEvents(e => e || []); }
@@ -840,7 +887,7 @@ export default function AlertsPage({ T, session, getToken, onTickerClick, onLogi
 
     const renderRow = (a) => {
         const s = snaps[a.ticker];
-        const st = standing(a, s);
+        const st = standing(a, s, insiders[a.ticker]);
         const statusTone = a.status === "active" ? T.green : a.status === "triggered" ? T.accent : T.muted;
         const statusText = a.status === "active" ? "Active" : a.status === "triggered" ? "Fired" : "Paused";
         const actions = (
@@ -926,7 +973,7 @@ export default function AlertsPage({ T, session, getToken, onTickerClick, onLogi
             </div>
             <div style={{ maxHeight: wide ? 420 : "none", overflowY: "auto" }}>
                 {events == null && <div style={{ padding: 16, color: T.muted, fontSize: 13 }}>Loading…</div>}
-                {events && events.length === 0 && <div style={{ padding: "26px 18px", color: T.muted, fontSize: 13, textAlign: "center", lineHeight: 1.6 }}>Nothing has fired yet. Alerts are checked each trading day at about 5:30 pm IST.</div>}
+                {events && events.length === 0 && <div style={{ padding: "26px 18px", color: T.muted, fontSize: 13, textAlign: "center", lineHeight: 1.6 }}>Nothing has fired yet. Price and signal alerts are checked each trading day at about 5:30 pm IST, insider alerts when new filings are saved.</div>}
                 {events && events.map(e => (
                     <button key={e.id} type="button" className="al-row" onClick={() => onTickerClick && onTickerClick(e.ticker)}
                         style={{ display: "flex", gap: 10, width: "100%", textAlign: "left", padding: "11px 16px", border: 0, borderBottom: `1px solid ${T.borderSubtle || T.border}`, background: "transparent", color: T.text, cursor: "pointer", fontFamily: SANS }}>
@@ -951,7 +998,7 @@ export default function AlertsPage({ T, session, getToken, onTickerClick, onLogi
                     <div style={{ minWidth: 0 }}>
                         <div style={{ fontFamily: MONO, fontSize: 11, fontWeight: 600, letterSpacing: ".14em", textTransform: "uppercase", color: T.accent, marginBottom: 6 }}>Alerts</div>
                         <h1 style={{ margin: 0, fontSize: mobile ? 24 : 30, fontWeight: 600, letterSpacing: "-0.022em", lineHeight: 1.15 }}>Price & signal alerts</h1>
-                        <p style={{ margin: "6px 0 0", fontSize: 14, color: T.subtext, lineHeight: 1.55 }}>Checked every trading day after the close (about 5:30 pm IST). Fired alerts land in the bell.</p>
+                        <p style={{ margin: "6px 0 0", fontSize: 14, color: T.subtext, lineHeight: 1.55 }}>Checked every trading day after the close (about 5:30 pm IST). Insider alerts are checked when new filings are saved. Fired alerts land in the bell.</p>
                     </div>
                     <button type="button" className="al-btn primary" style={{ height: 38, padding: "0 18px" }} onClick={() => openAlertDialog("")}><Ico n="plus" s={15} w={2.4} />New alert</button>
                 </div>
@@ -1025,19 +1072,19 @@ export default function AlertsPage({ T, session, getToken, onTickerClick, onLogi
 
 /* ── Host: one dialog for the whole app, opened via openAlertDialog() ────── */
 export function AlertDialogHost({ T, session, getToken, onLoginRequired }) {
-    const [state, setState] = useState({ open: false, ticker: "", editing: null });
+    const [state, setState] = useState({ open: false, ticker: "", kind: "", editing: null });
     useNotificationClicks();
     useEffect(() => {
         const onOpen = (e) => {
             if (!session) { onLoginRequired && onLoginRequired(); return; }
             const d = (e && e.detail) || {};
-            setState({ open: true, ticker: d.ticker || "", editing: d.editing || null });
+            setState({ open: true, ticker: d.ticker || "", kind: d.kind || "", editing: d.editing || null });
         };
         window.addEventListener(OPEN, onOpen);
         return () => window.removeEventListener(OPEN, onOpen);
     }, [session, onLoginRequired]);
     return (
-        <AlertDialog T={T} getToken={getToken} open={state.open} ticker={state.ticker} editing={state.editing}
+        <AlertDialog T={T} getToken={getToken} open={state.open} ticker={state.ticker} kind={state.kind} editing={state.editing}
             onClose={() => setState(s => ({ ...s, open: false }))} />
     );
 }
