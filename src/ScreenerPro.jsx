@@ -1,18 +1,18 @@
 // ScreenerPro.jsx — FinEdge › Screens
 // Premium fundamental screener on top of public.stock_ratios.
 //
-//   • Discover   — curated scanners (quality, growth, value, cash, momentum, ownership, forensic)
-//                  with live match counts and top matches.
-//   • My Screens — saved custom screens (localStorage + Supabase `screener_screens`, same table
+//   • Discover   — query bar with live match count, market stage split, and a ledger of curated scanners.
+//   • My screens — saved custom screens (localStorage + Supabase `screener_screens`, same table
 //                  and filter shape as the old ScreenerModule, so existing screens carry over).
-//   • Results    — visual filter builder or query language ("roce > 20 AND pe < 30"),
-//                  distribution hints per metric, universe controls, column presets,
-//                  sortable sticky table, summary medians, CSV export, click-through to the ticker.
+//   • Results    — filter funnel (how many companies survive each filter), visual or query editing,
+//                  and a results table that scrolls with the page: the toolbar, column headings and
+//                  screen medians stay pinned on top, the pager and sideways scrollbar at the bottom.
 //
 // Drop-in for ScreenerModule: same props.
 //   <ScreenerPro T session tickerFilter technoFundaLabel onClearTickerFilter onBack />
 
-import { useState, useEffect, useMemo, useRef, useCallback, useContext } from "react";
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, useContext, useDeferredValue } from "react";
+import { createPortal } from "react-dom";
 import { OpenTickerContext, openTickerFromEvent } from "./StockDashboard";
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
@@ -182,8 +182,8 @@ export const METRICS = [
     M("enterprise_value", "Enterprise Value", "Size & Price", "cr", 0, "₹ crore."),
     M("eps", "EPS TTM", "Size & Price", "price", 1, "₹ per share."),
     M("face_value", "Face Value", "Size & Price", "price", 0, "₹ per share."),
-    M("sector", "Sector", "Size & Price", "text", 0, "NSE sector."),
-    M("industry", "Industry", "Size & Price", "text", 0, "NSE industry."),
+    M("sector", "Sector", "Size & Price", "text", 0, "Company sector."),
+    M("industry", "Industry", "Size & Price", "text", 0, "Company industry."),
 ];
 
 const METRIC = Object.fromEntries(METRICS.map(m => [m.key, m]));
@@ -618,16 +618,18 @@ const PRESETS = [
 const PRESET = Object.fromEntries(PRESETS.map(p => [p.id, p]));
 
 /* ════════════════════════════════════════════════════════════════════════════
-   7. DATA LAYER  (memory + compact localStorage cache, stale-while-revalidate)
+   7. DATA LAYER  (memory + IndexedDB cache, stale-while-revalidate)
    ════════════════════════════════════════════════════════════════════════════ */
 
-const LS_DATA = "te_screenerpro_v1";
+const DB_NAME = "te_screenerpro", DB_STORE = "kv", DB_KEY = "ratios_v2";
+const PAGE_GUESS_KEY = "te_screenerpro_total"; // last known row count, so every page can be requested at once
 const FRESH_MS = 30 * 60 * 1000;
-const STALE_OK_MS = 24 * 60 * 60 * 1000;
+const STALE_OK_MS = 72 * 60 * 60 * 1000; // shown instantly while fresh data loads behind it
 const STALE_ROW_DAYS = 30; // rows not refreshed for a month are leftovers (old BSE codes, merged companies)
 
 let _cache = { rows: null, loadedAt: 0 };
 let _inflight = null;
+let _diskRead = null;
 let _n500 = null;
 
 function prepareRows(raw) {
@@ -652,35 +654,73 @@ function prepareRows(raw) {
     return [...byName.values()];
 }
 
-function writeLs(rows) {
-    try {
-        const cols = FETCH_FIELDS;
-        const data = rows.map(r => cols.map(c => r[c] ?? null));
-        localStorage.setItem(LS_DATA, JSON.stringify({ at: Date.now(), cols, data }));
-    } catch { /* quota — memory cache still works */ }
+// IndexedDB rather than localStorage: the table is several MB, which overflows the localStorage quota
+// and blocks the main thread while it parses.
+function openDb() {
+    return new Promise((resolve, reject) => {
+        if (typeof indexedDB === "undefined") { reject(new Error("no indexedDB")); return; }
+        const rq = indexedDB.open(DB_NAME, 1);
+        rq.onupgradeneeded = () => rq.result.createObjectStore(DB_STORE);
+        rq.onsuccess = () => resolve(rq.result);
+        rq.onerror = () => reject(rq.error);
+        rq.onblocked = () => reject(new Error("blocked"));
+    });
 }
-function readLs() {
+async function writeDisk(value) {
     try {
-        const s = JSON.parse(localStorage.getItem(LS_DATA) || "null");
-        if (!s || Date.now() - s.at > STALE_OK_MS || !Array.isArray(s.data)) return null;
-        const rows = s.data.map(a => Object.fromEntries(s.cols.map((c, i) => [c, a[i]])));
-        return { rows: prepareRows(rows), loadedAt: s.at };
-    } catch { return null; }
+        const db = await openDb();
+        const tx = db.transaction(DB_STORE, "readwrite");
+        tx.objectStore(DB_STORE).put(value, DB_KEY);
+        tx.oncomplete = tx.onabort = () => db.close();
+    } catch { /* private mode or quota — memory cache still works */ }
+}
+function readDisk() {
+    if (!_diskRead) _diskRead = (async () => {
+        try {
+            localStorage.removeItem("te_screenerpro_v1"); // cache used by earlier versions
+            const db = await openDb();
+            const s = await new Promise((resolve, reject) => {
+                const rq = db.transaction(DB_STORE).objectStore(DB_STORE).get(DB_KEY);
+                rq.onsuccess = () => resolve(rq.result);
+                rq.onerror = () => reject(rq.error);
+            });
+            db.close();
+            if (!s?.rows?.length || Date.now() - s.loadedAt > STALE_OK_MS) return null;
+            if (!_cache.rows) _cache = { rows: s.rows, loadedAt: s.loadedAt };
+            return s;
+        } catch { return null; }
+    })();
+    return _diskRead;
 }
 
 async function fetchAllRatios() {
     const PAGE = 1000;
-    const headers = { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}`, Prefer: "count=exact" };
+    const headers = { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}` };
     const get = async select => {
-        const base = `${SUPABASE_URL}/rest/v1/stock_ratios?select=${select}&order=market_cap_cr.desc.nullslast&limit=${PAGE}`;
-        const first = await fetch(`${base}&offset=0`, { headers });
-        if (!first.ok) { const e = new Error(`HTTP ${first.status}`); e.status = first.status; throw e; }
-        const total = parseInt(first.headers.get("content-range")?.split("/")[1] || "0", 10);
-        const pages = [await first.json()];
-        const offsets = [];
-        for (let o = PAGE; o < total; o += PAGE) offsets.push(o);
-        pages.push(...await Promise.all(offsets.map(o => fetch(`${base}&offset=${o}`, { headers }).then(r => r.ok ? r.json() : []))));
-        return pages.flat().filter(Boolean);
+        // The ticker tiebreak keeps paging stable; without it equal market caps can repeat or drop rows.
+        const base = `${SUPABASE_URL}/rest/v1/stock_ratios?select=${select}&order=market_cap_cr.desc.nullslast,ticker.asc&limit=${PAGE}`;
+        const page = async (offset, count) => {
+            const url = `${base}&offset=${offset}`;
+            const opt = { headers: count ? { ...headers, Prefer: "count=exact" } : headers };
+            let r = await fetch(url, opt).catch(() => null);
+            if (!r || r.status >= 500 || r.status === 429) {
+                await new Promise(ok => setTimeout(ok, 600));
+                r = await fetch(url, opt);
+            }
+            // A failed page must fail the load: caching a partial market would silently hide companies.
+            if (!r.ok) { const e = new Error(`HTTP ${r.status}`); e.status = r.status; throw e; }
+            return { rows: await r.json(), total: count ? parseInt(r.headers.get("content-range")?.split("/")[1] || "0", 10) : 0 };
+        };
+        let guess = 0;
+        try { guess = Number(localStorage.getItem(PAGE_GUESS_KEY)) || 0; } catch { /* no storage */ }
+        const ahead = [];
+        for (let o = PAGE; o < guess; o += PAGE) ahead.push(o);
+        const [first, ...rest] = await Promise.all([page(0, true), ...ahead.map(o => page(o, false))]);
+        const missing = [];
+        for (let o = PAGE * (ahead.length + 1); o < first.total; o += PAGE) missing.push(o);
+        const more = await Promise.all(missing.map(o => page(o, false)));
+        try { localStorage.setItem(PAGE_GUESS_KEY, String(first.total)); } catch { /* no storage */ }
+        return [first, ...rest, ...more].flatMap(p => p.rows).filter(Boolean);
     };
     let raw;
     try { raw = await get(FETCH_FIELDS.join(",")); }
@@ -690,13 +730,17 @@ async function fetchAllRatios() {
     }
     const rows = prepareRows(raw);
     _cache = { rows, loadedAt: Date.now() };
-    writeLs(rows);
+    writeDisk(_cache);
     return rows;
 }
 
-export function loadRatios(force = false) {
-    if (!_cache.rows) { const ls = readLs(); if (ls) _cache = ls; }
-    if (!force && _cache.rows && Date.now() - _cache.loadedAt < FRESH_MS) return Promise.resolve(_cache.rows);
+const isFresh = () => !!_cache.rows && Date.now() - _cache.loadedAt < FRESH_MS;
+
+export async function loadRatios(force = false) {
+    if (!force) {
+        if (!_cache.rows) await readDisk();
+        if (isFresh()) return _cache.rows;
+    }
     if (!_inflight) _inflight = fetchAllRatios().finally(() => { _inflight = null; });
     return _inflight;
 }
@@ -815,23 +859,21 @@ function isDarkBg(hex) {
     return (0.299 * r + 0.587 * g + 0.114 * b) < 128;
 }
 
-function makeTokens(T) {
+export function makeTokens(T) {
     const dark = isDarkBg(T?.bg);
     return {
         dark,
-        bg: T?.bg || (dark ? "#0b1120" : "#f2f2f0"),
-        surface: T?.surface || (dark ? "#0f1a2c" : "#ffffff"),
-        card: T?.card || (dark ? "#111d31" : "#ffffff"),
-        border: T?.border || (dark ? "#1f2d44" : "#e3e1da"),
-        borderStrong: T?.borderStrong || (dark ? "#2c3d59" : "#c7c3b6"),
-        text: T?.text || (dark ? "#e8edf6" : "#12161f"),
-        sub: T?.subtext || (dark ? "#9aa8bf" : "#5c6270"),
-        muted: T?.muted || (dark ? "#6f7d95" : "#6b6d66"),
-        accent: dark ? "#7aa2f7" : (T?.accent || "#1e3a63"),
-        accentInk: dark ? "#0b1120" : "#ffffff",
-        pos: T?.posText || T?.pos || (dark ? "#3ecf9a" : "#0d7a5f"),
-        neg: T?.negText || T?.neg || (dark ? "#ff7a8a" : "#b0273e"),
-        gold: T?.gold || (dark ? "#e0b354" : "#96721f"),
+        bg: T?.bg || (dark ? "#060d1a" : "#f2f2f0"),
+        card: T?.card || (dark ? "#0f1a2b" : "#ffffff"),
+        border: T?.border || (dark ? "#1e293b" : "#e3e1da"),
+        borderStrong: T?.borderStrong || (dark ? "#2d3f55" : "#c7c3b6"),
+        text: T?.text || (dark ? "#e2eaf4" : "#12161f"),
+        sub: dark ? "#a3b4c9" : (T?.subtext || "#5c6270"), // the app's dark subtext is too faint for small text
+        muted: T?.muted || (dark ? "#7d93ab" : "#6b6d66"),
+        accent: T?.accent || (dark ? "#60a5fa" : "#1e3a63"),
+        accentInk: dark ? "#06101f" : "#ffffff",
+        pos: T?.posText || T?.pos || (dark ? "#34d399" : "#0d7a5f"),
+        neg: T?.negText || T?.neg || (dark ? "#fb7185" : "#b0273e"),
         amber: T?.amber || (dark ? "#f0a23b" : "#b4650a"),
         mono: "'IBM Plex Mono', ui-monospace, monospace",
         sans: "'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
@@ -841,115 +883,251 @@ function makeTokens(T) {
 const hueFor = cat => CAT[cat]?.hue ?? 210;
 const catColor = (tk, cat, a = 1) => `hsla(${hueFor(cat)}, ${tk.dark ? 62 : 52}%, ${tk.dark ? 64 : 38}%, ${a})`;
 
-function Styles({ tk }) {
-    const css = `
-.sp{--bg:${tk.bg};--surface:${tk.surface};--card:${tk.card};--bd:${tk.border};--bd2:${tk.borderStrong};--tx:${tk.text};--sub:${tk.sub};--mut:${tk.muted};
-  --ac:${tk.accent};--acInk:${tk.accentInk};--pos:${tk.pos};--neg:${tk.neg};--gold:${tk.gold};--amber:${tk.amber};
-  --acFill:${tk.dark ? "rgba(122,162,247,.12)" : "rgba(30,58,99,.07)"};--hover:${tk.dark ? "rgba(255,255,255,.035)" : "rgba(18,22,31,.03)"};
-  --line:${tk.dark ? "rgba(255,255,255,.06)" : "rgba(18,22,31,.07)"};--head:${tk.dark ? "#0f1a2c" : "#fafaf8"};
-  --shadow:${tk.dark ? "0 1px 0 rgba(255,255,255,.03), 0 18px 40px rgba(0,0,0,.28)" : "0 1px 0 rgba(18,22,31,.02), 0 14px 36px rgba(18,22,31,.06)"};
-  font-family:${tk.sans};color:var(--tx);background:var(--bg);flex:1;min-height:0;overflow:auto;width:100%;-webkit-font-smoothing:antialiased}
+export const buildCss = tk => {
+    const d = tk.dark;
+    return `
+.sp{--bg:${tk.bg};--card:${tk.card};--bd:${tk.border};--bd2:${tk.borderStrong};--tx:${tk.text};--sub:${tk.sub};--mut:${tk.muted};
+  --ac:${tk.accent};--acInk:${tk.accentInk};--pos:${tk.pos};--neg:${tk.neg};--amber:${tk.amber};
+  --acFill:${d ? "rgba(96,165,250,.13)" : "rgba(30,58,99,.07)"};--hover:${d ? "rgba(255,255,255,.04)" : "rgba(18,22,31,.035)"};
+  --line:${d ? "rgba(255,255,255,.065)" : "rgba(18,22,31,.075)"};--field:${d ? "#0b1423" : "#ffffff"};--head:${d ? "#0d1726" : "#fbfbf9"};
+  --rowHover:${d ? "#14223a" : "#f6f6f2"};--on:${d ? "#11203a" : "#f5f7fa"};--onHover:${d ? "#182a49" : "#edf1f6"};
+  --pop:0 1px 2px rgba(0,0,0,${d ? .4 : .06}),0 20px 48px rgba(0,0,0,${d ? .5 : .14});
+  position:relative;font-family:${tk.sans};font-size:13px;color:var(--tx);background:var(--bg);flex:1;min-width:0;min-height:0;overflow-y:auto;overflow-x:hidden;width:100%;
+  -webkit-font-smoothing:antialiased;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--bd2) transparent}
+.sp::-webkit-scrollbar{width:11px}
+.sp::-webkit-scrollbar-thumb{background:var(--bd2);border:3px solid var(--bg);border-radius:8px}
 .sp *{box-sizing:border-box}
-.sp-wrap{max-width:1480px;margin:0 auto;padding:26px 28px 56px}
-.sp-mono{font-family:${tk.mono};font-variant-numeric:tabular-nums}
-.sp-eyebrow{font:600 10.5px/1 ${tk.mono};letter-spacing:.16em;text-transform:uppercase;color:var(--ac)}
-.sp-h1{font-size:30px;font-weight:600;letter-spacing:-.035em;line-height:1.1;margin:10px 0 8px}
-.sp-lede{font-size:13.5px;line-height:1.65;color:var(--sub);max-width:640px;margin:0}
-.sp-card{background:var(--card);border:1px solid var(--bd);border-radius:18px;box-shadow:var(--shadow)}
-.sp-btn{display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 14px;border-radius:10px;border:1px solid var(--bd);background:var(--card);color:var(--tx);
-  font:500 12.5px ${tk.sans};cursor:pointer;transition:border-color .15s,background .15s,transform .15s;white-space:nowrap}
-.sp-btn:hover{border-color:var(--bd2);background:var(--hover)}
+.sp button,.sp input,.sp select,.sp textarea{font-family:inherit}
+.sp-wrap{max-width:1720px;margin:0 auto;padding:18px 28px 40px}
+.sp-wrap.mid{max-width:1320px}
+.sp :focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+.sp-num{font-variant-numeric:tabular-nums}
+.sp-quiet{color:var(--mut)}
+
+/* page bar */
+.sp-bar{display:flex;align-items:center;justify-content:space-between;gap:16px;border-bottom:1px solid var(--bd);margin-bottom:22px}
+.sp-tabs{display:flex;gap:24px;min-width:0;overflow-x:auto;scrollbar-width:none}
+.sp-tabs::-webkit-scrollbar{display:none}
+.sp-tab{flex:none;border:0;background:none;padding:11px 0 12px;font-size:13.5px;font-weight:500;color:var(--sub);cursor:pointer;white-space:nowrap;box-shadow:inset 0 -2px 0 transparent;max-width:260px;overflow:hidden;text-overflow:ellipsis}
+.sp-tab:hover{color:var(--tx)}
+.sp-tab[aria-selected=true],.sp-tab[aria-pressed=true]{color:var(--tx);font-weight:600;box-shadow:inset 0 -2px 0 var(--ac)}
+.sp-tab:focus-visible{outline-offset:-2px}
+.sp-tab i{font-style:normal;color:var(--mut);font-weight:500;margin-left:5px}
+
+/* controls */
+.sp-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:36px;padding:0 14px;border-radius:8px;border:1px solid var(--bd);background:var(--card);color:var(--tx);font-size:13px;font-weight:500;cursor:pointer;white-space:nowrap;transition:border-color .12s,background-color .12s}
+.sp-btn:hover{border-color:var(--bd2);background:var(--rowHover)}
 .sp-btn:disabled{opacity:.45;cursor:default}
 .sp-btn.pri{background:var(--ac);border-color:var(--ac);color:var(--acInk);font-weight:600}
-.sp-btn.pri:hover{filter:brightness(1.08)}
+.sp-btn.pri:hover{background:color-mix(in srgb,var(--ac) 88%,var(--tx));border-color:transparent}
 .sp-btn.ghost{background:transparent;border-color:transparent;color:var(--sub)}
 .sp-btn.ghost:hover{background:var(--hover);color:var(--tx)}
-.sp-btn.sm{height:30px;padding:0 10px;font-size:12px;border-radius:8px}
+.sp-btn.sm{height:32px;padding:0 10px;font-size:12.5px}
+.sp-btn.sq{width:32px;padding:0}
 .sp-btn.danger:hover{color:var(--neg);border-color:var(--neg)}
-.sp-seg{display:inline-flex;padding:3px;border-radius:11px;background:${tk.dark ? "rgba(255,255,255,.04)" : "rgba(18,22,31,.045)"};gap:2px}
-.sp-seg button{height:30px;padding:0 13px;border-radius:8px;border:0;background:transparent;color:var(--sub);font:500 12.5px ${tk.sans};cursor:pointer;white-space:nowrap}
-.sp-seg button[aria-pressed=true]{background:var(--card);color:var(--tx);box-shadow:0 1px 2px rgba(0,0,0,.08),0 0 0 1px var(--bd);font-weight:600}
-.sp-chip{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:999px;border:1px solid var(--bd);background:var(--card);
-  color:var(--sub);font:500 12px ${tk.sans};cursor:pointer;white-space:nowrap;transition:.15s}
-.sp-chip:hover{border-color:var(--bd2);color:var(--tx)}
-.sp-chip[aria-pressed=true]{background:var(--tx);border-color:var(--tx);color:var(--bg)}
-.sp-tag{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:6px;font:500 11px ${tk.sans};white-space:nowrap;
-  background:${tk.dark ? "rgba(255,255,255,.05)" : "rgba(18,22,31,.05)"};color:var(--sub)}
-.sp-input{height:34px;border-radius:9px;border:1px solid var(--bd);background:${tk.dark ? "rgba(255,255,255,.03)" : "#fff"};color:var(--tx);
-  padding:0 10px;font:500 13px ${tk.mono};outline:none;transition:border-color .15s,box-shadow .15s;min-width:0}
-.sp-input:focus{border-color:var(--ac);box-shadow:0 0 0 3px var(--acFill)}
-.sp-select{appearance:none;-webkit-appearance:none;height:34px;border-radius:9px;border:1px solid var(--bd);background:${tk.dark ? "rgba(255,255,255,.03)" : "#fff"};
-  color:var(--tx);padding:0 26px 0 10px;font:500 12.5px ${tk.sans};outline:none;cursor:pointer;
-  background-image:linear-gradient(45deg,transparent 50%,var(--mut) 50%),linear-gradient(135deg,var(--mut) 50%,transparent 50%);
-  background-position:calc(100% - 13px) 15px,calc(100% - 9px) 15px;background-size:4px 4px;background-repeat:no-repeat}
-.sp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:16px}
-.sp-scan{position:relative;padding:20px 20px 16px;cursor:pointer;transition:transform .18s,border-color .18s,box-shadow .18s;overflow:hidden;display:flex;flex-direction:column;min-height:236px}
-.sp-scan:hover{transform:translateY(-2px);border-color:var(--bd2)}
-.sp-scan:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
-.sp-scan-name{font-size:16px;font-weight:600;letter-spacing:-.015em;margin:12px 0 6px}
-.sp-scan-thesis{font-size:12.5px;line-height:1.55;color:var(--sub);margin:0 0 14px;flex:1}
-.sp-count{font:600 26px/1 ${tk.mono};letter-spacing:-.03em}
-.sp-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
-.sp-tile{padding:14px 16px;border-radius:14px;border:1px solid var(--bd);background:${tk.dark ? "rgba(255,255,255,.02)" : "rgba(255,255,255,.7)"}}
-.sp-tile-k{font:500 10.5px ${tk.mono};letter-spacing:.12em;text-transform:uppercase;color:var(--mut)}
-.sp-tile-v{font:600 22px/1.15 ${tk.mono};letter-spacing:-.02em;margin-top:8px}
-.sp-tile-s{font-size:11.5px;color:var(--sub);margin-top:3px}
-.sp-frow{display:grid;grid-template-columns:minmax(190px,250px) 124px minmax(230px,1fr) minmax(250px,360px) 34px;gap:10px;align-items:center;padding:10px 12px;border-radius:12px;transition:background .15s}
-.sp-frow:hover{background:var(--hover)}
-.sp-frow.off{opacity:.62}
-.sp-metric-btn{display:flex;align-items:center;justify-content:space-between;gap:8px;height:34px;width:100%;padding:0 10px;border-radius:9px;border:1px solid var(--bd);
-  background:${tk.dark ? "rgba(255,255,255,.03)" : "#fff"};color:var(--tx);font:600 12.5px ${tk.sans};cursor:pointer;text-align:left}
-.sp-metric-btn:hover{border-color:var(--bd2)}
-.sp-pop{position:absolute;z-index:60;background:var(--card);border:1px solid var(--bd);border-radius:14px;box-shadow:0 24px 60px rgba(0,0,0,${tk.dark ? .5 : .16});overflow:hidden}
-.sp-pop-item{display:block;width:100%;text-align:left;border:0;background:transparent;padding:8px 12px;border-radius:8px;cursor:pointer;color:var(--tx)}
-.sp-pop-item:hover,.sp-pop-item[data-hl=true]{background:var(--acFill)}
-.sp-opt{display:inline-flex;align-items:center;height:28px;padding:0 10px;border-radius:8px;border:1px solid var(--bd);background:transparent;color:var(--sub);
-  font:500 12px ${tk.sans};cursor:pointer;white-space:nowrap}
+.sp-btn[aria-pressed=true],.sp-btn[aria-expanded=true]{background:var(--acFill);color:var(--ac)}
+.sp-link{border:0;background:none;padding:0;color:var(--ac);font-size:inherit;font-weight:600;cursor:pointer}
+.sp-link:hover{text-decoration:underline;text-underline-offset:3px}
+.sp-seg{display:inline-flex;padding:2px;border-radius:8px;background:var(--hover);border:1px solid var(--bd)}
+.sp-seg button{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 12px;border-radius:6px;border:0;background:transparent;color:var(--sub);font-size:12.5px;font-weight:500;cursor:pointer;white-space:nowrap}
+.sp-seg button[aria-pressed=true]{background:var(--card);color:var(--tx);font-weight:600;box-shadow:0 0 0 1px var(--bd)}
+.sp-seg button:disabled{opacity:.45;cursor:default}
+.sp-input{height:34px;border-radius:8px;border:1px solid var(--bd);background:var(--field);color:var(--tx);padding:0 10px;font-size:13px;font-weight:500;outline:none;min-width:0;font-variant-numeric:tabular-nums}
+.sp-input::placeholder,.sp-q::placeholder{color:var(--mut);opacity:.85}
+.sp-input:focus,.sp-q:focus{border-color:var(--ac);box-shadow:0 0 0 3px var(--acFill);outline:none}
+.sp-select{appearance:none;-webkit-appearance:none;height:34px;border-radius:8px;border:1px solid var(--bd);background-color:var(--field);color:var(--tx);padding:0 26px 0 10px;font-size:13px;font-weight:500;cursor:pointer;
+  background-image:linear-gradient(45deg,transparent 50%,var(--mut) 50%),linear-gradient(135deg,var(--mut) 50%,transparent 50%);background-position:calc(100% - 13px) 50%,calc(100% - 9px) 50%;background-size:4px 4px;background-repeat:no-repeat}
+.sp-select option{background:var(--card);color:var(--tx)}
+.sp-tag{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:4px;font-size:10.5px;font-weight:600;white-space:nowrap;background:var(--hover);color:var(--sub)}
+.sp-opt{display:inline-flex;align-items:center;height:30px;padding:0 10px;border-radius:7px;border:1px solid var(--bd);background:transparent;color:var(--sub);font-size:12.5px;font-weight:500;cursor:pointer;white-space:nowrap}
+.sp-opt:hover{border-color:var(--bd2);color:var(--tx)}
 .sp-opt[aria-pressed=true]{border-color:var(--ac);background:var(--acFill);color:var(--ac);font-weight:600}
-.sp-x{width:30px;height:30px;border-radius:8px;border:0;background:transparent;color:var(--mut);cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+.sp-x{width:30px;height:30px;border-radius:7px;border:0;background:transparent;color:var(--mut);cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
 .sp-x:hover{background:var(--hover);color:var(--neg)}
-.sp-tbl-wrap{overflow:auto;max-height:calc(100vh - 230px);border-top:1px solid var(--bd)}
-.sp-tbl{width:100%;border-collapse:separate;border-spacing:0;font-size:13px}
-.sp-tbl th{position:sticky;top:0;z-index:3;background:var(--head);text-align:right;padding:11px 14px;font:600 10.5px ${tk.mono};letter-spacing:.08em;
-  text-transform:uppercase;color:var(--mut);border-bottom:1px solid var(--bd);white-space:nowrap;cursor:pointer;user-select:none}
-.sp-tbl th:hover{color:var(--tx)}
-.sp-tbl th.on{color:var(--ac)}
-.sp-tbl th.l,.sp-tbl td.l{text-align:left}
-.sp-tbl th.stick,.sp-tbl td.stick{position:sticky;left:0;z-index:2}
-.sp-tbl th.stick{z-index:4}
-.sp-tbl td{padding:11px 14px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap;font-family:${tk.mono};font-variant-numeric:tabular-nums;background:var(--card)}
-.sp-tbl td.stick{background:var(--card)}
-.sp-tbl tr.row{cursor:pointer}
-.sp-tbl tr.row:hover td{background:${tk.dark ? "#152238" : "#f7f7f4"}}
-.sp-tbl td.on{background:${tk.dark ? "#112036" : "#f7f9fc"}}
-.sp-tbl tr.row:hover td.on{background:${tk.dark ? "#162843" : "#f0f4fa"}}
-.sp-tbl td.fcol{box-shadow:inset 0 0 0 9999px ${tk.dark ? "rgba(122,162,247,.035)" : "rgba(30,58,99,.025)"}}
-.sp-pg{min-width:32px;height:32px;padding:0 9px;border-radius:9px;border:1px solid transparent;background:transparent;color:var(--sub);font:500 12.5px ${tk.mono};cursor:pointer}
+
+/* query bar */
+.sp-hero{padding:14px 0 30px}
+.sp-h1{font-size:30px;font-weight:600;letter-spacing:-.028em;line-height:1.15;margin:0 0 18px;text-wrap:balance}
+.sp-qbox{position:relative}
+.sp-qline{display:flex;align-items:stretch;border:1px solid var(--bd2);border-radius:12px;background:var(--field);min-height:60px}
+.sp-qline:focus-within{border-color:var(--ac);box-shadow:0 0 0 4px var(--acFill)}
+.sp-qline textarea{flex:1;min-width:0;border:0;background:none;outline:none;resize:none;color:var(--tx);font:500 16px/24px ${tk.mono} !important;padding:17px 8px 17px 20px;field-sizing:content;max-height:170px}
+.sp-qline textarea:focus-visible,.sp-title input:focus-visible{outline:none}
+.sp-qline textarea::placeholder{color:var(--mut);opacity:.75}
+.sp-qend{display:flex;align-items:center;gap:16px;padding:0 10px 0 12px;flex:none}
+.sp-qcount{text-align:right;line-height:1.2;font-size:12px;color:var(--mut)}
+.sp-qcount b{display:block;font-size:20px;font-weight:600;letter-spacing:-.02em;color:var(--tx);font-variant-numeric:tabular-nums}
+.sp-eg{display:flex;flex-wrap:wrap;gap:8px 20px;margin-top:14px;font-size:13px;color:var(--mut)}
+.sp-eg button{border:0;background:none;padding:0;color:var(--sub);cursor:pointer;font-size:13px;border-bottom:1px solid var(--bd2)}
+.sp-eg button:hover{color:var(--ac);border-color:var(--ac)}
+.sp-q{display:block;width:100%;min-height:104px;resize:vertical;border-radius:10px;border:1px solid var(--bd);background:var(--field);color:var(--tx);padding:13px 15px;font:500 13.5px/1.7 ${tk.mono} !important;outline:none}
+
+/* market strip */
+.sp-mkt{display:grid;grid-template-columns:minmax(0,1.7fr) repeat(3,minmax(0,.6fr));gap:32px;padding:18px 0 20px;border-top:1px solid var(--bd);border-bottom:1px solid var(--bd);margin-bottom:26px}
+.sp-stage{display:flex;gap:2px;height:44px}
+.sp-stage button{border:0;padding:0;cursor:pointer;background:none;min-width:58px;text-align:left;display:flex;flex-direction:column;gap:7px}
+.sp-stage button>i{display:block;height:8px;border-radius:2px;width:100%;opacity:.85}
+.sp-stage button:hover>i{opacity:1;height:8px;box-shadow:0 0 0 2px var(--acFill)}
+.sp-stage span{font-size:12px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sp-stage b{color:var(--tx);font-weight:600;font-variant-numeric:tabular-nums;margin-right:4px}
+.sp-fact{border:0;background:none;text-align:left;padding:0;color:var(--tx);min-width:0}
+button.sp-fact{cursor:pointer}
+button.sp-fact:hover b{color:var(--ac)}
+.sp-fact b{display:block;font-size:20px;font-weight:600;letter-spacing:-.02em;line-height:1.2;font-variant-numeric:tabular-nums}
+.sp-fact span{display:block;font-size:12.5px;color:var(--sub);margin-top:3px;line-height:1.4}
+
+/* ledger of screens */
+.sp-led-nav{display:flex;align-items:center;gap:22px;overflow-x:auto;scrollbar-width:none;margin-bottom:4px}
+.sp-led-nav::-webkit-scrollbar{display:none}
+.sp-led{display:grid;grid-template-columns:200px minmax(0,1fr);column-gap:32px;border-top:1px solid var(--bd);padding:8px 0 18px}
+.sp-led-h{padding-top:14px}
+.sp-led-h div{position:sticky;top:18px}
+.sp-led-h h2{font-size:15px;font-weight:600;letter-spacing:-.01em;margin:0;display:flex;align-items:center;gap:8px}
+.sp-led-h h2 i{width:8px;height:8px;border-radius:2px}
+.sp-led-h p{font-size:12.5px;line-height:1.5;color:var(--sub);margin:6px 0 0;max-width:30ch}
+.sp-lrow{display:grid;grid-template-columns:minmax(0,1fr) 270px 74px 74px 84px;gap:20px;align-items:center;padding:14px 12px;margin:0 -12px;border-radius:8px;cursor:pointer;position:relative}
+.sp-lrow+.sp-lrow::before{content:"";position:absolute;left:12px;right:12px;top:0;height:1px;background:var(--line)}
+.sp-lrow:hover{background:var(--card)}
+.sp-lname{border:0;background:none;padding:0;text-align:left;cursor:pointer;color:var(--tx);font-size:14.5px;font-weight:600;letter-spacing:-.01em}
+.sp-lrow:hover .sp-lname{color:var(--ac)}
+.sp-lrow p{margin:3px 0 0;font-size:13px;line-height:1.5;color:var(--sub);max-width:74ch}
+.sp-lrow .r{text-align:right;font-variant-numeric:tabular-nums}
+.sp-lrow .big{font-size:20px;font-weight:600;letter-spacing:-.02em}
+.sp-lcap{display:block;font-size:11.5px;color:var(--mut);font-weight:400;letter-spacing:0}
+.sp-lead{display:flex;gap:4px 14px;flex-wrap:wrap}
+.sp-lead button{border:0;background:none;padding:2px 0;font-size:12.5px;font-weight:600;color:var(--sub);cursor:pointer}
+.sp-lead button:hover{color:var(--ac);text-decoration:underline;text-underline-offset:3px}
+
+/* a screen: title + funnel */
+.sp-title{display:flex;align-items:flex-start;gap:16px;flex-wrap:wrap;margin-bottom:18px}
+.sp-title h1,.sp-title input.name{font-size:24px;font-weight:600;letter-spacing:-.025em;line-height:1.2;margin:0;color:var(--tx)}
+.sp-title input.name{border:0;background:none;width:100%;padding:0;outline:none;border-bottom:1px solid transparent}
+.sp-title input.name:hover,.sp-title input.name:focus{border-bottom-color:var(--bd2)}
+.sp-title p{margin:5px 0 0;font-size:13.5px;line-height:1.5;color:var(--sub);max-width:88ch}
+.sp-panel{background:var(--card);border:1px solid var(--bd);border-radius:12px}
+.sp-fun{display:flex;overflow-x:auto;scrollbar-width:thin;scrollbar-color:var(--bd2) transparent}
+.sp-step{position:relative;flex:1 0 138px;min-width:0;border:0;border-right:1px solid var(--line);background:none;padding:13px 0 0;text-align:left;color:var(--tx);cursor:pointer;display:flex;flex-direction:column}
+.sp-step:last-child{border-right:0}
+.sp-step:first-child{border-top-left-radius:11px}
+.sp-step:hover{background:var(--hover)}
+.sp-step:focus-visible{outline-offset:-3px}
+.sp-step .k{font-size:12px;color:var(--sub);padding:0 26px 0 14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sp-step .c{font-size:13.5px;font-weight:600;padding:2px 14px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.sp-step>svg{display:block;width:100%;height:38px;margin-top:10px}
+.sp-step .n{font-size:12px;color:var(--mut);padding:7px 14px 11px;border-top:1px solid var(--line);white-space:nowrap;font-variant-numeric:tabular-nums}
+.sp-step .n b{color:var(--tx);font-weight:600;font-size:13px}
+.sp-step.tight .n em{font-style:normal;color:var(--amber);font-weight:600}
+.sp-step-w{position:relative;flex:1 0 138px;display:flex;min-width:0}
+.sp-step-w .sp-step{flex:1;width:100%}
+.sp-step-w .sp-x{position:absolute;top:6px;right:5px;width:24px;height:24px;opacity:0}
+.sp-step-w:hover .sp-x,.sp-step-w .sp-x:focus-visible{opacity:1}
+@media (hover:none){.sp-step-w .sp-x{opacity:1}}
+.sp-step.add>svg{width:13px;height:13px;margin:0}
+.sp-step.add{flex:0 0 122px;align-items:center;justify-content:center;gap:6px;color:var(--ac);font-weight:600;font-size:12.5px;padding:0}
+.sp-ed{border-top:1px solid var(--bd)}
+.sp-ed-h{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px 6px;flex-wrap:wrap}
+.sp-uni{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 16px;border-top:1px solid var(--line)}
+.sp-frow{display:grid;grid-template-columns:minmax(190px,250px) 130px minmax(230px,1fr) minmax(250px,390px) 32px;gap:10px;align-items:center;padding:8px 16px}
+.sp-frow+.sp-frow{border-top:1px solid var(--line)}
+.sp-frow.lit{background:var(--acFill)}
+.sp-metric-btn{display:flex;align-items:center;justify-content:space-between;gap:8px;height:34px;width:100%;padding:0 10px;border-radius:8px;border:1px solid var(--bd);background:var(--field);color:var(--tx);font-size:13px;font-weight:600;cursor:pointer;text-align:left}
+.sp-metric-btn:hover{border-color:var(--bd2)}
+.sp-pop{position:absolute;z-index:60;background:var(--card);border:1px solid var(--bd2);border-radius:10px;box-shadow:var(--pop);overflow:hidden}
+.sp-pop-item{display:block;width:100%;text-align:left;border:0;background:transparent;padding:8px 12px;border-radius:6px;cursor:pointer;color:var(--tx)}
+.sp-pop-item:hover,.sp-pop-item[data-hl=true]{background:var(--acFill)}
+.sp-grp{padding:10px 12px 4px;font-size:12px;font-weight:600;color:var(--mut)}
+
+/* results: the page scrolls, the headings and pager stay */
+.sp-res{position:relative;margin-top:16px;background:var(--card);border:1px solid var(--bd);border-radius:12px;scroll-margin-top:0}
+.sp-top{position:sticky;top:0;z-index:20;background:var(--card);border-radius:11px 11px 0 0}
+.sp-top[data-stuck=true]{border-radius:0;box-shadow:0 10px 24px -16px rgba(0,0,0,${d ? .8 : .28})}
+.sp-tools{display:flex;align-items:center;gap:20px;padding:0 14px 0 18px;min-height:52px;border-bottom:1px solid var(--bd)}
+.sp-tools .cnt{flex:none;line-height:24px;font-size:13px;color:var(--sub);white-space:nowrap}
+.sp-tools .cnt b{font-size:20px;font-weight:600;letter-spacing:-.02em;color:var(--tx);margin-right:4px;font-variant-numeric:tabular-nums}
+.sp-tools .sp-tabs{flex:1;gap:18px}
+.sp-tools .sp-tab{font-size:13px;padding:16px 0}
+.sp-tools .act{display:flex;gap:6px;align-items:center;flex:none;position:relative}
+.sp-find{position:relative;display:flex;align-items:center}
+.sp-find>span{position:absolute;left:10px;color:var(--mut);display:inline-flex;pointer-events:none}
+.sp-hx{overflow:hidden}
+.sp-bx{overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+.sp-bx::-webkit-scrollbar{display:none}
+.sp table.sp-tbl{table-layout:fixed;border-collapse:separate;border-spacing:0;font-size:13px;margin:0}
+.sp .sp-tbl thead th{position:static;background:var(--head);padding:0;border:0;border-bottom:1px solid var(--line);text-align:right;font-size:12.5px;font-weight:500;letter-spacing:0;text-transform:none;color:var(--sub)}
+.sp .sp-tbl thead th button{display:block;width:100%;height:36px;border:0;background:none;padding:0 14px;text-align:right;font-size:12.5px;font-weight:500;color:var(--sub);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sp .sp-tbl thead th button:hover{color:var(--tx)}
+.sp .sp-tbl thead th button:focus-visible{outline-offset:-2px}
+.sp .sp-tbl thead th.on button{color:var(--ac);font-weight:600}
+.sp .sp-tbl thead td{height:30px;padding:0 14px;background:var(--head);border:0;border-bottom:1px solid var(--bd);text-align:right;font-size:12.5px;font-weight:600;color:var(--tx);font-variant-numeric:tabular-nums;white-space:nowrap}
+.sp .sp-tbl thead .co{text-align:left;padding:0 14px 0 18px;color:var(--mut);font-weight:500}
+.sp .sp-tbl .co{position:sticky;left:0;z-index:2}
+.sp .sp-tbl tbody tr{border:0;cursor:pointer;background:none}
+.sp .sp-tbl tbody td{height:56px;padding:0 14px;border:0;border-bottom:1px solid var(--line);background:var(--card);text-align:right;white-space:nowrap;font-size:13.5px;color:var(--tx);font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis}
+.sp .sp-tbl.dense tbody td{height:36px;font-size:13px}
+.sp .sp-tbl tbody td.co{text-align:left;padding:0 14px 0 18px}
+.sp .sp-tbl tbody tr:hover td{background:var(--rowHover)}
+.sp .sp-tbl tbody td.on{background:var(--on)}
+.sp .sp-tbl tbody tr:hover td.on{background:var(--onHover)}
+.sp .sp-tbl tbody tr:focus-visible{outline:none}
+.sp .sp-tbl tbody tr:focus-visible td{background:var(--onHover)}
+.sp .sp-tbl tbody tr:focus-visible td.co{box-shadow:inset 3px 0 0 var(--ac)}
+[data-x="1"]>.sp-tbl .co{border-right:1px solid var(--bd) !important}
+.sp-co{display:grid;grid-template-columns:30px minmax(0,1fr);align-items:baseline}
+.sp-co .i{font-size:12px;color:var(--mut)}
+.sp-co .t{font-weight:600;letter-spacing:.005em}
+.sp-co .m{display:block;font-size:12px;color:var(--sub);overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+.sp-tbl.dense .sp-co .m{display:inline;margin-left:8px}
+.sp-tbl.dense .sp-co .w{overflow:hidden;text-overflow:ellipsis}
+.sp-dot{display:inline-block;width:5px;height:5px;border-radius:50%;background:var(--ac);margin-right:6px;vertical-align:middle}
+.sp-dock{position:sticky;bottom:0;z-index:15;background:var(--card);border-top:1px solid var(--bd);border-radius:0 0 11px 11px}
+.sp-dock[data-stuck=true]{border-radius:0;box-shadow:0 -10px 24px -18px rgba(0,0,0,${d ? .8 : .28})}
+.sp-xbar{overflow-x:auto;overflow-y:hidden;height:13px;}
+.sp-xbar::-webkit-scrollbar{height:13px}
+.sp-xbar::-webkit-scrollbar-thumb{background:var(--bd2);border:3px solid var(--card);border-radius:8px}
+.sp-xbar>div{height:1px}
+.sp-pager{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:7px 14px 7px 18px;font-size:12.5px;color:var(--sub);font-variant-numeric:tabular-nums}
+.sp-pg{min-width:30px;height:30px;padding:0 8px;border-radius:7px;border:0;background:transparent;color:var(--sub);font-size:13px;font-weight:500;cursor:pointer}
 .sp-pg:hover:not(:disabled){background:var(--hover);color:var(--tx)}
-.sp-pg[aria-current=page]{border-color:var(--bd);background:var(--card);color:var(--tx);font-weight:600}
+.sp-pg[aria-current=page]{background:var(--acFill);color:var(--ac);font-weight:600}
 .sp-pg:disabled{opacity:.35;cursor:default}
-.sp-q{width:100%;min-height:118px;resize:vertical;border-radius:12px;border:1px solid var(--bd);background:${tk.dark ? "rgba(255,255,255,.025)" : "#fcfcfb"};
-  color:var(--tx);padding:14px 16px;font:500 13px/1.7 ${tk.mono};outline:none}
-.sp-q:focus{border-color:var(--ac);box-shadow:0 0 0 3px var(--acFill)}
-.sp-skel{border-radius:8px;background:linear-gradient(90deg,var(--line) 25%,${tk.dark ? "rgba(255,255,255,.09)" : "rgba(18,22,31,.1)"} 50%,var(--line) 75%);background-size:200% 100%;animation:sp-sh 1.3s infinite}
-@keyframes sp-sh{0%{background-position:200% 0}100%{background-position:-200% 0}}
-.sp-fade{animation:sp-in .28s ease both}
-@keyframes sp-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
-.sp-tip{position:relative}
-.sp-tip[data-tip]:hover::after{content:attr(data-tip);position:absolute;left:50%;bottom:calc(100% + 8px);transform:translateX(-50%);width:max-content;max-width:260px;
-  padding:8px 10px;border-radius:9px;background:${tk.dark ? "#e8edf6" : "#12161f"};color:${tk.dark ? "#0b1120" : "#fff"};font:500 11.5px/1.45 ${tk.sans};
-  text-transform:none;letter-spacing:0;white-space:normal;text-align:left;z-index:80;pointer-events:none;box-shadow:0 10px 30px rgba(0,0,0,.2)}
-@media (max-width:1100px){.sp-frow{grid-template-columns:1fr 120px 1fr 34px}.sp-frow .hint{grid-column:1/-1}}
+.sp-mrow{display:block;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);padding:14px 16px;color:var(--tx);cursor:pointer}
+.sp-mrow dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 14px;margin:11px 0 0}
+.sp-mrow dt{font-size:11.5px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sp-mrow dd{margin:2px 0 0;font-size:13.5px;font-weight:600;font-variant-numeric:tabular-nums}
+.sp-empty{padding:56px 24px 64px;text-align:center}
+.sp-empty h2{font-size:17px;font-weight:600;margin:0;letter-spacing:-.01em}
+.sp-empty p{margin:7px auto 18px;max-width:54ch;font-size:13.5px;line-height:1.55;color:var(--sub)}
+.sp-skel{border-radius:5px;background:var(--line);animation:sp-pulse 1.4s ease-in-out infinite}
+@keyframes sp-pulse{50%{opacity:.45}}
+@media (prefers-reduced-motion:reduce){.sp *{animation:none !important;transition:none !important}}
+
+@media (max-width:1180px){
+  .sp-frow{grid-template-columns:1fr 130px 1fr 32px}.sp-frow .hint{grid-column:1/-1}
+  .sp-led{grid-template-columns:1fr}.sp-led-h div{position:static}.sp-led-h p{max-width:none}
+  .sp-lrow{grid-template-columns:minmax(0,1fr) 74px 74px 84px}.sp-lrow .sp-lead{display:none}
+  .sp-tools{flex-wrap:wrap;gap:0 16px;padding-top:8px}.sp-tools .sp-tabs{order:3;flex:1 0 100%}.sp-tools .act{margin-left:auto}.sp-tools .sp-tab{padding:10px 0 11px}
+}
 @media (max-width:760px){
-  .sp-wrap{padding:16px 14px 40px}.sp-h1{font-size:23px}.sp-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .sp-grid{grid-template-columns:1fr}.sp-frow{grid-template-columns:1fr;gap:8px;position:relative;padding:12px 44px 14px 10px;border-bottom:1px solid var(--line);border-radius:0}
-  .sp-frow .sp-x{position:absolute;top:13px;right:6px}.sp-thesis{display:none}
-  .sp-scan{min-height:0}
+  .sp-wrap{padding:8px 14px 28px}.sp-bar{margin-bottom:16px}.sp-tabs{gap:18px}
+  .sp-hero{padding:4px 0 22px}.sp-h1{font-size:23px;margin-bottom:14px}
+  .sp-qline{flex-direction:column}.sp-qline textarea{padding:14px 14px 8px;font-size:16px !important;min-height:74px}.sp-qend{justify-content:space-between;padding:0 8px 8px 14px}.sp-qcount{text-align:left}.sp-qcount b{display:inline;margin-right:5px}
+  .sp-mkt{grid-template-columns:repeat(3,minmax(0,1fr));gap:18px 14px}.sp-mkt>:first-child{grid-column:1/-1}.sp-fact b{font-size:17px}.sp-fact span{font-size:12px}
+  .sp-stage button{min-width:62px}
+  .sp-lrow{grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:start}.sp-lrow .opt{display:none}
+  .sp-title h1,.sp-title input.name{font-size:20px}
+  .sp-frow{grid-template-columns:1fr;gap:8px;position:relative;padding:12px 48px 14px 14px}.sp-frow>.sp-x{position:absolute;top:14px;right:10px}
+  .sp-res{margin-left:-14px;margin-right:-14px;border-radius:0;border-left:0;border-right:0}
+  .sp-top,.sp-dock{border-radius:0}.sp-tools{padding:8px 14px 0}
+  .sp-tools .act{margin:6px 0 0;flex:1 0 100%}.sp-tools .act .sp-find{flex:1}.sp-tools .act .sp-find input{width:100% !important}
 }`;
+};
+
+function Styles({ tk }) {
+    const css = useMemo(() => buildCss(tk), [tk]);
     return <style>{css}</style>;
 }
 
-const Icon = {
+export const Icon = {
     back: <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M10 3 5 8l5 5" /></svg>,
     plus: <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M6 1.5v9M1.5 6h9" /></svg>,
     x: <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><path d="M3 3l6 6M9 3 3 9" /></svg>,
@@ -962,6 +1140,7 @@ const Icon = {
     code: <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M5.5 4 2 8l3.5 4M10.5 4 14 8l-3.5 4" /></svg>,
     sliders: <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M2.5 4.5h7M12.5 4.5h1M2.5 11.5h1M6.5 11.5h7" /><circle cx="11" cy="4.5" r="1.5" /><circle cx="5" cy="11.5" r="1.5" /></svg>,
     copy: <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="5" y="5" width="8.5" height="8.5" rx="2" /><path d="M3 10.5V3.5A1 1 0 0 1 4 2.5h6.5" /></svg>,
+    rows: <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><path d="M2.5 3.5h11M2.5 6.5h11M2.5 9.5h11M2.5 12.5h11" /></svg>,
     trash: <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5" /></svg>,
 };
 
@@ -969,7 +1148,7 @@ const Icon = {
    10. SMALL PIECES
    ════════════════════════════════════════════════════════════════════════════ */
 
-function useNarrow(px) {
+export function useNarrow(px) {
     const get = () => typeof window !== "undefined" && window.innerWidth <= px;
     const [v, setV] = useState(get);
     useEffect(() => {
@@ -980,7 +1159,7 @@ function useNarrow(px) {
     return v;
 }
 
-function useOutside(ref, onOut, active) {
+export function useOutside(ref, onOut, active) {
     useEffect(() => {
         if (!active) return undefined;
         const h = e => { if (ref.current && !ref.current.contains(e.target)) onOut(); };
@@ -991,44 +1170,53 @@ function useOutside(ref, onOut, active) {
     }, [active, onOut, ref]);
 }
 
+// (Pieces exported below are shared with TechScreens.jsx so both screeners look and scroll the same.)
+// One tooltip for the whole page, drawn on <body> so the scrolling table can never clip it.
+export function Tooltip({ rootRef, tk }) {
+    const [tip, setTip] = useState(null);
+    useEffect(() => {
+        const root = rootRef.current;
+        if (!root) return undefined;
+        const show = e => {
+            const el = e.target.closest?.("[data-tip]");
+            if (!el || !el.dataset.tip) { setTip(null); return; }
+            const b = el.getBoundingClientRect();
+            const below = b.top < 90;
+            const x = Math.min(window.innerWidth - 145, Math.max(145, b.left + b.width / 2));
+            setTip({ text: el.dataset.tip, x, y: below ? b.bottom + 8 : b.top - 8, below });
+        };
+        const hide = () => setTip(null);
+        root.addEventListener("mouseover", show);
+        root.addEventListener("mouseleave", hide);
+        root.addEventListener("mousedown", hide);
+        root.addEventListener("scroll", hide, true);
+        return () => {
+            root.removeEventListener("mouseover", show);
+            root.removeEventListener("mouseleave", hide);
+            root.removeEventListener("mousedown", hide);
+            root.removeEventListener("scroll", hide, true);
+        };
+    }, [rootRef]);
+    if (!tip) return null;
+    return createPortal(
+        <div role="tooltip" style={{
+            position: "fixed", left: tip.x, top: tip.y, transform: `translate(-50%, ${tip.below ? "0" : "-100%"})`, maxWidth: 270, padding: "7px 10px", borderRadius: 7,
+            background: tk.dark ? "#e2eaf4" : "#12161f", color: tk.dark ? "#06101f" : "#fff", font: `500 12px/1.45 ${tk.sans}`, zIndex: 9999, pointerEvents: "none",
+        }}>{tip.text}</div>, document.body);
+}
+
+export const Dash = () => <span style={{ color: "var(--mut)", opacity: .6 }}>–</span>;
+
 function ScoreBar({ v, tk }) {
     const n = num(v);
-    if (n == null) return <span style={{ color: "var(--mut)", opacity: .55 }}>–</span>;
+    if (n == null) return <Dash />;
     const c = n >= 75 ? tk.pos : n >= 50 ? tk.accent : n >= 30 ? tk.amber : tk.neg;
     return (
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 8, justifyContent: "flex-end" }}>
-            <span style={{ width: 46, height: 5, borderRadius: 3, background: "var(--line)", overflow: "hidden" }}>
-                <span style={{ display: "block", width: `${Math.max(3, Math.min(100, n))}%`, height: "100%", borderRadius: 3, background: c }} />
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 9 }}>
+            <span style={{ width: 44, height: 4, borderRadius: 1, background: "var(--line)" }}>
+                <span style={{ display: "block", width: `${Math.max(3, Math.min(100, n))}%`, height: "100%", borderRadius: 1, background: c }} />
             </span>
-            <span style={{ minWidth: 22, fontWeight: 600 }}>{Math.round(n)}</span>
-        </span>
-    );
-}
-
-function RsPill({ v, tk }) {
-    const n = num(v);
-    if (n == null) return <span style={{ color: "var(--mut)", opacity: .55 }}>–</span>;
-    const c = n >= 80 ? tk.pos : n >= 60 ? tk.accent : n >= 40 ? tk.sub : tk.neg;
-    return <span style={{ display: "inline-block", minWidth: 34, padding: "2px 7px", borderRadius: 6, fontWeight: 600, color: c, background: `color-mix(in srgb, ${c} 12%, transparent)`, textAlign: "center" }}>{Math.round(n)}</span>;
-}
-
-function StageBadge({ v, tk }) {
-    if (!v) return <span style={{ color: "var(--mut)", opacity: .55 }}>–</span>;
-    const c = { stage1: tk.sub, stage2: tk.pos, stage3: tk.amber, stage4: tk.neg }[v] || tk.sub;
-    return (
-        <span className="sp-tip" data-tip={STAGE_LABEL[v]} style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "2px 8px", borderRadius: 6, color: c, background: `color-mix(in srgb, ${c} 11%, transparent)`, fontWeight: 600, fontSize: 12 }}>
-            <span style={{ width: 6, height: 6, borderRadius: 3, background: c }} />{STAGE_SHORT[v]}
-        </span>
-    );
-}
-
-function Flags({ v, tk }) {
-    const list = (Array.isArray(v) ? v : []).filter(x => x !== "mcap_review");
-    if (!list.length) return <span style={{ color: tk.pos, fontSize: 12 }}>✓ Clean</span>;
-    return (
-        <span className="sp-tip" data-tip={list.map(f => FLAG_LABEL[f] || f).join(" · ")}
-            style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "2px 8px", borderRadius: 6, color: tk.neg, background: `color-mix(in srgb, ${tk.neg} 10%, transparent)`, fontWeight: 600, fontSize: 12 }}>
-            ⚑ {list.length}
+            <span style={{ minWidth: 20, fontWeight: 600 }}>{Math.round(n)}</span>
         </span>
     );
 }
@@ -1036,16 +1224,146 @@ function Flags({ v, tk }) {
 function Cell({ m, v, tk }) {
     if (!m) return v ?? "";
     if (m.kind === "score") return <ScoreBar v={v} tk={tk} />;
-    if (m.kind === "rs") return <RsPill v={v} tk={tk} />;
-    if (m.kind === "stage") return <StageBadge v={v} tk={tk} />;
-    if (m.kind === "flags") return <Flags v={v} tk={tk} />;
-    if (m.kind === "bool") return v == null ? <span style={{ color: "var(--mut)", opacity: .55 }}>–</span> : v ? <span style={{ color: tk.pos }}>Yes</span> : <span style={{ color: "var(--mut)" }}>No</span>;
+    if (m.kind === "rs") {
+        const n = num(v);
+        if (n == null) return <Dash />;
+        return <span style={{ fontWeight: 600, color: n >= 80 ? tk.pos : n >= 40 ? undefined : tk.neg }}>{Math.round(n)}</span>;
+    }
+    if (m.kind === "stage") {
+        if (!v) return <Dash />;
+        const c = stageColor(tk, v);
+        return <span style={{ display: "inline-flex", alignItems: "center", gap: 7, fontWeight: 500 }}><i style={{ width: 8, height: 8, borderRadius: 2, background: c }} />{STAGE_LABEL[v]?.split(" · ")[1] || v}</span>;
+    }
+    if (m.kind === "flags") {
+        const list = (Array.isArray(v) ? v : []).filter(x => x !== "mcap_review");
+        if (!list.length) return <span style={{ color: "var(--mut)" }}>None</span>;
+        return <span data-tip={list.map(f => FLAG_LABEL[f] || f).join(", ")} style={{ color: tk.neg, fontWeight: 600 }}>{list.length === 1 ? FLAG_LABEL[list[0]] || "1 flag" : `${list.length} flags`}</span>;
+    }
+    if (m.kind === "bool") return v == null ? <Dash /> : v ? <span style={{ fontWeight: 600 }}>Yes</span> : <span style={{ color: "var(--mut)" }}>No</span>;
     const s = fmtValue(m, v);
-    if (s === "") return <span style={{ color: "var(--mut)", opacity: .55 }}>–</span>;
+    if (s === "") return <Dash />;
     const n = num(v);
     const signed = m.kind === "chg" || m.kind === "pp";
-    const color = signed && n != null && n !== 0 ? (n > 0 ? tk.pos : tk.neg) : n != null && n < 0 ? tk.neg : undefined;
+    const color = signed && n ? (n > 0 ? tk.pos : tk.neg) : n != null && n < 0 ? tk.neg : undefined;
     return <span style={{ color }}>{s}</span>;
+}
+const stageColor = (tk, v) => ({ stage1: tk.dark ? "#64748b" : "#a3a59c", stage2: tk.pos, stage3: tk.amber, stage4: tk.neg }[v] || tk.muted);
+
+/* ── Query box with metric suggestions ─────────────────────────────────────── */
+
+// Reads the longest valid part of a half-typed query, so the live count doesn't vanish on every keystroke.
+function parseLoose(text) {
+    const full = parseQuery(text);
+    if (!full.error) return { ...full, complete: true };
+    const cutAt = [...String(text).matchAll(/\s+and\s+/gi)].map(m => m.index).reverse();
+    for (const i of cutAt) {
+        const p = parseQuery(text.slice(0, i));
+        if (!p.error) return { ...p, complete: false };
+    }
+    return { filters: [], complete: false };
+}
+
+function suggestMetrics(text, caret) {
+    const before = text.slice(0, caret);
+    const m = /(?:^|\band\s+|[*<>=]\s*)([a-z][a-z0-9_/ ]*)$/i.exec(before);
+    if (!m) return null;
+    const word = m[1];
+    const t = norm(word);
+    if (!t || /\s(is|in|has|hasnot|between|not|notin)\b/i.test(word)) return null;
+    if (/\s$/.test(word) && resolveMetric(word)) return null;
+    const score = x => { const l = norm(x.label), k = norm(x.key); return ALIAS.get(t) === x.key ? 0 : l === t || k === t ? 1 : l.startsWith(t) || k.startsWith(t) ? 2 : l.includes(t) || k.includes(t) ? 3 : 9; };
+    const list = METRICS.map(x => [score(x), x]).filter(([s]) => s < 9).sort((a, b) => a[0] - b[0]).slice(0, 7).map(([, x]) => x);
+    return list.length ? { list, start: caret - word.length, end: caret } : null;
+}
+
+function QueryBox({ value, onChange, onRun, hero = false, placeholder, tk, autoFocus }) {
+    const ref = useRef(null);
+    const [sug, setSug] = useState(null);
+    const [hl, setHl] = useState(-1);
+    const refresh = el => { setSug(suggestMetrics(el.value, el.selectionStart)); setHl(-1); };
+    const accept = x => {
+        const next = value.slice(0, sug.start) + x.key + " " + value.slice(sug.end).replace(/^\s+/, "");
+        const at = sug.start + x.key.length + 1;
+        onChange(next); setSug(null);
+        requestAnimationFrame(() => { ref.current?.focus(); ref.current?.setSelectionRange(at, at); });
+    };
+    return (
+        <div style={{ position: "relative", flex: 1, minWidth: 0, display: "flex" }}>
+            <textarea ref={ref} className={hero ? undefined : "sp-q"} rows={hero ? 1 : 4} value={value} spellCheck={false} autoCapitalize="off" autoCorrect="off" autoFocus={autoFocus}
+                aria-label="Screen query" placeholder={placeholder}
+                onChange={e => { onChange(e.target.value); refresh(e.target); }} onClick={e => refresh(e.target)} onBlur={() => setTimeout(() => setSug(null), 120)}
+                onKeyDown={e => {
+                    if (sug) {
+                        if (e.key === "ArrowDown") { e.preventDefault(); setHl(h => (h + 1) % sug.list.length); return; }
+                        if (e.key === "ArrowUp") { e.preventDefault(); setHl(h => (h <= 0 ? sug.list.length : h) - 1); return; }
+                        if (e.key === "Tab" && !e.shiftKey) { e.preventDefault(); accept(sug.list[Math.max(0, hl)]); return; }
+                        if (e.key === "Enter" && hl >= 0) { e.preventDefault(); accept(sug.list[hl]); return; }
+                        if (e.key === "Escape") { e.preventDefault(); setSug(null); return; }
+                    }
+                    if (e.key === "Enter" && !e.shiftKey && (hero || e.metaKey || e.ctrlKey)) { e.preventDefault(); setSug(null); onRun(); }
+                }} />
+            {sug && (
+                <div className="sp-pop" style={{ top: "calc(100% + 6px)", left: 0, width: 420, maxWidth: "100%", padding: 5 }}>
+                    {sug.list.map((x, i) => (
+                        <button key={x.key} type="button" tabIndex={-1} className="sp-pop-item" data-hl={i === hl} onMouseDown={e => { e.preventDefault(); accept(x); }}>
+                            <span style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "baseline" }}>
+                                <span style={{ fontSize: 13, fontWeight: 600 }}>{x.label}</span>
+                                <span style={{ font: `500 12px ${tk.mono}`, color: "var(--mut)" }}>{x.key}</span>
+                            </span>
+                            <span style={{ display: "block", fontSize: 12, color: "var(--sub)", marginTop: 1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{x.desc}</span>
+                        </button>
+                    ))}
+                </div>
+            )}
+        </div>
+    );
+}
+
+/* ── Filter funnel ─────────────────────────────────────────────────────────── */
+
+// "ROE" / "> 17%" — the two halves of a filter, for the funnel.
+function filterParts(f) {
+    const m = METRIC[f.col];
+    const label = m?.label || f.col;
+    if (!isActive(f)) return [label, "Set a value"];
+    if (f.op === "has" || f.op === "hasnot" || f.op === "is") return [label, f.op === "is" ? (f.val === true || f.val === "true" ? "Yes" : "No") : f.op === "hasnot" && f.vals.length > 3 ? "No major flags" : describeFilter(f)];
+    if (f.op === "in") return [label, f.vals.map(v => m.kind === "stage" ? STAGE_LABEL[v]?.split(" · ")[1] || v : v).join(", ")];
+    if (f.op === "notin") return [label, "Not " + f.vals.map(v => fmtThreshold(m, v)).join(", ")];
+    return [label, describeFilter(f).slice(label.length).trim()];
+}
+
+function Funnel({ steps, start, universeLabel, tightId, onEdit, onRemove, onAdd, editing }) {
+    // Square-root height: a linear scale would flatten everything after the first cut.
+    const y = n => 38 - Math.max(n > 0 ? 1.5 : 0, Math.sqrt(start ? n / start : 0) * 36);
+    const shape = (a, b) => `M0 ${y(a)} C28 ${y(a)} 26 ${y(b)} 54 ${y(b)} L100 ${y(b)} L100 38 L0 38Z`;
+    const svg = (a, b, tight) => (
+        <svg viewBox="0 0 100 38" preserveAspectRatio="none" aria-hidden="true"><path d={shape(a, b)} fill={tight ? "var(--amber)" : "var(--ac)"} fillOpacity={tight ? .32 : .2} /></svg>
+    );
+    return (
+        <div className="sp-fun" aria-label="How each filter narrows the market">
+            <button className="sp-step" onClick={() => onEdit("universe")} aria-expanded={editing}>
+                <span className="k">Starting from</span><span className="c">{universeLabel}</span>
+                {svg(start, start)}
+                <span className="n"><b>{start.toLocaleString("en-IN")}</b> companies</span>
+            </button>
+            {steps.map(({ f, before, left }) => {
+                const [k, c] = filterParts(f);
+                const on = isActive(f), tight = f.id === tightId;
+                const cutPct = before ? Math.round((1 - left / before) * 100) : 0;
+                return (
+                    <div key={f.id} className="sp-step-w">
+                        <button className={`sp-step${tight ? " tight" : ""}`} onClick={() => onEdit(f.id)} data-tip={METRIC[f.col]?.desc}>
+                            <span className="k">{k}</span><span className="c" style={on ? undefined : { color: "var(--mut)", fontWeight: 500 }}>{c}</span>
+                            {svg(before, left, tight)}
+                            <span className="n">{on ? <><b>{left.toLocaleString("en-IN")}</b> {tight ? <em>cuts {cutPct}%</em> : "left"}</> : "Not applied yet"}</span>
+                        </button>
+                        <button className="sp-x" onClick={() => onRemove(f.id)} aria-label={`Remove ${k} filter`}>{Icon.x}</button>
+                    </div>
+                );
+            })}
+            <button className="sp-step add" onClick={onAdd}>{Icon.plus} Add filter</button>
+        </div>
+    );
 }
 
 // Distribution of a metric across the current universe, with the filter's passing range shaded.
@@ -1073,8 +1391,6 @@ function Histogram({ q, f, tk }) {
     );
 }
 
-/* ── Metric picker ─────────────────────────────────────────────────────────── */
-
 function MetricPicker({ value, onPick, tk, narrow }) {
     const [open, setOpen] = useState(false);
     const [q, setQ] = useState("");
@@ -1098,10 +1414,10 @@ function MetricPicker({ value, onPick, tk, narrow }) {
                 <span style={{ color: "var(--mut)", display: "inline-flex" }}>{Icon.chev}</span>
             </button>
             {open && (
-                <div className="sp-pop sp-fade" style={{ top: 40, left: 0, width: narrow ? "calc(100vw - 48px)" : 380 }}>
+                <div className="sp-pop" style={{ top: 40, left: 0, width: narrow ? "calc(100vw - 48px)" : 380 }}>
                     <div style={{ padding: 10, borderBottom: "1px solid var(--bd)", display: "flex", alignItems: "center", gap: 8 }}>
                         <span style={{ color: "var(--mut)", display: "inline-flex" }}>{Icon.search}</span>
-                        <input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="Search 120+ metrics — ROCE, PEG, promoter…"
+                        <input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder={`Search ${METRICS.length} metrics, e.g. ROCE or promoter`}
                             onKeyDown={e => {
                                 if (e.key === "ArrowDown") { e.preventDefault(); setHl(h => Math.min(list.length - 1, h + 1)); }
                                 if (e.key === "ArrowUp") { e.preventDefault(); setHl(h => Math.max(0, h - 1)); }
@@ -1115,14 +1431,14 @@ function MetricPicker({ value, onPick, tk, narrow }) {
                             const head = x.group !== lastGroup ? (lastGroup = x.group) : null;
                             return (
                                 <div key={x.key}>
-                                    {head && <div style={{ padding: "10px 12px 4px", font: `600 10px ${tk.mono}`, letterSpacing: ".12em", textTransform: "uppercase", color: "var(--mut)" }}>{head}</div>}
+                                    {head && <div className="sp-grp">{head}</div>}
                                     <button className="sp-pop-item" role="option" aria-selected={x.key === value} data-hl={i === hl}
                                         onMouseEnter={() => setHl(i)} onClick={() => pick(x.key)}>
                                         <div style={{ display: "flex", justifyContent: "space-between", gap: 10, alignItems: "baseline" }}>
                                             <span style={{ fontSize: 13, fontWeight: x.key === value ? 700 : 600 }}>{x.label}</span>
-                                            <span style={{ font: `500 10.5px ${tk.mono}`, color: "var(--mut)" }}>{x.key}</span>
+                                            <span style={{ font: `500 12px ${tk.mono}`, color: "var(--mut)" }}>{x.key}</span>
                                         </div>
-                                        <div style={{ fontSize: 11.5, color: "var(--sub)", marginTop: 2, lineHeight: 1.4 }}>{x.desc}</div>
+                                        <div style={{ fontSize: 12, color: "var(--sub)", marginTop: 2, lineHeight: 1.4 }}>{x.desc}</div>
                                     </button>
                                 </div>
                             );
@@ -1134,9 +1450,7 @@ function MetricPicker({ value, onPick, tk, narrow }) {
     );
 }
 
-/* ── One filter row ───────────────────────────────────────────────────────── */
-
-function FilterRow({ f, onChange, onRemove, universe, stats, textOptions, tk, narrow }) {
+function FilterRow({ f, onChange, onRemove, universe, stats, textOptions, tk, narrow, lit }) {
     const m = METRIC[f.col];
     const ops = opsFor(m);
     const q = stats(f.col);
@@ -1197,15 +1511,17 @@ function FilterRow({ f, onChange, onRemove, universe, stats, textOptions, tk, na
                     <input className="sp-input" inputMode="decimal" value={f.val2 ?? ""} placeholder={q ? `${+q.p75.toPrecision(3)}` : "value"}
                         onChange={e => onChange({ val2: e.target.value })} style={{ width: 86, textAlign: "right" }} aria-label="Upper value" />
                 </>}
-                <span style={{ color: "var(--mut)", font: `500 11.5px ${tk.mono}` }}>{["pct", "chg"].includes(m?.kind) ? "%" : m?.kind === "cr" ? "Cr" : m?.kind === "pp" ? "pp" : m?.kind === "days" ? "days" : ""}</span>
-                {f.op !== "between" && <button className="sp-btn ghost sm sp-tip" data-tip="Compare with another metric, e.g. P/E < 0.8 × Industry P/E" onClick={() => onChange({ valType: "column", rhsCol: "industry_pe_median", rhsMul: "1" })}>ƒ</button>}
+                <span style={{ color: "var(--mut)", fontSize: 12.5 }}>{["pct", "chg"].includes(m?.kind) ? "%" : m?.kind === "cr" ? "Cr" : m?.kind === "pp" ? "pp" : m?.kind === "days" ? "days" : ""}</span>
+                {f.op !== "between" && <button className="sp-btn ghost sm" data-tip="Compare with another metric, e.g. P/E < 0.8 × Industry P/E" onClick={() => onChange({ valType: "column", rhsCol: "industry_pe_median", rhsMul: "1" })}>ƒ</button>}
             </div>
         );
     }
 
     const isNum = m && !["bool", "stage", "flags", "text"].includes(m.kind);
+    const rowRef = useRef(null);
+    useEffect(() => { if (lit) rowRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, [lit]);
     return (
-        <div className={`sp-frow${isActive(f) ? "" : " off"}`}>
+        <div ref={rowRef} className={`sp-frow${lit ? " lit" : ""}`}>
             <MetricPicker value={f.col} onPick={setCol} tk={tk} narrow={narrow} />
             {m?.kind === "bool" ? <span style={{ fontSize: 12.5, color: "var(--sub)", paddingLeft: 4 }}>is</span> : (
                 <select className="sp-select" value={f.op} onChange={e => onChange({ op: e.target.value, ...(e.target.value === "between" ? { valType: "number" } : {}) })} aria-label="Condition">
@@ -1217,10 +1533,10 @@ function FilterRow({ f, onChange, onRemove, universe, stats, textOptions, tk, na
                 {isNum && q && !narrow && <Histogram q={q} f={f} tk={tk} />}
                 <div style={{ minWidth: 0, lineHeight: 1.35 }}>
                     {passCount != null
-                        ? <div style={{ font: `600 12px ${tk.mono}`, color: "var(--tx)" }}>{passCount.toLocaleString("en-IN")} <span style={{ fontWeight: 500, color: "var(--mut)" }}>pass</span></div>
-                        : <div style={{ fontSize: 11.5, color: "var(--mut)" }}>Incomplete — not applied</div>}
-                    {isNum && q && <div style={{ font: `500 11px ${tk.mono}`, color: "var(--mut)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                        median {fmtValue(m, q.p50)} · top ¼ {fmtValue(m, m.dir < 0 ? q.p25 : q.p75)}
+                        ? <div style={{ fontSize: 12.5, fontWeight: 600, fontVariantNumeric: "tabular-nums", color: "var(--tx)" }}>{passCount.toLocaleString("en-IN")} <span style={{ fontWeight: 500, color: "var(--mut)" }}>pass on its own</span></div>
+                        : <div style={{ fontSize: 12.5, color: "var(--mut)" }}>Not applied until it has a value</div>}
+                    {isNum && q && <div style={{ fontSize: 12, fontVariantNumeric: "tabular-nums", color: "var(--mut)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                        Median {fmtValue(m, q.p50)}, top quarter {m.dir < 0 ? "≤" : "≥"} {fmtValue(m, m.dir < 0 ? q.p25 : q.p75)}
                     </div>}
                 </div>
             </div>
@@ -1229,52 +1545,91 @@ function FilterRow({ f, onChange, onRemove, universe, stats, textOptions, tk, na
     );
 }
 
-/* ── Results table ─────────────────────────────────────────────────────────── */
+/* ── Results table ───────────────────────────────────────────────────────────
+   The page is the only vertical scroller. Headings live in their own table inside the sticky toolbar
+   (a heading inside a sideways-scrolling box can't stick to the page), and share fixed column widths
+   and sideways position with the body. */
 
-function ResultsTable({ rows, cols, filterCols, sort, onSort, tk, openTicker, page, perPage }) {
-    const start = (page - 1) * perPage;
-    const slice = rows.slice(start, start + perPage);
+const COMPANY_W = 292;
+const KIND_W = { score: 132, cr: 118, stage: 112, flags: 150, price: 100, bool: 96 };
+const colWidth = c => { const m = METRIC[c]; return Math.max(KIND_W[m?.kind] || 92, Math.round((m?.label || c).length * 6.9 + 48)); };
+const tableWidth = cols => COMPANY_W + cols.reduce((s, c) => s + colWidth(c), 0);
+const ColGroup = ({ cols }) => <colgroup><col style={{ width: COMPANY_W }} />{cols.map(c => <col key={c} style={{ width: colWidth(c) }} />)}</colgroup>;
+const NO_MEDIAN = new Set(["price", "stage", "flags", "text", "bool"]);
+
+export function useSideScroll(width) {
+    const head = useRef(null), body = useRef(null), bar = useRef(null);
+    const [over, setOver] = useState(false);
+    const sync = useCallback(e => {
+        const x = e.currentTarget.scrollLeft;
+        for (const r of [head, body, bar]) {
+            const el = r.current;
+            if (!el) continue;
+            if (Math.abs(el.scrollLeft - x) > 0.5) el.scrollLeft = x;
+            if (r !== bar) el.dataset.x = x > 1 ? "1" : "0";
+        }
+    }, []);
+    useLayoutEffect(() => {
+        const el = body.current;
+        if (!el) return undefined;
+        const measure = () => setOver(width > el.clientWidth + 1);
+        measure();
+        const ro = new ResizeObserver(measure);
+        ro.observe(el);
+        return () => ro.disconnect();
+    });
+    const wheel = useCallback(e => { if (e.deltaX && body.current) body.current.scrollLeft += e.deltaX; }, []);
+    return { head, body, bar, over, sync, wheel };
+}
+
+function TableHead({ side, cols, filterCols, sort, onSort, medians, total, width }) {
     return (
-        <div className="sp-tbl-wrap">
-            <table className="sp-tbl">
+        <div className="sp-hx" ref={side.head} onScroll={side.sync} onWheel={side.wheel}>
+            <table className="sp-tbl" style={{ width: `max(100%, ${width}px)` }}>
+                <ColGroup cols={cols} />
                 <thead>
                     <tr>
-                        <th className="l stick" style={{ width: 48, paddingLeft: 18, cursor: "default" }}>#</th>
-                        <th className="l stick" style={{ left: 48, minWidth: 230, cursor: "default", boxShadow: "1px 0 0 var(--bd)" }}>Company</th>
+                        <th className="co" scope="col">Company</th>
                         {cols.map(c => {
-                            const m = METRIC[c];
-                            const on = sort[0] === c;
+                            const m = METRIC[c], on = sort[0] === c;
                             return (
-                                <th key={c} className={`${on ? "on" : ""} sp-tip`} data-tip={m?.desc} onClick={() => onSort(c)} aria-sort={on ? (sort[1] ? "ascending" : "descending") : "none"}>
-                                    {filterCols.has(c) && <span style={{ display: "inline-block", width: 5, height: 5, borderRadius: 3, background: "var(--ac)", marginRight: 6, verticalAlign: "middle" }} />}
-                                    {m?.label || c}{on ? (sort[1] ? " ↑" : " ↓") : ""}
+                                <th key={c} scope="col" className={on ? "on" : ""} aria-sort={on ? (sort[1] ? "ascending" : "descending") : "none"}>
+                                    <button onClick={() => onSort(c)} data-tip={m?.desc}>{filterCols.has(c) && <i className="sp-dot" />}{m?.label || c}{on ? (sort[1] ? " ↑" : " ↓") : ""}</button>
                                 </th>
                             );
                         })}
                     </tr>
+                    <tr>
+                        <td className="co">Median of {total.toLocaleString("en-IN")}</td>
+                        {cols.map(c => <td key={c}>{medians[c] ?? ""}</td>)}
+                    </tr>
                 </thead>
+            </table>
+        </div>
+    );
+}
+
+function TableBody({ side, rows, cols, sort, tk, openTicker, start, dense, width }) {
+    const open = (e, r) => openTicker && openTickerFromEvent(e, r.ticker, openTicker);
+    return (
+        <div className="sp-bx" ref={side.body} onScroll={side.sync}>
+            <table className={`sp-tbl${dense ? " dense" : ""}`} aria-label="Companies matching this screen" style={{ width: `max(100%, ${width}px)` }}>
+                <ColGroup cols={cols} />
                 <tbody>
-                    {slice.map((r, i) => (
-                        <tr key={r.ticker} className="row"
-                            onClick={e => openTicker && openTickerFromEvent(e, r.ticker, openTicker)}
-                            onAuxClick={e => { if (e.button === 1 && openTicker) openTickerFromEvent(e, r.ticker, openTicker); }}>
-                            <td className="l stick" style={{ paddingLeft: 18, color: "var(--mut)", fontSize: 12 }}>{start + i + 1}</td>
-                            <td className="l stick" style={{ left: 48, boxShadow: "1px 0 0 var(--bd)", fontFamily: tk.sans, maxWidth: 300 }}>
-                                <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
-                                    <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                                        <span style={{ font: `600 13px ${tk.mono}`, color: "var(--tx)" }}>{r.ticker}</span>
-                                        {r.is_financial && <span className="sp-tag sp-tip" data-tip="Bank / NBFC / insurer — ROCE, EV and working-capital ratios don't apply" style={{ height: 18, fontSize: 10 }}>FIN</span>}
-                                    </span>
-                                    <span style={{ fontSize: 12, color: "var(--sub)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 270 }}>
-                                        {titleCase(r.name)}{r.industry ? <span style={{ color: "var(--mut)" }}> · {r.industry}</span> : null}
+                    {rows.map((r, i) => (
+                        <tr key={r.ticker} tabIndex={0} onClick={e => open(e, r)} onKeyDown={e => { if (e.key === "Enter") open(e, r); }}
+                            onAuxClick={e => { if (e.button === 1) open(e, r); }}>
+                            <td className="co">
+                                <div className="sp-co">
+                                    <span className="i">{start + i + 1}</span>
+                                    <span className="w" style={{ minWidth: 0 }}>
+                                        <span className="t">{r.ticker}</span>
+                                        {r.is_financial && <span className="sp-tag" data-tip="Bank, NBFC or insurer: ROCE, EV and working-capital ratios don't apply" style={{ marginLeft: 7 }}>Financial</span>}
+                                        <span className="m" title={r.industry || undefined}>{titleCase(r.name)}</span>
                                     </span>
                                 </div>
                             </td>
-                            {cols.map(c => (
-                                <td key={c} className={`${sort[0] === c ? "on" : ""}${filterCols.has(c) ? " fcol" : ""}`}>
-                                    <Cell m={METRIC[c]} v={r[c]} tk={tk} />
-                                </td>
-                            ))}
+                            {cols.map(c => <td key={c} className={sort[0] === c ? "on" : undefined}><Cell m={METRIC[c]} v={r[c]} tk={tk} /></td>)}
                         </tr>
                     ))}
                 </tbody>
@@ -1283,60 +1638,49 @@ function ResultsTable({ rows, cols, filterCols, sort, onSort, tk, openTicker, pa
     );
 }
 
-function titleCase(s) {
-    const t = String(s || "").trim();
-    if (!t || /[a-z]/.test(t)) return t;
-    return t.toLowerCase().replace(/(^|[\s(/&.-])([a-z])/g, (_, p, c) => p + c.toUpperCase()).replace(/\b(Ltd|Limited|Inds?|Ind|Co|Corp)\b\.?/g, x => x);
+function MobileRows({ rows, cols, tk, openTicker }) {
+    return rows.map(r => (
+        <button key={r.ticker} className="sp-mrow" onClick={e => openTicker && openTickerFromEvent(e, r.ticker, openTicker)}>
+            <span style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
+                <span style={{ minWidth: 0 }}>
+                    <b style={{ fontSize: 14.5, fontWeight: 600 }}>{r.ticker}</b>
+                    <span style={{ display: "block", fontSize: 12.5, color: "var(--sub)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{titleCase(r.name)}</span>
+                </span>
+                <span className="sp-num" style={{ textAlign: "right", flex: "none" }}>
+                    <b style={{ fontSize: 14.5, fontWeight: 600 }}>{fmtValue(METRIC.current_price, r.current_price)}</b>
+                    <span style={{ display: "block", fontSize: 12.5, color: "var(--sub)" }}>{fmtValue(METRIC.market_cap_cr, r.market_cap_cr)}</span>
+                </span>
+            </span>
+            <dl>{cols.filter(c => c !== "current_price" && c !== "market_cap_cr").slice(0, 6).map(c => (
+                <div key={c} style={{ minWidth: 0 }}><dt>{METRIC[c]?.label}</dt><dd><Cell m={METRIC[c]} v={r[c]} tk={tk} /></dd></div>
+            ))}</dl>
+        </button>
+    ));
 }
 
-function MobileCards({ rows, cols, tk, openTicker, page, perPage }) {
-    const start = (page - 1) * perPage;
-    return (
-        <div style={{ display: "grid", gap: 10, padding: 12 }}>
-            {rows.slice(start, start + perPage).map(r => (
-                <button key={r.ticker} className="sp-card" onClick={e => openTicker && openTickerFromEvent(e, r.ticker, openTicker)}
-                    style={{ textAlign: "left", padding: 14, cursor: "pointer", color: "var(--tx)", boxShadow: "none" }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", gap: 10 }}>
-                        <div style={{ minWidth: 0 }}>
-                            <div style={{ font: `600 14px ${tk.mono}` }}>{r.ticker}</div>
-                            <div style={{ fontSize: 12, color: "var(--sub)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{titleCase(r.name)}</div>
-                        </div>
-                        <div style={{ textAlign: "right", font: `600 13px ${tk.mono}` }}>{fmtValue(METRIC.current_price, r.current_price)}
-                            <div style={{ fontSize: 11, color: "var(--mut)", fontWeight: 500 }}>{fmtValue(METRIC.market_cap_cr, r.market_cap_cr)}</div></div>
-                    </div>
-                    <div style={{ display: "grid", gridTemplateColumns: "repeat(3,minmax(0,1fr))", gap: "10px 12px", marginTop: 12 }}>
-                        {cols.filter(c => c !== "current_price" && c !== "market_cap_cr").slice(0, 6).map(c => (
-                            <div key={c} style={{ minWidth: 0 }}>
-                                <div style={{ font: `500 10px ${tk.mono}`, letterSpacing: ".06em", textTransform: "uppercase", color: "var(--mut)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{METRIC[c]?.label}</div>
-                                <div style={{ font: `600 13px ${tk.mono}`, marginTop: 3 }}><Cell m={METRIC[c]} v={r[c]} tk={tk} /></div>
-                            </div>
-                        ))}
-                    </div>
-                </button>
-            ))}
-        </div>
-    );
-}
-
-function Pager({ page, pages, setPage, perPage, setPerPage, total, tk }) {
+export function Pager({ page, pages, setPage, perPage, setPerPage, total, narrow }) {
     const nums = [];
     for (let p = 1; p <= pages; p++) if (p === 1 || p === pages || Math.abs(p - page) <= 1) nums.push(p); else if (nums[nums.length - 1] !== "…") nums.push("…");
     return (
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, padding: "12px 18px", borderTop: "1px solid var(--bd)", flexWrap: "wrap" }}>
-            <span style={{ font: `500 12px ${tk.mono}`, color: "var(--mut)" }}>
-                {total === 0 ? "0" : `${((page - 1) * perPage + 1).toLocaleString("en-IN")}–${Math.min(page * perPage, total).toLocaleString("en-IN")}`} of {total.toLocaleString("en-IN")}
-            </span>
-            <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
+        <div className="sp-pager">
+            <span>{((page - 1) * perPage + 1).toLocaleString("en-IN")}–{Math.min(page * perPage, total).toLocaleString("en-IN")} of {total.toLocaleString("en-IN")}</span>
+            {pages > 1 && <div style={{ display: "flex", gap: 2, alignItems: "center" }}>
                 <button className="sp-pg" disabled={page === 1} onClick={() => setPage(page - 1)} aria-label="Previous page">‹</button>
-                {nums.map((p, i) => p === "…" ? <span key={"e" + i} style={{ color: "var(--mut)", padding: "0 4px" }}>…</span>
+                {!narrow && nums.map((p, i) => p === "…" ? <span key={"e" + i} style={{ padding: "0 4px" }}>…</span>
                     : <button key={p} className="sp-pg" aria-current={p === page ? "page" : undefined} onClick={() => setPage(p)}>{p}</button>)}
                 <button className="sp-pg" disabled={page === pages} onClick={() => setPage(page + 1)} aria-label="Next page">›</button>
-            </div>
-            <select className="sp-select" value={perPage} onChange={e => setPerPage(Number(e.target.value))} aria-label="Rows per page" style={{ height: 30 }}>
-                {[25, 50, 100, 200].map(n => <option key={n} value={n}>{n} / page</option>)}
-            </select>
+            </div>}
+            {!narrow && <select className="sp-select" value={perPage} onChange={e => setPerPage(Number(e.target.value))} aria-label="Rows per page" style={{ height: 30, fontSize: 12.5 }}>
+                {[25, 50, 100, 200].map(n => <option key={n} value={n}>{n} rows</option>)}
+            </select>}
         </div>
     );
+}
+
+export function titleCase(s) {
+    const t = String(s || "").trim();
+    if (!t || /[a-z]/.test(t)) return t;
+    return t.toLowerCase().replace(/(^|[\s(/&.-])([a-z])/g, (_, p, c) => p + c.toUpperCase()).replace(/\b(Ltd|Limited|Inds?|Ind|Co|Corp)\b\.?/g, x => x);
 }
 
 function ColumnPicker({ cols, setCols, onClose, tk }) {
@@ -1347,17 +1691,17 @@ function ColumnPicker({ cols, setCols, onClose, tk }) {
     const list = METRICS.filter(m => !["text"].includes(m.kind) && (!t || norm(m.label).includes(t) || norm(m.group).includes(t)));
     const groups = GROUPS.map(g => [g, list.filter(m => m.group === g)]).filter(([, l]) => l.length);
     return (
-        <div ref={ref} className="sp-pop sp-fade" style={{ top: 42, right: 0, width: 560, maxWidth: "calc(100vw - 32px)" }}>
+        <div ref={ref} className="sp-pop" style={{ top: 42, right: 0, width: 560, maxWidth: "calc(100vw - 32px)" }}>
             <div style={{ padding: 12, borderBottom: "1px solid var(--bd)", display: "flex", gap: 10, alignItems: "center" }}>
                 <span style={{ color: "var(--mut)", display: "inline-flex" }}>{Icon.search}</span>
                 <input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="Find a column"
                     style={{ flex: 1, border: 0, outline: 0, background: "transparent", color: "var(--tx)", font: `500 13px ${tk.sans}` }} />
-                <span style={{ font: `500 11px ${tk.mono}`, color: "var(--mut)" }}>{cols.length} shown</span>
+                <span style={{ fontSize: 12, color: "var(--mut)" }}>{cols.length} shown</span>
             </div>
-            <div style={{ maxHeight: 420, overflow: "auto", padding: "8px 14px 14px", columns: "2 220px", columnGap: 20 }}>
+            <div style={{ maxHeight: "min(420px, 60vh)", overflow: "auto", padding: "8px 14px 14px" }}><div style={{ columns: "2 220px", columnGap: 20 }}>
                 {groups.map(([g, l]) => (
                     <div key={g} style={{ breakInside: "avoid", marginBottom: 12 }}>
-                        <div style={{ font: `600 10px ${tk.mono}`, letterSpacing: ".12em", textTransform: "uppercase", color: "var(--mut)", padding: "8px 0 4px" }}>{g}</div>
+                        <div className="sp-grp" style={{ padding: "8px 0 4px" }}>{g}</div>
                         {l.map(m => {
                             const on = cols.includes(m.key);
                             return (
@@ -1369,7 +1713,7 @@ function ColumnPicker({ cols, setCols, onClose, tk }) {
                         })}
                     </div>
                 ))}
-            </div>
+            </div></div>
         </div>
     );
 }
@@ -1385,9 +1729,33 @@ const CAP_BUCKETS = [
     { id: "small", label: "Small · ₹500–5k Cr", test: v => v >= 500 && v < 5000 },
     { id: "micro", label: "Micro · <₹500 Cr", test: v => v < 500 },
 ];
-const META_KEY = "screenerpro_meta"; // { [screenId]: { preset, sort, cols } } — view prefs that the remote table doesn't hold
+const META_KEY = "screenerpro_meta"; // { [screenId]: { preset, sort, cols, uni } } — view prefs that the remote table doesn't hold
 const readMeta = () => { try { return JSON.parse(localStorage.getItem(META_KEY) || "{}"); } catch { return {}; } };
 const writeMeta = m => { try { localStorage.setItem(META_KEY, JSON.stringify(m)); } catch { } };
+
+const NO_FILTERS = [];
+const CAT_NOTE = {
+    quality: "Businesses that earn well on their capital, year after year.",
+    growth: "Sales and profits rising faster than the market expects.",
+    value: "Priced low against earnings, cash or industry peers.",
+    momentum: "Sound fundamentals with the chart already agreeing.",
+    income: "Steady dividends the business can afford.",
+    ownership: "Promoters and institutions raising their stakes.",
+    forensic: "Accounting strength, and warnings worth knowing.",
+};
+const DENSE_KEY = "screenerpro_dense";
+const UNI_ALL = { set: "all", cap: "any", sectors: [], exFin: false };
+
+// Is the company in the starting group (index, size, sectors)?
+function inUniverse(r, uni, n500) {
+    if (uni.set === "n500" && n500?.size && !n500.has(r.ticker)) return false;
+    if (uni.cap !== "any") { const v = num(r.market_cap_cr); if (v == null || !CAP_BUCKETS.find(b => b.id === uni.cap)?.test(v)) return false; }
+    if (uni.sectors.length && !uni.sectors.includes(r.sector)) return false;
+    return !(uni.exFin && r.is_financial);
+}
+
+// Where the person was. Opening a stock unmounts this page; coming back restores the screen, page and scroll.
+let _view = null;
 
 export default function ScreenerPro({ T, session = null, tickerFilter = null, technoFundaLabel = null, onClearTickerFilter, onBack = null }) {
     const tk = useMemo(() => makeTokens(T), [T]);
@@ -1395,19 +1763,26 @@ export default function ScreenerPro({ T, session = null, tickerFilter = null, te
     const narrow = useNarrow(760);
     const openTicker = useContext(OpenTickerContext);
     const uid = session?.user?.id || null;
+    const [saved] = useState(() => (_view && _view.tickerFilter === tickerFilter && _view.uid === uid ? _view : null));
 
     // ── data
-    const [rows, setRows] = useState(() => { if (!_cache.rows) { const ls = readLs(); if (ls) _cache = ls; } return _cache.rows || []; });
-    const [loading, setLoading] = useState(!_cache.rows);
+    const [rows, setRows] = useState(() => _cache.rows || NO_FILTERS);
+    const [loading, setLoading] = useState(!isFresh());
     const [err, setErr] = useState("");
     const [loadedAt, setLoadedAt] = useState(_cache.loadedAt);
     const [n500, setN500] = useState(_n500);
-    const reload = useCallback(force => {
-        if (!_cache.rows || force) setLoading(true);
+    const alive = useRef(true);
+    useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+    const reload = useCallback(async force => {
         setErr("");
-        loadRatios(force).then(r => { setRows(r); setLoadedAt(_cache.loadedAt); })
-            .catch(e => setErr(e.message || "Couldn't load stock data"))
-            .finally(() => setLoading(false));
+        setLoading(true);
+        const show = () => { if (alive.current && _cache.rows) { setRows(_cache.rows); setLoadedAt(_cache.loadedAt); } };
+        try {
+            if (!force && !_cache.rows) { await readDisk(); show(); } // last visit's data first, fresh data behind it
+            await loadRatios(force);
+            show();
+        } catch (e) { if (alive.current) setErr(e.message || "The data request failed"); }
+        finally { if (alive.current) setLoading(false); }
     }, []);
     useEffect(() => { reload(false); loadNifty500().then(setN500); }, [reload]);
 
@@ -1446,57 +1821,68 @@ export default function ScreenerPro({ T, session = null, tickerFilter = null, te
     }, [uid, session]);
 
     // ── navigation + the screen being run
-    const [view, setView] = useState(tickerFilter ? "run" : "discover");
-    const [run, setRun] = useState(() => tickerFilter
+    const [view, setView] = useState(saved?.view || (tickerFilter ? "run" : "discover"));
+    const [run, setRun] = useState(() => saved ? saved.run : tickerFilter
         ? { kind: "techno", id: "technofunda", name: technoFundaLabel || "TechnoFunda", filters: [], sort: ["market_cap_cr", false], preset: "overview", dirty: false }
         : null);
+    const seenFilter = useRef(saved ? tickerFilter : undefined);
     useEffect(() => {
+        if (seenFilter.current === tickerFilter) return;
+        seenFilter.current = tickerFilter;
         if (tickerFilter) { setRun({ kind: "techno", id: "technofunda", name: technoFundaLabel || "TechnoFunda", filters: [], sort: ["market_cap_cr", false], preset: "overview", dirty: false }); setView("run"); }
         else if (run?.kind === "techno") { setRun(null); setView("discover"); }
     }, [tickerFilter]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    const [cat, setCat] = useState("all");
+    const [cat, setCat] = useState(saved?.cat || "all");
     const [mode, setMode] = useState("visual"); // visual | query
     const [queryText, setQueryText] = useState("");
     const [queryErr, setQueryErr] = useState("");
-    const [uni, setUni] = useState({ set: "all", cap: "any", sectors: [], exFin: false });
-    const [search, setSearch] = useState("");
-    const [page, setPage] = useState(1);
-    const [perPage, setPerPage] = useState(50);
+    const [uni, setUniState] = useState(saved?.uni || UNI_ALL);
+    const setUni = next => { // a saved screen remembers its starting group
+        setUniState(next);
+        if (run?.kind === "mine") { const meta = readMeta(); meta[run.id] = { ...(meta[run.id] || {}), uni: next }; writeMeta(meta); }
+    };
+    const [search, setSearch] = useState(saved?.search || "");
+    const [page, setPage] = useState(saved?.page || 1);
+    const [perPage, setPerPage] = useState(saved?.perPage || 50);
     const [showCols, setShowCols] = useState(false);
-    const [customCols, setCustomCols] = useState(null);
+    const [customCols, setCustomCols] = useState(saved?.customCols || null);
     const [naming, setNaming] = useState(false);
     const [nameDraft, setNameDraft] = useState("");
     const [toast, setToast] = useState("");
-    const flash = msg => { setToast(msg); clearTimeout(flash.t); flash.t = setTimeout(() => setToast(""), 2200); };
+    const toastTimer = useRef(0);
+    const flash = msg => { setToast(msg); clearTimeout(toastTimer.current); toastTimer.current = setTimeout(() => setToast(""), 2200); };
+    const [editing, setEditing] = useState(saved?.editing || false); // filter editor open
+    const [litId, setLitId] = useState(null);
+    const [heroText, setHeroText] = useState(saved?.heroText || "");
+    const [heroErr, setHeroErr] = useState("");
+    const [dense, setDense] = useState(() => { try { return localStorage.getItem(DENSE_KEY) === "1"; } catch { return false; } });
+    const toggleDense = () => { setDense(!dense); try { localStorage.setItem(DENSE_KEY, dense ? "0" : "1"); } catch { /* not saved */ } };
 
-    const openRun = r => {
+    const scrollPos = useRef(saved?.scroll || 0);
+    useLayoutEffect(() => { if (saved?.scroll && rootRef.current) rootRef.current.scrollTop = saved.scroll; }, [saved]);
+    const latest = useRef(null);
+    latest.current = { uid, tickerFilter, view, run, cat, uni, search, page, perPage, customCols, editing, heroText };
+    useEffect(() => () => { _view = { ...latest.current, scroll: scrollPos.current }; }, []);
+
+    const openRun = (r, edit = false) => {
         const meta = readMeta()[r.id] || {};
         setRun({ preset: "overview", sort: ["market_cap_cr", false], ...r, ...(meta.preset ? { preset: meta.preset } : {}), ...(meta.sort ? { sort: meta.sort } : {}), dirty: false });
         setCustomCols(meta.cols || null);
-        setMode("visual"); setQueryErr(""); setSearch(""); setPage(1); setNaming(false);
+        setMode("visual"); setQueryErr(""); setSearch(""); setPage(1); setNaming(false); setEditing(edit); setLitId(null); setShowCols(false); setUniState({ ...UNI_ALL, ...meta.uni });
         setView("run");
         requestAnimationFrame(() => rootRef.current?.scrollTo?.({ top: 0 }));
     };
     const openScanner = s => openRun({ kind: "scanner", id: s.id, name: s.name, filters: s.filters.map(f => ({ ...f })), sort: s.sort, preset: s.preset, scanner: s });
     const openMine = s => openRun({ kind: "mine", id: s.id, name: s.name, filters: (s.filters || []).map(f => ({ ...f, id: f.id || newFilter().id })) });
     const newScreen = (filters = [newFilter("market_cap_cr", { op: ">", val: "500" }), newFilter("roce", { op: ">", val: "" })]) =>
-        openRun({ kind: "draft", id: "draft_" + Date.now().toString(36), name: "Untitled screen", filters });
+        openRun({ kind: "draft", id: "draft_" + Date.now().toString(36), name: "Untitled screen", filters }, true);
 
     // ── universe
     const sectors = useMemo(() => [...new Set(rows.map(r => r.sector).filter(Boolean))].sort(), [rows]);
     const textOptions = useCallback(col => [...new Set(rows.map(r => r[col]).filter(Boolean))].sort(), [rows]);
-    const universe = useMemo(() => {
-        const cap = CAP_BUCKETS.find(b => b.id === uni.cap) || CAP_BUCKETS[0];
-        return rows.filter(r => {
-            if (run?.kind === "techno" && tickerFilter?.size && !tickerFilter.has(r.ticker)) return false;
-            if (uni.set === "n500" && n500?.size && !n500.has(r.ticker)) return false;
-            if (uni.cap !== "any") { const v = num(r.market_cap_cr); if (v == null || !cap.test(v)) return false; }
-            if (uni.sectors.length && !uni.sectors.includes(r.sector)) return false;
-            if (uni.exFin && r.is_financial) return false;
-            return true;
-        });
-    }, [rows, uni, n500, run?.kind, tickerFilter]);
+    const universe = useMemo(() => rows.filter(r =>
+        !(run?.kind === "techno" && tickerFilter?.size && !tickerFilter.has(r.ticker)) && inUniverse(r, uni, n500)), [rows, uni, n500, run?.kind, tickerFilter]);
 
     const statsCache = useRef(new Map());
     useEffect(() => { statsCache.current = new Map(); }, [universe]);
@@ -1506,14 +1892,37 @@ export default function ScreenerPro({ T, session = null, tickerFilter = null, te
     }, [universe]);
 
     // ── results
-    const filters = run?.filters || [];
+    const filters = run?.filters || NO_FILTERS;
     const results = useMemo(() => {
         let r = runFilters(universe, filters);
         const t = search.trim().toLowerCase();
         if (t) r = r.filter(x => String(x.ticker).toLowerCase().includes(t) || String(x.name || "").toLowerCase().includes(t));
         return sortRows(r, run?.sort?.[0] || "market_cap_cr", !!run?.sort?.[1]);
     }, [universe, filters, search, run?.sort]);
-    useEffect(() => { setPage(1); }, [filters, search, uni, run?.id]);
+    const pageKey = useRef([filters, search, uni]);
+    useEffect(() => {
+        const k = [filters, search, uni];
+        if (k.every((v, i) => v === pageKey.current[i])) return;
+        pageKey.current = k;
+        setPage(1);
+    }, [filters, search, uni]);
+    const funnel = useMemo(() => {
+        let left = universe;
+        const steps = filters.map(f => {
+            const before = left.length;
+            if (isActive(f)) left = left.filter(r => testFilter(r, f));
+            return { f, before, left: left.length };
+        });
+        const cuts = steps.filter(s => isActive(s.f) && s.before > 0 && s.left < s.before);
+        const tight = cuts.length > 1 ? cuts.reduce((a, b) => (b.left / b.before < a.left / a.before ? b : a)) : null;
+        return { steps, tightId: tight?.f.id || null, end: left.length };
+    }, [universe, filters]);
+    // When nothing matches: which single filter, if dropped, brings companies back.
+    const rescue = useMemo(() => {
+        if (funnel.end || !universe.length) return NO_FILTERS;
+        const act = filters.filter(isActive);
+        return act.map(f => ({ f, n: runFilters(universe, act.filter(x => x !== f)).length })).filter(x => x.n > 0).sort((a, b) => b.n - a.n).slice(0, 3);
+    }, [funnel.end, universe, filters]);
 
     const filterCols = useMemo(() => new Set(filters.filter(isActive).map(f => f.col)), [filters]);
     const cols = useMemo(() => {
@@ -1525,21 +1934,30 @@ export default function ScreenerPro({ T, session = null, tickerFilter = null, te
     // ── scanner gallery: counts + top names
     const gallery = useMemo(() => SCANNERS.map(s => {
         const hits = sortRows(runFilters(rows, s.filters), s.sort[0], s.sort[1]);
-        return { s, count: hits.length, top: hits.slice(0, 3) };
+        return { s, count: hits.length, top: hits.slice(0, 3), pe: median(hits, "pe"), roce: median(hits, "roce") };
     }), [rows]);
 
+    const myRows = useMemo(() => { const meta = readMeta(); return mine.map(s => {
+        const act = (s.filters || []).filter(isActive), group = { ...UNI_ALL, ...meta[s.id]?.uni };
+        const hits = runFilters(rows.filter(r => inUniverse(r, group, n500)), act);
+        return { s, act, count: hits.length, pe: median(hits, "pe"), roce: median(hits, "roce") };
+    }); }, [mine, rows, n500, uni]); // eslint-disable-line react-hooks/exhaustive-deps
+
     // ── mutations on the running screen
-    const updateRun = (patch, markDirty = true) => setRun(prev => {
-        const next = { ...prev, ...patch, dirty: markDirty ? true : prev.dirty };
+    const updateRun = (patch, markDirty = true) => {
+        const next = { ...run, ...patch, dirty: markDirty || run.dirty };
         if (next.kind === "mine" && ("filters" in patch || "name" in patch)) {
-            const list = mine.map(s => s.id === next.id ? { ...s, name: next.name, filters: next.filters } : s);
-            persistMine(list, next.id);
+            persistMine(mine.map(s => s.id === next.id ? { ...s, name: next.name, filters: next.filters } : s), next.id);
             next.dirty = false;
         }
-        return next;
-    });
+        setRun(next);
+    };
     const setFilter = (id, patch) => updateRun({ filters: filters.map(f => f.id === id ? { ...f, ...patch } : f) });
-    const addFilter = (col = "roe") => updateRun({ filters: [...filters, newFilter(col)] });
+    const addFilter = (col = "roe") => { const f = newFilter(col); updateRun({ filters: [...filters, f] }); setMode("visual"); setEditing(true); setLitId(f.id); };
+    const editFilter = id => {
+        if (editing && (id === "universe" || litId === id)) { setEditing(false); setLitId(null); return; }
+        setMode("visual"); setEditing(true); setLitId(id);
+    };
     const removeFilter = id => updateRun({ filters: filters.filter(f => f.id !== id) });
     const setSort = col => {
         const cur = run.sort || [];
@@ -1562,13 +1980,14 @@ export default function ScreenerPro({ T, session = null, tickerFilter = null, te
         const sc = { id, name: name.trim() || run.name, filters: filters.map(f => ({ ...f })) };
         const list = [...mine, sc];
         persistMine(list, id);
-        const meta = readMeta(); meta[id] = { preset: run.preset, sort: run.sort, cols: customCols }; writeMeta(meta);
+        const meta = readMeta(); meta[id] = { preset: run.preset, sort: run.sort, cols: customCols, uni }; writeMeta(meta);
         setRun({ ...run, kind: "mine", id, name: sc.name, dirty: false });
         setNaming(false);
         flash(uid ? "Saved to your account" : "Saved on this device");
     };
     const deleteMine = id => {
         const list = mine.filter(s => s.id !== id);
+        clearTimeout(pushTimers.current[id]); // a pending autosave would bring the screen back
         setMine(list); writeLocalScreens(uid, list);
         if (uid) remoteDelete(session, id);
         const meta = readMeta(); delete meta[id]; writeMeta(meta);
@@ -1588,348 +2007,352 @@ export default function ScreenerPro({ T, session = null, tickerFilter = null, te
         if (error) { setQueryErr(error); return; }
         setQueryErr("");
         updateRun({ filters: fs });
-        setMode("visual");
     };
 
-    // ── summary of the current market (Discover)
+    // ── summary of the market (Discover)
     const pulse = useMemo(() => {
         if (!rows.length) return null;
-        const latest = rows.reduce((d, r) => (r.price_date && r.price_date > d ? r.price_date : d), "");
-        return {
-            n: rows.length,
-            stage2: rows.filter(r => r.trend === "stage2").length,
-            debtFree: rows.filter(r => r.is_debt_free).length,
-            pe: median(rows.filter(r => num(r.market_cap_cr) >= 5000), "pe"),
-            asOf: latest,
-        };
+        const stages = { stage1: 0, stage2: 0, stage3: 0, stage4: 0 };
+        let debtFree = 0, asOf = "";
+        for (const r of rows) {
+            if (r.trend in stages) stages[r.trend]++;
+            if (r.is_debt_free) debtFree++;
+            if (r.price_date && r.price_date > asOf) asOf = r.price_date;
+        }
+        return { n: rows.length, stages, staged: Object.values(stages).reduce((a, b) => a + b, 0), debtFree, asOf, pe: median(rows.filter(r => num(r.market_cap_cr) >= 5000), "pe") };
     }, [rows]);
 
-    const sumStats = useMemo(() => results.length ? {
-        pe: median(results, "pe"), roce: median(results, "roce"), roe: median(results, "roe"),
-        g: median(results, "sales_cagr_3y"), mcap: results.reduce((s, r) => s + (num(r.market_cap_cr) || 0), 0),
-    } : null, [results]);
+    const medians = useMemo(() => {
+        const out = {};
+        for (const c of cols) {
+            const m = METRIC[c];
+            if (!m) continue;
+            if (m.kind === "bool") { const known = results.filter(r => r[c] != null); if (known.length) out[c] = `${Math.round(known.filter(r => r[c]).length / known.length * 100)}% yes`; continue; }
+            if (NO_MEDIAN.has(m.kind)) continue;
+            const v = median(results, c);
+            if (v != null) out[c] = fmtValue(m, v);
+        }
+        return out;
+    }, [results, cols]);
+    const totalMcap = useMemo(() => results.reduce((s, r) => s + (num(r.market_cap_cr) || 0), 0), [results]);
+
+    const heroLive = useDeferredValue(heroText);
+    const heroParsed = useMemo(() => {
+        if (!heroLive.trim() || !rows.length) return null;
+        const p = parseLoose(heroLive);
+        return p.filters.length ? { n: runFilters(rows, p.filters).length, complete: p.complete } : null;
+    }, [heroLive, rows]);
+    const runHero = (text = heroText) => {
+        const { filters: fs, error } = parseQuery(text);
+        if (error) { setHeroErr(error); return; }
+        if (!fs.length) return;
+        setHeroErr("");
+        openRun({ kind: "draft", id: "draft_" + Date.now().toString(36), name: "Untitled screen", filters: fs });
+    };
+
+    // ── pinned toolbar + sideways scroll
+    const resRef = useRef(null), sentinel = useRef(null), endSentinel = useRef(null);
+    const [stuck, setStuck] = useState(false);
+    const [docked, setDocked] = useState(false);
+    const hasTable = view === "run" && results.length > 0;
+    useEffect(() => {
+        if (!sentinel.current) return undefined;
+        const io = new IntersectionObserver(([e]) => setStuck(!e.isIntersecting && e.boundingClientRect.top < (e.rootBounds?.top ?? 0) + 1), { root: rootRef.current });
+        io.observe(sentinel.current);
+        const end = new IntersectionObserver(([e]) => setDocked(!e.isIntersecting && e.boundingClientRect.top > 0), { root: rootRef.current });
+        if (endSentinel.current) end.observe(endSentinel.current);
+        return () => { io.disconnect(); end.disconnect(); };
+    }, [view, run?.id]);
+    const width = useMemo(() => tableWidth(cols), [cols]);
+    const side = useSideScroll(width);
+    const pages = Math.max(1, Math.ceil(results.length / perPage));
+    const pageNow = Math.min(page, pages);
+    const goPage = p => {
+        setPage(p);
+        const root = rootRef.current, el = resRef.current;
+        if (root && el) { const top = el.getBoundingClientRect().top - root.getBoundingClientRect().top; if (top < 0) root.scrollTop += top + 1; }
+    };
+    const slice = useMemo(() => results.slice((pageNow - 1) * perPage, pageNow * perPage), [results, pageNow, perPage]);
 
     const fmtDate = d => { if (!d) return "—"; const t = new Date(d); return isNaN(t) ? d : t.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }); };
     const ago = loadedAt ? Math.max(0, Math.round((Date.now() - loadedAt) / 60000)) : null;
+    const agoText = ago == null ? "" : ago < 1 ? "just now" : ago < 60 ? `${ago} min ago` : ago < 1440 ? `${Math.round(ago / 60)} h ago` : `${Math.round(ago / 1440)} d ago`;
+    const booting = loading && !rows.length;
+    const top = () => rootRef.current?.scrollTo?.({ top: 0 });
+    const capLabel = CAP_BUCKETS.find(b => b.id === uni.cap)?.label.split(" · ")[0];
+    const universeLabel = [run?.kind === "techno" ? technoFundaLabel || "Technical scan" : uni.set === "n500" ? "Nifty 500" : "All companies", uni.cap !== "any" ? capLabel + " cap" : null,
+        uni.sectors.length ? (uni.sectors.length === 1 ? uni.sectors[0] : `${uni.sectors.length} sectors`) : null, uni.exFin ? "ex financials" : null].filter(Boolean).join(", ");
 
-    /* ─────────────────────────────── DISCOVER ─────────────────────────────── */
-    const compact = view === "run";
-    const header = (
-        <div style={{ display: "flex", alignItems: compact ? "center" : "flex-end", justifyContent: "space-between", gap: 20, flexWrap: "wrap", marginBottom: compact ? 18 : 22 }}>
-            <div>
-                <div className="sp-eyebrow">FinEdge · Screener</div>
-                {!compact && <h1 className="sp-h1">Find the next compounder</h1>}
-                {!compact && <p className="sp-lede">{pulse ? `${pulse.n.toLocaleString("en-IN")} NSE companies, 120+ fundamentals, refreshed daily. ` : ""}Start from a curated scanner or build your own with plain filters or a query.</p>}
+    const ledgerRow = ({ key, name, sub, count, tops, pe, roce, onOpen, extra }) => (
+        <div key={key} className="sp-lrow" onClick={onOpen}>
+            <div style={{ minWidth: 0 }}>
+                <button className="sp-lname" onClick={e => { e.stopPropagation(); onOpen(); }}>{name}</button>
+                <p>{sub}</p>
             </div>
-            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                <div className="sp-seg" role="tablist">
-                    <button role="tab" aria-pressed={view === "discover"} onClick={() => { setView("discover"); rootRef.current?.scrollTo?.({ top: 0 }); }}>Discover</button>
-                    <button role="tab" aria-pressed={view === "mine"} onClick={() => setView("mine")}>My Screens{mine.length ? ` · ${mine.length}` : ""}</button>
-                    {run && run.kind !== "techno" && <button role="tab" aria-pressed={view === "run"} onClick={() => setView("run")} style={{ maxWidth: 200, overflow: "hidden", textOverflow: "ellipsis" }}>{run.name}</button>}
-                </div>
-                <button className="sp-btn pri" onClick={() => newScreen()}>{Icon.plus} New screen</button>
+            <div className="sp-lead">
+                {extra || (tops.length ? tops.map(r => <button key={r.ticker} data-tip={titleCase(r.name)} onClick={e => { e.stopPropagation(); if (openTicker) openTickerFromEvent(e, r.ticker, openTicker); }}>{r.ticker}</button>)
+                    : <span className="sp-quiet" style={{ fontSize: 12.5 }}>{booting ? "" : "No matches today"}</span>)}
             </div>
+            <div className="r opt">{pe != null ? pe.toFixed(1) : "–"}<span className="sp-lcap">P/E</span></div>
+            <div className="r opt">{roce != null ? roce.toFixed(1) + "%" : "–"}<span className="sp-lcap">ROCE</span></div>
+            <div className="r big">{booting ? <span className="sp-skel" style={{ display: "inline-block", width: 34, height: 20 }} /> : count.toLocaleString("en-IN")}<span className="sp-lcap">{count === 1 ? "company" : "companies"}</span></div>
         </div>
     );
 
-    const body = (() => {
-        if (err && !rows.length) return (
-            <div className="sp-card" style={{ padding: 40, textAlign: "center" }}>
-                <div style={{ fontSize: 15, fontWeight: 600 }}>Couldn't load stock data</div>
-                <div style={{ fontSize: 13, color: "var(--sub)", margin: "6px 0 16px" }}>{err}</div>
-                <button className="sp-btn" onClick={() => reload(true)}>{Icon.refresh} Try again</button>
+    const header = (
+        <div className="sp-bar">
+            <div className="sp-tabs" role="tablist" aria-label="Screener">
+                <button className="sp-tab" role="tab" aria-selected={view === "discover"} onClick={() => { setView("discover"); top(); }}>Discover</button>
+                <button className="sp-tab" role="tab" aria-selected={view === "mine"} onClick={() => { setView("mine"); top(); }}>My screens{mine.length ? <i>{mine.length}</i> : null}</button>
+                {run && <button className="sp-tab" role="tab" aria-selected={view === "run"} onClick={() => setView("run")}>{run.name}</button>}
             </div>
-        );
+            <button className="sp-btn sm" onClick={() => newScreen()}>{Icon.plus} New screen</button>
+        </div>
+    );
 
-        if (view === "discover") return (
-            <div className="sp-fade">
-                <div className="sp-tiles" style={{ marginBottom: 26 }}>
-                    {[
-                        ["Universe", pulse ? pulse.n.toLocaleString("en-IN") : null, "companies screened"],
-                        ["Stage 2", pulse ? pulse.stage2.toLocaleString("en-IN") : null, "stocks in an uptrend"],
-                        ["Debt-free", pulse ? pulse.debtFree.toLocaleString("en-IN") : null, "companies with no borrowings"],
-                        ["Median P/E", pulse?.pe != null ? pulse.pe.toFixed(1) : (pulse ? "—" : null), `₹5,000 Cr+ · prices ${pulse ? fmtDate(pulse.asOf) : ""}`],
-                    ].map(([k, v, s]) => (
-                        <div key={k} className="sp-tile">
-                            <div className="sp-tile-k">{k}</div>
-                            {v == null ? <div className="sp-skel" style={{ height: 24, width: "55%", marginTop: 8 }} /> : <div className="sp-tile-v">{v}</div>}
-                            <div className="sp-tile-s">{s}</div>
-                        </div>
-                    ))}
-                </div>
-
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 14 }}>
-                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                        {CATEGORIES.map(c => (
-                            <button key={c.id} className="sp-chip" aria-pressed={cat === c.id} onClick={() => setCat(c.id)}>
-                                {c.hue != null && <span style={{ width: 7, height: 7, borderRadius: 4, background: catColor(tk, c.id) }} />}
-                                {c.label}
-                            </button>
-                        ))}
+    /* ─────────────────────────────── DISCOVER ─────────────────────────────── */
+    const discover = () => (
+        <>
+            <div className="sp-hero">
+                <h1 className="sp-h1">{pulse ? `Screen ${pulse.n.toLocaleString("en-IN")} companies in one line` : "Screen every company in one line"}</h1>
+                <div className="sp-qline">
+                    <QueryBox hero value={heroText} onChange={v => { setHeroText(v); setHeroErr(""); }} onRun={() => runHero()} tk={tk} placeholder="roce > 20 and debt_eq < 0.5 and pe < 30" />
+                    <div className="sp-qend">
+                        <div className="sp-qcount" aria-live="polite">{heroParsed && <><b>{heroParsed.n.toLocaleString("en-IN")}</b>{heroParsed.complete ? "match" : "so far"}</>}</div>
+                        <button className="sp-btn pri" style={{ height: 40 }} disabled={!heroText.trim()} onClick={() => runHero()}>Run screen</button>
                     </div>
-                    <span style={{ font: `500 11.5px ${tk.mono}`, color: "var(--mut)" }}>Counts are live across the full universe</span>
                 </div>
-
-                <div className="sp-grid">
-                    {gallery.filter(g => cat === "all" || g.s.cat === cat).map(({ s, count, top }) => (
-                        <div key={s.id} className="sp-card sp-scan" role="button" tabIndex={0} onClick={() => openScanner(s)} onKeyDown={e => e.key === "Enter" && openScanner(s)}>
-                            <div style={{ position: "absolute", inset: "0 0 auto 0", height: 3, background: catColor(tk, s.cat, .85) }} />
-                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
-                                <span className="sp-tag" style={{ color: catColor(tk, s.cat), background: catColor(tk, s.cat, tk.dark ? .14 : .09) }}>{CAT[s.cat].label}</span>
-                                <div style={{ textAlign: "right" }}>
-                                    {loading && !rows.length ? <div className="sp-skel" style={{ width: 44, height: 24 }} /> : <div className="sp-count" style={{ color: count ? "var(--tx)" : "var(--mut)" }}>{count}</div>}
-                                    <div style={{ font: `500 10px ${tk.mono}`, letterSpacing: ".1em", textTransform: "uppercase", color: "var(--mut)", marginTop: 3 }}>matches</div>
-                                </div>
-                            </div>
-                            <div className="sp-scan-name">{s.name}</div>
-                            <p className="sp-scan-thesis">{s.thesis}</p>
-                            <div style={{ display: "flex", gap: 5, flexWrap: "wrap", marginBottom: 14 }}>
-                                {s.filters.slice(0, 4).map(f => <span key={f.id} className="sp-tag" style={{ fontFamily: tk.mono, fontSize: 10.5 }}>{describeFilter(f)}</span>)}
-                                {s.filters.length > 4 && <span className="sp-tag" style={{ fontSize: 10.5 }}>+{s.filters.length - 4}</span>}
-                            </div>
-                            <div style={{ borderTop: "1px solid var(--line)", paddingTop: 11, display: "flex", alignItems: "center", gap: 8, minHeight: 32, overflow: "hidden" }}>
-                                <span style={{ font: `500 10px ${tk.mono}`, letterSpacing: ".1em", textTransform: "uppercase", color: "var(--mut)" }}>Top</span>
-                                {top.length ? top.slice(0, 2).map(r => (
-                                    <span key={r.ticker} style={{ font: `600 11.5px ${tk.mono}`, color: "var(--tx)", padding: "3px 7px", borderRadius: 6, border: "1px solid var(--bd)", whiteSpace: "nowrap", flexShrink: 0 }}>{r.ticker}</span>
-                                )) : <span style={{ fontSize: 12, color: "var(--mut)" }}>{loading ? "Loading…" : "No matches today"}</span>}
-                                <span style={{ marginLeft: "auto", color: "var(--ac)", fontSize: 12, fontWeight: 600, whiteSpace: "nowrap", flexShrink: 0, paddingLeft: 4 }}>Open →</span>
-                            </div>
-                        </div>
-                    ))}
-                    <div className="sp-card sp-scan" role="button" tabIndex={0} onClick={() => newScreen()} onKeyDown={e => e.key === "Enter" && newScreen()}
-                        style={{ borderStyle: "dashed", boxShadow: "none", background: "transparent", alignItems: "center", justifyContent: "center", textAlign: "center" }}>
-                        <div style={{ width: 44, height: 44, borderRadius: 14, display: "flex", alignItems: "center", justifyContent: "center", background: "var(--acFill)", color: "var(--ac)", marginBottom: 12 }}>{Icon.plus}</div>
-                        <div style={{ fontWeight: 600, fontSize: 15 }}>Build your own</div>
-                        <p className="sp-scan-thesis" style={{ flex: "none", maxWidth: 260, margin: "6px auto 0" }}>Combine any of 120+ metrics, compare metrics with each other, or write a query.</p>
-                    </div>
+                <div className="sp-eg">
+                    {heroErr ? <span role="alert" style={{ color: "var(--neg)" }}>{heroErr}. Join conditions with “and”, for example roe &gt; 15 and pe &lt; 25.</span> : <>
+                        <span>Try</span>
+                        {[["Cheap and growing", "pe < 20 and sales_cagr_3y > 15 and roce > 15"], ["Cheaper than its industry", "pe < 0.7 * industry_pe_median and roe > 15 and market_cap_cr > 1000"], ["Funds buying an uptrend", "trend in (stage2) and inst_change_qoq > 1 and rs_rating > 70"]].map(([l, q]) =>
+                            <button key={l} onClick={() => { setHeroText(q); setHeroErr(""); }}>{l}</button>)}
+                    </>}
                 </div>
             </div>
-        );
 
-        if (view === "mine") return (
-            <div className="sp-fade">
-                <div style={{ font: `500 12px ${tk.mono}`, color: "var(--mut)", marginBottom: 14 }}>
-                    {syncing ? "Syncing your screens…" : uid ? "Saved to your account — available on every device" : "Saved on this device · log in to sync across devices"}
+            <div className="sp-mkt">
+                <div className="sp-stage" aria-label="Companies by trend stage">
+                    {pulse ? (pulse.staged ? Object.entries(pulse.stages).map(([k, n]) => (
+                        <button key={k} style={{ flex: `${Math.max(1, n)} 1 0` }} data-tip={`Open ${STAGE_LABEL[k].replace(" · ", ": ").toLowerCase()} stocks`}
+                            onClick={() => openRun({ kind: "draft", id: "draft_" + k, name: `${STAGE_LABEL[k].split(" · ")[1]} stage`, filters: [newFilter("trend", { op: "in", vals: [k] })], sort: ["rs_rating", false], preset: "technical" })}>
+                            <i style={{ background: stageColor(tk, k) }} /><span><b>{n.toLocaleString("en-IN")}</b>{STAGE_LABEL[k].split(" · ")[1]}</span>
+                        </button>
+                    )) : <span className="sp-quiet">Trend stages aren't available yet</span>) : <div className="sp-skel" style={{ flex: 1, height: 8 }} />}
                 </div>
-                {mine.length === 0 ? (
-                    <div className="sp-card" style={{ padding: "48px 24px", textAlign: "center" }}>
-                        <div style={{ fontSize: 16, fontWeight: 600 }}>No saved screens yet</div>
-                        <p className="sp-lede" style={{ margin: "8px auto 18px", maxWidth: 420 }}>Open any scanner in Discover and choose “Save as my screen”, or start from scratch.</p>
-                        <div style={{ display: "flex", gap: 8, justifyContent: "center" }}>
-                            <button className="sp-btn" onClick={() => setView("discover")}>Browse scanners</button>
-                            <button className="sp-btn pri" onClick={() => newScreen()}>{Icon.plus} New screen</button>
-                        </div>
-                    </div>
-                ) : (
-                    <div className="sp-grid">
-                        {mine.map(s => {
-                            const count = runFilters(rows, s.filters || []).length;
-                            return (
-                                <div key={s.id} className="sp-card sp-scan" role="button" tabIndex={0} onClick={() => openMine(s)} onKeyDown={e => e.key === "Enter" && openMine(s)} style={{ minHeight: 170 }}>
-                                    <div style={{ display: "flex", justifyContent: "space-between", gap: 10 }}>
-                                        <div style={{ fontSize: 16, fontWeight: 600, letterSpacing: "-.015em" }}>{s.name}</div>
-                                        <div style={{ textAlign: "right" }}><div className="sp-count" style={{ fontSize: 22 }}>{count}</div>
-                                            <div style={{ font: `500 10px ${tk.mono}`, letterSpacing: ".1em", textTransform: "uppercase", color: "var(--mut)" }}>matches</div></div>
-                                    </div>
-                                    <div style={{ display: "flex", gap: 5, flexWrap: "wrap", margin: "14px 0", flex: 1, alignContent: "flex-start" }}>
-                                        {(s.filters || []).filter(isActive).slice(0, 5).map(f => <span key={f.id || f.col} className="sp-tag" style={{ fontFamily: tk.mono, fontSize: 10.5 }}>{describeFilter(f)}</span>)}
-                                        {(s.filters || []).filter(isActive).length === 0 && <span style={{ fontSize: 12, color: "var(--mut)" }}>No filters yet</span>}
-                                    </div>
-                                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: "1px solid var(--line)", paddingTop: 10 }}>
-                                        <span style={{ font: `500 11px ${tk.mono}`, color: "var(--mut)" }}>{(s.filters || []).length} filter{(s.filters || []).length === 1 ? "" : "s"}</span>
-                                        <button className="sp-btn ghost sm danger" onClick={e => { e.stopPropagation(); if (window.confirm(`Delete “${s.name}”?`)) deleteMine(s.id); }}>{Icon.trash} Delete</button>
-                                    </div>
-                                </div>
-                            );
-                        })}
-                    </div>
-                )}
+                <button className="sp-fact" onClick={() => openRun({ kind: "draft", id: "draft_debtfree", name: "Debt-free companies", filters: [newFilter("is_debt_free", { op: "is", val: true })], preset: "health" })}>
+                    <b>{pulse ? pulse.debtFree.toLocaleString("en-IN") : "–"}</b><span>debt-free companies</span></button>
+                <div className="sp-fact"><b>{pulse?.pe != null ? pulse.pe.toFixed(1) : "–"}</b><span>median P/E above ₹5,000 Cr</span></div>
+                <div className="sp-fact"><b>{pulse ? fmtDate(pulse.asOf).replace(/ \d{4}$/, "") : "–"}</b><span>latest closing prices</span></div>
             </div>
-        );
 
-        /* ─────────────────────────────── RUN ─────────────────────────────── */
-        if (!run) return null;
-        const sourceLabel = run.kind === "scanner" ? `${CAT[run.scanner?.cat]?.label || "Curated"} scanner` : run.kind === "mine" ? (syncing ? "Syncing…" : "My screen · autosaved") : run.kind === "techno" ? "TechnoFunda" : "Unsaved draft";
-        const activeCount = filters.filter(isActive).length;
+            <div className="sp-led-nav" role="group" aria-label="Scanner type">
+                {CATEGORIES.map(c => <button key={c.id} className="sp-tab" aria-pressed={cat === c.id} onClick={() => setCat(c.id)}>{c.label}</button>)}
+            </div>
+            {CATEGORIES.filter(c => c.id !== "all" && (cat === "all" || cat === c.id)).map(c => (
+                <section key={c.id} className="sp-led">
+                    <div className="sp-led-h"><div><h2><i style={{ background: catColor(tk, c.id) }} />{c.label}</h2><p>{CAT_NOTE[c.id]}</p></div></div>
+                    <div>{gallery.filter(g => g.s.cat === c.id).map(({ s, count, top: tops, pe, roce }) => ledgerRow({ key: s.id, name: s.name, sub: s.thesis, count, tops, pe, roce, onOpen: () => openScanner(s) }))}</div>
+                </section>
+            ))}
+        </>
+    );
+
+    /* ─────────────────────────────── MY SCREENS ─────────────────────────────── */
+    const myScreens = () => (
+        <>
+            <div className="sp-title" style={{ marginBottom: 14 }}><div><h1>My screens</h1>
+                <p>{syncing ? "Syncing your screens…" : uid ? "Saved to your account, so they're on every device you use." : "Saved on this device only. Log in to keep them on every device."}</p></div></div>
+            {mine.length === 0 ? (
+                <div className="sp-panel sp-empty">
+                    <h2>No saved screens yet</h2>
+                    <p>Open a scanner in Discover, change it to suit you and choose “Save as my screen”. Or start with an empty one.</p>
+                    <div style={{ display: "flex", gap: 8, justifyContent: "center" }}>
+                        <button className="sp-btn" onClick={() => setView("discover")}>Browse scanners</button>
+                        <button className="sp-btn pri" onClick={() => newScreen()}>New screen</button>
+                    </div>
+                </div>
+            ) : (
+                <div style={{ borderTop: "1px solid var(--bd)", paddingTop: 6 }}>
+                    {myRows.map(({ s, act, count, pe, roce }) => ledgerRow({
+                        key: s.id, name: s.name, sub: act.length ? act.slice(0, 5).map(describeFilter).join(", ") + (act.length > 5 ? ` and ${act.length - 5} more` : "") : "No filters yet",
+                        count, tops: [], pe, roce, onOpen: () => openMine(s),
+                        extra: <span style={{ marginLeft: "auto" }}><button onClick={e => { e.stopPropagation(); if (window.confirm(`Delete “${s.name}”?`)) deleteMine(s.id); }}>Delete</button></span>,
+                    }))}
+                </div>
+            )}
+        </>
+    );
+
+    /* ─────────────────────────────── RUN ─────────────────────────────── */
+    const runView = () => {
+        const isTechno = run.kind === "techno";
+        const note = run.kind === "scanner" ? run.scanner?.thesis : run.kind === "mine" ? (syncing ? "Syncing…" : "Changes save automatically.") : isTechno
+            ? `Fundamentals for the ${tickerFilter?.size || 0} stocks from ${technoFundaLabel || "your technical scan"}. Add filters to narrow them down.` : "Not saved yet.";
+        const searching = search.trim();
         return (
-            <div className="sp-fade">
-                {run.kind === "techno" && (
-                    <div className="sp-card" style={{ padding: "12px 16px", display: "flex", alignItems: "center", gap: 12, marginBottom: 14, boxShadow: "none", flexWrap: "wrap" }}>
-                        <span className="sp-tag" style={{ color: "var(--ac)", background: "var(--acFill)" }}>TechnoFunda</span>
-                        <span style={{ fontSize: 13, color: "var(--sub)" }}>Showing fundamentals for <b style={{ color: "var(--tx)" }}>{tickerFilter?.size || 0}</b> stocks from <b style={{ color: "var(--tx)" }}>{technoFundaLabel || "a technical scan"}</b>. Add filters to narrow them down.</span>
-                        <span style={{ flex: 1 }} />
-                        {onBack && <button className="sp-btn sm" onClick={onBack}>{Icon.back} Back to scan</button>}
-                        {onClearTickerFilter && <button className="sp-btn ghost sm" onClick={onClearTickerFilter}>Clear</button>}
-                    </div>
-                )}
-
-                {/* Title bar */}
-                <div style={{ display: "flex", alignItems: narrow ? "flex-start" : "center", gap: 12, flexWrap: "wrap", marginBottom: 14 }}>
-                    {run.kind !== "techno" && <button className="sp-btn ghost" onClick={() => setView(run.kind === "mine" ? "mine" : "discover")} aria-label="Back">{Icon.back}</button>}
-                    <div style={{ minWidth: 0, flex: narrow ? "1 1 calc(100% - 60px)" : 1 }}>
+            <>
+                <div className="sp-title">
+                    <div style={{ flex: "1 1 320px", minWidth: 0 }}>
                         {naming ? (
                             <form onSubmit={e => { e.preventDefault(); saveAsMine(nameDraft); }} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                                <input className="sp-input" autoFocus value={nameDraft} onChange={e => setNameDraft(e.target.value)} placeholder="Name this screen"
-                                    style={{ fontFamily: tk.sans, fontSize: 15, fontWeight: 600, width: narrow ? "100%" : 320, height: 38 }} />
-                                <button className="sp-btn pri" type="submit" disabled={!nameDraft.trim()}>{Icon.save} Save</button>
+                                <input className="sp-input" autoFocus value={nameDraft} onChange={e => setNameDraft(e.target.value)} onKeyDown={e => { if (e.key === "Escape") setNaming(false); }} placeholder="Name this screen" aria-label="Screen name"
+                                    style={{ fontSize: 15, fontWeight: 600, width: narrow ? "100%" : 340, height: 38 }} />
+                                <button className="sp-btn pri" type="submit" disabled={!nameDraft.trim()}>Save</button>
                                 <button className="sp-btn ghost" type="button" onClick={() => setNaming(false)}>Cancel</button>
                             </form>
-                        ) : run.kind === "mine" ? (
-                            <input value={run.name} onChange={e => updateRun({ name: e.target.value })} aria-label="Screen name"
-                                style={{ border: 0, outline: 0, background: "transparent", color: "var(--tx)", font: `600 22px ${tk.sans}`, letterSpacing: "-.025em", width: "100%", padding: 0 }} />
-                        ) : (
-                            <div style={{ font: `600 22px ${tk.sans}`, letterSpacing: "-.025em" }}>{run.name}{run.dirty && run.kind === "scanner" && <span style={{ fontSize: 13, color: "var(--amber)", fontWeight: 500, marginLeft: 10 }}>edited</span>}</div>
-                        )}
-                        {!naming && <div style={{ font: `500 11.5px ${tk.mono}`, color: "var(--mut)", marginTop: 4, lineHeight: 1.5 }}>{sourceLabel}{run.kind === "scanner" && run.scanner ? <span className="sp-thesis"> · {run.scanner.thesis}</span> : null}</div>}
+                        ) : run.kind === "mine" ? <input className="name" value={run.name} onChange={e => updateRun({ name: e.target.value })} aria-label="Screen name" />
+                            : <h1>{run.name}{run.dirty && run.kind === "scanner" && <span style={{ fontSize: 13, letterSpacing: 0, color: "var(--amber)", fontWeight: 500, marginLeft: 10 }}>Edited</span>}</h1>}
+                        {!naming && <p>{note}</p>}
                     </div>
-                    {!naming && <div style={{ display: "flex", gap: 8, flexWrap: "wrap", width: narrow ? "100%" : "auto" }}>
-                        {run.kind !== "mine" && <button className="sp-btn pri" onClick={() => { setNameDraft(run.kind === "draft" ? "" : run.name); setNaming(true); }}>{Icon.save} Save as my screen</button>}
+                    {!naming && <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                        {isTechno && onBack && <button className="sp-btn" onClick={onBack}>{Icon.back} Back to scan</button>}
+                        {isTechno && onClearTickerFilter && <button className="sp-btn ghost" onClick={onClearTickerFilter}>Clear scan</button>}
+                        {run.kind === "mine" && <button className="sp-btn danger" onClick={() => { if (window.confirm(`Delete “${run.name}”?`)) deleteMine(run.id); }}>{Icon.trash} Delete</button>}
                         {run.kind === "mine" && <button className="sp-btn" onClick={duplicate}>{Icon.copy} Duplicate</button>}
-                        <button className="sp-btn" onClick={exportCsv} disabled={!results.length}>{Icon.download} CSV</button>
-                        {run.kind === "mine" && <button className="sp-btn danger" onClick={() => { if (window.confirm(`Delete “${run.name}”?`)) deleteMine(run.id); }}>{Icon.trash}</button>}
+                        <button className="sp-btn" onClick={exportCsv} disabled={!results.length}>{Icon.download} Export CSV</button>
+                        {run.kind !== "mine" && <button className="sp-btn pri" onClick={() => { setNameDraft(run.kind === "draft" && run.name === "Untitled screen" ? "" : run.name); setNaming(true); }}>Save as my screen</button>}
                     </div>}
                 </div>
 
-                {/* Builder */}
-                <div className="sp-card" style={{ marginBottom: 16, overflow: "visible" }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, padding: "14px 18px", borderBottom: "1px solid var(--bd)", flexWrap: "wrap" }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                            <span style={{ fontWeight: 600, fontSize: 14 }}>Filters</span>
-                            <span className="sp-tag" style={{ fontFamily: tk.mono }}>{activeCount} active</span>
-                        </div>
-                        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                            <div className="sp-seg">
-                                <button aria-pressed={mode === "visual"} onClick={() => setMode("visual")}><span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>{Icon.sliders} Visual</span></button>
-                                <button aria-pressed={mode === "query"} onClick={() => { setQueryText(filtersToQuery(filters)); setQueryErr(""); setMode("query"); }}><span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>{Icon.code} Query</span></button>
-                            </div>
-                            {filters.length > 0 && mode === "visual" && <button className="sp-btn ghost sm" onClick={() => updateRun({ filters: [] })}>Clear all</button>}
-                        </div>
-                    </div>
-
-                    {mode === "visual" ? (
-                        <div style={{ padding: "8px 6px 12px" }}>
-                            {filters.length === 0 && <div style={{ padding: "18px 14px", fontSize: 13, color: "var(--sub)" }}>No filters — showing the whole universe. Add one to start narrowing.</div>}
-                            {filters.map(f => (
-                                <FilterRow key={f.id} f={f} tk={tk} narrow={narrow} universe={universe} stats={stats} textOptions={textOptions}
-                                    onChange={p => setFilter(f.id, p)} onRemove={() => removeFilter(f.id)} />
-                            ))}
-                            <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", padding: "8px 12px 0" }}>
-                                <button className="sp-btn sm" onClick={() => addFilter("roe")}>{Icon.plus} Add filter</button>
-                                <span style={{ fontSize: 11.5, color: "var(--mut)", margin: "0 4px" }}>Quick add</span>
-                                {["pe", "sales_cagr_3y", "debt_eq", "promoter_pct", "rs_rating", "trend", "red_flags"].filter(c => !filterCols.has(c)).slice(0, 5).map(c => (
-                                    <button key={c} className="sp-opt" onClick={() => addFilter(c)}>+ {METRIC[c].label}</button>
-                                ))}
-                            </div>
-                        </div>
-                    ) : (
-                        <div style={{ padding: 16 }}>
-                            <textarea className="sp-q" value={queryText} onChange={e => setQueryText(e.target.value)} spellCheck={false}
-                                onKeyDown={e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) applyQuery(); }}
-                                placeholder={"roce > 20 AND sales_cagr_3y > 15\nAND pe < 0.8 * industry_pe_median\nAND trend in (stage2) AND red_flags hasnot (high_debt, beneish_risk)"} />
-                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, marginTop: 10, flexWrap: "wrap" }}>
-                                <div style={{ fontSize: 12, color: queryErr ? "var(--neg)" : "var(--mut)", lineHeight: 1.5 }}>
-                                    {queryErr || <>Join with <b>AND</b>. Operators <span className="sp-mono">&gt; &lt; &gt;= &lt;= = != between · in (…) · is true · has / hasnot (…)</span>. Use metric names or keys; compare metrics with <span className="sp-mono">0.8 * industry_pe_median</span>. Ctrl/⌘ + Enter to run.</>}
+                <div className="sp-panel">
+                    <Funnel steps={funnel.steps} start={universe.length} universeLabel={universeLabel} tightId={funnel.tightId} editing={editing} onEdit={editFilter} onRemove={removeFilter} onAdd={() => addFilter(["roe", "pe", "sales_cagr_3y", "debt_eq"].find(c => !filters.some(f => f.col === c)) || "roce")} />
+                    {editing && (
+                        <div className="sp-ed">
+                            <div className="sp-ed-h">
+                                <div className="sp-seg">
+                                    <button aria-pressed={mode === "visual"} onClick={() => setMode("visual")}>{Icon.sliders} Filters</button>
+                                    <button aria-pressed={mode === "query"} onClick={() => { setQueryText(filtersToQuery(filters)); setQueryErr(""); setMode("query"); }}>{Icon.code} Query</button>
                                 </div>
-                                <button className="sp-btn pri" onClick={applyQuery}>Run query</button>
+                                <div style={{ display: "flex", gap: 6 }}>
+                                    {filters.length > 0 && mode === "visual" && <button className="sp-btn ghost sm" onClick={() => updateRun({ filters: [] })}>Clear all</button>}
+                                    <button className="sp-btn sm" onClick={() => { setEditing(false); setLitId(null); }}>Done</button>
+                                </div>
+                            </div>
+                            {mode === "visual" ? (
+                                <div>
+                                    {filters.length === 0 && <div style={{ padding: "10px 16px 14px", color: "var(--sub)" }}>No filters, so every company in the starting group is listed.</div>}
+                                    {filters.map(f => <FilterRow key={f.id} f={f} lit={litId === f.id} tk={tk} narrow={narrow} universe={universe} stats={stats} textOptions={textOptions} onChange={p => setFilter(f.id, p)} onRemove={() => removeFilter(f.id)} />)}
+                                    <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", padding: "8px 16px 14px" }}>
+                                        <span style={{ fontSize: 12.5, color: "var(--mut)", marginRight: 4 }}>Add</span>
+                                        {["pe", "sales_cagr_3y", "debt_eq", "promoter_pct", "rs_rating", "trend", "red_flags", "roe"].filter(c => !filters.some(f => f.col === c)).slice(0, 6).map(c => <button key={c} className="sp-opt" onClick={() => addFilter(c)}>{METRIC[c].label}</button>)}
+                                        <button className="sp-opt" onClick={() => addFilter("roce")}>Another metric…</button>
+                                    </div>
+                                </div>
+                            ) : (
+                                <div style={{ padding: "8px 16px 16px" }}>
+                                    <QueryBox value={queryText} onChange={v => { setQueryText(v); setQueryErr(""); }} onRun={applyQuery} tk={tk} autoFocus placeholder={"roce > 20 AND sales_cagr_3y > 15\nAND pe < 0.8 * industry_pe_median\nAND trend in (stage2)"} />
+                                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16, marginTop: 10, flexWrap: "wrap" }}>
+                                        <div role={queryErr ? "alert" : undefined} style={{ flex: "1 1 300px", fontSize: 12.5, color: queryErr ? "var(--neg)" : "var(--sub)", lineHeight: 1.5 }}>
+                                            {queryErr || "Join conditions with AND. You can use > < >= <= = !=, between 5 and 20, in (…), is true, has (…) and hasnot (…). Ctrl or ⌘ + Enter runs it."}
+                                        </div>
+                                        <button className="sp-btn pri" onClick={applyQuery}>Run screen</button>
+                                    </div>
+                                </div>
+                            )}
+                            <div className="sp-uni">
+                                <span style={{ fontSize: 12.5, color: "var(--sub)", marginRight: 2 }}>Starting from</span>
+                                {!isTechno && <div className="sp-seg">
+                                    <button aria-pressed={uni.set === "all"} onClick={() => setUni({ ...uni, set: "all" })}>All companies</button>
+                                    <button aria-pressed={uni.set === "n500"} onClick={() => setUni({ ...uni, set: "n500" })} disabled={!n500?.size}>Nifty 500</button>
+                                </div>}
+                                <select className="sp-select" value={uni.cap} onChange={e => setUni({ ...uni, cap: e.target.value })} aria-label="Market cap">
+                                    {CAP_BUCKETS.map(b => <option key={b.id} value={b.id}>{b.label.replace(" · ", ", ")}</option>)}
+                                </select>
+                                <select className="sp-select" value="" onChange={e => e.target.value && setUni({ ...uni, sectors: [...uni.sectors, e.target.value] })} aria-label="Sector" style={{ maxWidth: 200 }}>
+                                    <option value="">{uni.sectors.length ? "Add a sector…" : "All sectors"}</option>
+                                    {sectors.filter(s => !uni.sectors.includes(s)).map(s => <option key={s} value={s}>{s}</option>)}
+                                </select>
+                                {uni.sectors.map(s => <button key={s} className="sp-opt" aria-pressed="true" aria-label={`Remove ${s}`} onClick={() => setUni({ ...uni, sectors: uni.sectors.filter(x => x !== s) })}>{s} ×</button>)}
+                                <label style={{ display: "inline-flex", alignItems: "center", gap: 7, color: "var(--sub)", cursor: "pointer" }}>
+                                    <input type="checkbox" checked={uni.exFin} onChange={e => setUni({ ...uni, exFin: e.target.checked })} style={{ accentColor: tk.accent }} />
+                                    Exclude banks and NBFCs
+                                </label>
                             </div>
                         </div>
                     )}
-
-                    {/* Universe */}
-                    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", padding: "12px 18px", borderTop: "1px solid var(--bd)", background: tk.dark ? "rgba(255,255,255,.015)" : "rgba(18,22,31,.015)", borderRadius: "0 0 18px 18px" }}>
-                        <span style={{ font: `600 10.5px ${tk.mono}`, letterSpacing: ".12em", textTransform: "uppercase", color: "var(--mut)", marginRight: 4 }}>Universe</span>
-                        <div className="sp-seg">
-                            <button aria-pressed={uni.set === "all"} onClick={() => setUni({ ...uni, set: "all" })}>All NSE</button>
-                            <button aria-pressed={uni.set === "n500"} onClick={() => setUni({ ...uni, set: "n500" })} disabled={!n500?.size}>Nifty 500</button>
-                        </div>
-                        <select className="sp-select" value={uni.cap} onChange={e => setUni({ ...uni, cap: e.target.value })} aria-label="Market cap">
-                            {CAP_BUCKETS.map(b => <option key={b.id} value={b.id}>{b.label}</option>)}
-                        </select>
-                        <select className="sp-select" value="" onChange={e => e.target.value && setUni({ ...uni, sectors: [...uni.sectors, e.target.value] })} aria-label="Sector" style={{ maxWidth: 200 }}>
-                            <option value="">{uni.sectors.length ? "Add sector…" : "All sectors"}</option>
-                            {sectors.filter(s => !uni.sectors.includes(s)).map(s => <option key={s} value={s}>{s}</option>)}
-                        </select>
-                        {uni.sectors.map(s => <button key={s} className="sp-opt" aria-pressed="true" onClick={() => setUni({ ...uni, sectors: uni.sectors.filter(x => x !== s) })}>{s} ×</button>)}
-                        <label style={{ display: "inline-flex", alignItems: "center", gap: 7, fontSize: 12.5, color: "var(--sub)", cursor: "pointer", marginLeft: 4 }}>
-                            <input type="checkbox" checked={uni.exFin} onChange={e => setUni({ ...uni, exFin: e.target.checked })} style={{ accentColor: tk.accent }} />
-                            Exclude banks & NBFCs
-                        </label>
-                        <span style={{ marginLeft: "auto", font: `500 11.5px ${tk.mono}`, color: "var(--mut)" }}>{universe.length.toLocaleString("en-IN")} in universe</span>
-                    </div>
                 </div>
 
-                {/* Results */}
-                <div className="sp-card" style={{ overflow: "visible" }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 18, padding: "16px 18px", flexWrap: "wrap" }}>
-                        <div>
-                            <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
-                                <span style={{ font: `600 26px ${tk.mono}`, letterSpacing: "-.03em" }}>{loading && !rows.length ? "…" : results.length.toLocaleString("en-IN")}</span>
-                                <span style={{ fontSize: 13, color: "var(--sub)" }}>{results.length === 1 ? "company" : "companies"}</span>
+                <div ref={sentinel} style={{ height: 1, marginTop: 15 }} />
+                <div className="sp-res" ref={resRef} style={{ marginTop: 0 }}>
+                    <div className="sp-top" data-stuck={stuck}>
+                        <div className="sp-tools">
+                            <div className="cnt"><b>{booting ? "…" : results.length.toLocaleString("en-IN")}</b>{results.length === 1 ? "company" : "companies"}{results.length > 0 && !narrow && <span className="sp-quiet">, {fmtCr(totalMcap)} in all</span>}</div>
+                            <div className="sp-tabs" role="group" aria-label="Column set">
+                                {customCols && <button className="sp-tab" aria-pressed="true">Custom</button>}
+                                {PRESETS.map(p => <button key={p.id} className="sp-tab" aria-pressed={!customCols && run.preset === p.id} onClick={() => setPreset(p.id)}>{p.label}</button>)}
                             </div>
-                            <div style={{ font: `500 11px ${tk.mono}`, color: "var(--mut)", marginTop: 2 }}>
-                                {universe.length ? ((results.length / universe.length) * 100).toFixed(1) : "0"}% of universe{ago != null ? ` · data ${ago < 1 ? "just now" : ago < 60 ? `${ago}m ago` : `${Math.round(ago / 60)}h ago`}` : ""}
+                            <div className="act">
+                                <div className="sp-find"><span>{Icon.search}</span>
+                                    <input className="sp-input" value={search} onChange={e => setSearch(e.target.value)} placeholder="Find a company" aria-label="Find in results" style={{ paddingLeft: 31, width: 170, height: 32 }} /></div>
+                                {narrow ? (
+                                    <select className="sp-select" style={{ height: 32, maxWidth: 150 }} value={run.sort?.[0]} onChange={e => setSort(e.target.value)} aria-label="Sort by">
+                                        {[...new Set([run.sort?.[0], ...cols])].filter(c => METRIC[c]).map(c => <option key={c} value={c}>{METRIC[c].label}</option>)}
+                                    </select>
+                                ) : <button className="sp-btn sm sq" aria-pressed={dense} onClick={toggleDense} aria-label="Compact rows" data-tip={dense ? "Roomier rows" : "Compact rows"}>{Icon.rows}</button>}
+                                {narrow && <button className="sp-btn sm sq" onClick={() => setSort(run.sort?.[0])} aria-label={run.sort?.[1] ? "Lowest first" : "Highest first"}>{run.sort?.[1] ? "↑" : "↓"}</button>}
+                                <button className="sp-btn sm sq" onClick={() => setShowCols(true)} aria-expanded={showCols} aria-label="Choose columns" data-tip="Choose columns">{Icon.cols}</button>
+                                <button className="sp-btn sm sq" onClick={() => reload(true)} disabled={loading} aria-label="Refresh data" data-tip={loading ? "Refreshing…" : `Refresh data, updated ${agoText}`}>{Icon.refresh}</button>
+                                {showCols && <ColumnPicker cols={customCols || PRESET[run.preset]?.cols || []} setCols={setColsPersist} onClose={() => setShowCols(false)} tk={tk} />}
                             </div>
                         </div>
-                        {sumStats && !narrow && (
-                            <div style={{ display: "flex", gap: 22, paddingLeft: 18, borderLeft: "1px solid var(--bd)", flexWrap: "wrap" }}>
-                                {[["Median P/E", sumStats.pe != null ? sumStats.pe.toFixed(1) : "—"], ["Median ROCE", sumStats.roce != null ? sumStats.roce.toFixed(1) + "%" : "—"],
-                                ["Median ROE", sumStats.roe != null ? sumStats.roe.toFixed(1) + "%" : "—"], ["Sales CAGR 3Y", sumStats.g != null ? sumStats.g.toFixed(1) + "%" : "—"],
-                                ["Combined mcap", fmtCr(sumStats.mcap)]].map(([k, v]) => (
-                                    <div key={k}><div style={{ font: `500 10px ${tk.mono}`, letterSpacing: ".1em", textTransform: "uppercase", color: "var(--mut)" }}>{k}</div>
-                                        <div style={{ font: `600 14px ${tk.mono}`, marginTop: 4 }}>{v}</div></div>
-                                ))}
-                            </div>
-                        )}
-                        <span style={{ flex: 1 }} />
-                        <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
-                            <span style={{ position: "absolute", left: 10, color: "var(--mut)", display: "inline-flex" }}>{Icon.search}</span>
-                            <input className="sp-input" value={search} onChange={e => setSearch(e.target.value)} placeholder="Find in results" style={{ paddingLeft: 32, width: narrow ? 160 : 200, fontFamily: tk.sans }} />
-                        </div>
-                        <button className="sp-btn sm" onClick={() => reload(true)} disabled={loading} title="Reload data">{Icon.refresh}</button>
-                    </div>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "0 18px 12px", flexWrap: "wrap", position: "relative" }}>
-                        <div style={{ display: "flex", gap: 4, overflowX: "auto", flex: 1, minWidth: 0, scrollbarWidth: "none" }}>
-                            {PRESETS.map(p => <button key={p.id} className="sp-chip" style={{ height: 28 }} aria-pressed={!customCols && run.preset === p.id} onClick={() => setPreset(p.id)}>{p.label}</button>)}
-                            {customCols && <button className="sp-chip" style={{ height: 28 }} aria-pressed="true">Custom</button>}
-                        </div>
-                        <div style={{ position: "relative" }}>
-                            <button className="sp-btn sm" onClick={() => setShowCols(v => !v)} aria-expanded={showCols}>{Icon.cols} Columns</button>
-                            {showCols && <ColumnPicker cols={customCols || PRESET[run.preset]?.cols || []} setCols={setColsPersist} onClose={() => setShowCols(false)} tk={tk} />}
-                        </div>
+                        {hasTable && !narrow && <TableHead side={side} cols={cols} filterCols={filterCols} sort={run.sort || ["market_cap_cr", false]} onSort={setSort} medians={medians} total={results.length} width={width} />}
                     </div>
 
-                    {loading && !rows.length ? (
-                        <div style={{ padding: 18, display: "grid", gap: 10, borderTop: "1px solid var(--bd)" }}>
-                            {Array.from({ length: 8 }).map((_, i) => <div key={i} className="sp-skel" style={{ height: 34, opacity: 1 - i * 0.09 }} />)}
-                        </div>
+                    {booting ? (
+                        <div style={{ padding: 18, display: "grid", gap: 14 }}>{Array.from({ length: 10 }).map((_, i) => <div key={i} className="sp-skel" style={{ height: 28 }} />)}</div>
                     ) : results.length === 0 ? (
-                        <div style={{ padding: "52px 24px", textAlign: "center", borderTop: "1px solid var(--bd)" }}>
-                            <div style={{ fontSize: 15, fontWeight: 600 }}>No companies match every filter</div>
-                            <p className="sp-lede" style={{ margin: "8px auto 0", maxWidth: 440 }}>Each filter shows how many companies pass it on its own — loosen the one with the smallest count first.</p>
+                        <div className="sp-empty">
+                            {searching && funnel.end > 0 ? <>
+                                <h2>“{searching}” isn't in this screen</h2>
+                                <p>The {funnel.end.toLocaleString("en-IN")} companies that pass your filters don't include it.</p>
+                                <button className="sp-btn" onClick={() => setSearch("")}>Clear search</button>
+                            </> : rescue.length ? <>
+                                <h2>No company passes every filter</h2>
+                                <p>Removing any one of these brings some back.</p>
+                                <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
+                                    {rescue.map(({ f, n }) => <button key={f.id} className="sp-btn" onClick={() => removeFilter(f.id)}>Remove {describeFilter(f)} <b style={{ color: "var(--ac)" }}>{n.toLocaleString("en-IN")}</b></button>)}
+                                </div>
+                            </> : <>
+                                <h2>No company matches</h2>
+                                <p>Several filters are each too strict here. Loosen a couple of them, or widen the group you start from.</p>
+                                <button className="sp-btn" onClick={() => { setMode("visual"); setEditing(true); top(); }}>Edit filters</button>
+                            </>}
                         </div>
-                    ) : narrow ? (
-                        <MobileCards rows={results} cols={cols} tk={tk} openTicker={openTicker} page={page} perPage={perPage} />
-                    ) : (
-                        <ResultsTable rows={results} cols={cols} filterCols={filterCols} sort={run.sort || ["market_cap_cr", false]} onSort={setSort} tk={tk} openTicker={openTicker} page={page} perPage={perPage} />
+                    ) : narrow ? <MobileRows rows={slice} cols={cols} tk={tk} openTicker={openTicker} />
+                        : <TableBody side={side} rows={slice} cols={cols} sort={run.sort || ["market_cap_cr", false]} tk={tk} openTicker={openTicker} start={(pageNow - 1) * perPage} dense={dense} width={width} />}
+
+                    {results.length > 0 && !booting && (
+                        <div className="sp-dock" data-stuck={docked}>
+                            {!narrow && side.over && <div className="sp-xbar" ref={side.bar} onScroll={side.sync} tabIndex={-1} aria-hidden="true"><div style={{ width }} /></div>}
+                            <Pager page={pageNow} pages={pages} setPage={goPage} perPage={perPage} setPerPage={n => { setPerPage(n); goPage(1); }} total={results.length} narrow={narrow} />
+                        </div>
                     )}
-                    {results.length > 0 && <Pager page={Math.min(page, Math.max(1, Math.ceil(results.length / perPage)))} pages={Math.max(1, Math.ceil(results.length / perPage))}
-                        setPage={setPage} perPage={perPage} setPerPage={n => { setPerPage(n); setPage(1); }} total={results.length} tk={tk} />}
                 </div>
-                <div style={{ font: `500 11px ${tk.mono}`, color: "var(--mut)", marginTop: 12, lineHeight: 1.6 }}>
-                    Dot <span style={{ display: "inline-block", width: 5, height: 5, borderRadius: 3, background: "var(--ac)", verticalAlign: "middle" }} /> marks columns you filter on. Click a company to open its dashboard. Fundamentals from the latest filings; banks, NBFCs and insurers show blank for ratios that don't apply to lenders.
-                </div>
-            </div>
+                <div ref={endSentinel} style={{ height: 1 }} />
+                <p style={{ fontSize: 12.5, color: "var(--mut)", margin: "13px 0 0", lineHeight: 1.6, maxWidth: "100ch" }}>
+                    <i className="sp-dot" />marks a column you filter on. Figures come from the latest filings. Banks, NBFCs and insurers show a dash for ratios that don't apply to lenders.
+                </p>
+            </>
         );
-    })();
+    };
 
     return (
-        <div className="sp" ref={rootRef}>
+        <div className="sp" ref={rootRef} onScroll={e => { if (e.target === rootRef.current) scrollPos.current = e.currentTarget.scrollTop; }}>
             <Styles tk={tk} />
-            <div className="sp-wrap">
+            <div className={`sp-wrap${view === "run" ? "" : " mid"}`}>
                 {header}
-                {body}
+                {err && rows.length > 0 && <div role="status" style={{ marginBottom: 16, color: "var(--amber)", fontSize: 13 }}>Couldn't refresh the data, so this is from {agoText}. <button className="sp-link" onClick={() => reload(true)}>Try again</button></div>}
+                {err && !rows.length ? (
+                    <div className="sp-panel sp-empty">
+                        <h2>Stock data didn't load</h2>
+                        <p>{err}. Check your connection, then try again.</p>
+                        <button className="sp-btn pri" onClick={() => reload(true)}>Try again</button>
+                    </div>
+                ) : view === "mine" ? myScreens() : view === "run" && run ? runView() : discover()}
             </div>
-            {toast && <div className="sp-fade" style={{ position: "fixed", bottom: 24, left: "50%", transform: "translateX(-50%)", background: "var(--tx)", color: "var(--bg)", padding: "10px 16px", borderRadius: 10, fontSize: 13, fontWeight: 600, zIndex: 100, boxShadow: "0 12px 30px rgba(0,0,0,.2)" }}>{toast}</div>}
+            <Tooltip rootRef={rootRef} tk={tk} />
+            {toast && <div role="status" style={{ position: "fixed", bottom: 24, left: "50%", transform: "translateX(-50%)", background: "var(--tx)", color: "var(--bg)", padding: "10px 16px", borderRadius: 8, fontSize: 13, fontWeight: 600, zIndex: 100 }}>{toast}</div>}
         </div>
     );
 }
