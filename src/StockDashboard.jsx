@@ -527,6 +527,7 @@ const SRC = {
     },
     rsStocks: "rpc/get_top_rs_stocks",
     rsIndustries: "rpc/get_rs_industry_summary",
+    rsRatings: "stock_ratios?select=ticker,rs_rating&rs_rating=not.is.null&order=rs_rating.desc,ticker.asc&limit=1000",
     // Strong business and strong chart together.
     quality: "stock_ratios?select=ticker,name,overall_score,rs_rating,pe,trend&overall_score=not.is.null&rs_rating=gte.80&market_cap_cr=gte.500&order=overall_score.desc&limit=40",
 };
@@ -782,6 +783,7 @@ const CSS = `
 .te-macro small{display:block;font-size:11.5px;margin-top:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 .te-tbl{width:100%;border-collapse:collapse;table-layout:fixed}
+.te .te-tbl th{background:none}
 .te-tbl th{font-size:12px;font-weight:500;color:var(--muted);text-align:right;padding:0 8px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
 .te-tbl th button:hover,.te-tbl th[aria-sort] button{color:var(--text)}
 .te-tbl td{height:46px;padding:0 8px;text-align:right;border-bottom:1px solid var(--hair);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px}
@@ -1786,7 +1788,7 @@ function LeadersPanel({ D, token, allowed, small, onNavigate }) {
 const LEAD_COLS = "ticker,name,close,rs_rating,ret_3m,ret_6m,ret_12m,rel_vol,pct_from_high,sma50,sma150,sma200";
 const screen = s => {
     const dir = s.asc ? "asc" : "desc", limit = s.limit || 200;
-    return { limit, ...s, path: `${s.table}?select=${s.select || `${LEAD_COLS},${s.score}`}${s.where || ""}&order=${s.score}.${dir}${s.where ? "" : ".nullslast"}&limit=${limit}` };
+    return { limit, ...s, path: `${s.table}?select=${s.select || `${LEAD_COLS},${s.score}`}${s.where || ""}&order=${s.score}.${dir}.nullslast&limit=${limit}` };
 };
 const SCREENS = [
     screen({ key: "trend", title: "Trend Template", short: "Trend", note: "Passes all 8 of Minervini's trend criteria", table: "minervini_screen", score: "rs_rating", limit: 500,
@@ -1811,13 +1813,21 @@ function SetupsPanel({ D, token, allowed, small, size, onNavigate, onLogin }) {
     const feeds = SCREENS.map(s => useFeed(s.path, token, { ttl: TTL.slow, enabled: near }));
     const stamp = feeds.map(f => f.rows);
 
+    // Some screen rows carry no RS rating. Fill those from stock_ratios, the app's main source for it.
+    const rsMissing = feeds.some(f => f.rows.some(r => r.rs_rating == null));
+    const ratings = useFeed(SRC.rsRatings, token, { ttl: TTL.slow, enabled: near && rsMissing });
+    const rsByTicker = useMemo(() => new Map(ratings.rows.map(r => [r.ticker, num(r.rs_rating)])), [ratings.rows]);
+
     const lists = useMemo(() => Object.fromEntries(SCREENS.map((s, i) => {
         const seen = new Set();
-        return [s.key, feeds[i].rows.filter(r => isAllowedTicker(r.ticker, allowed) && !seen.has(r.ticker) && seen.add(r.ticker)).map(r => ({
-            ...r, name: r.stock_name || r.name || null, price: num(r[s.price || "close"]), rs: num(r.rs_rating), vol: num(r[s.vol || "rel_vol"]), score: num(r[s.score]), r3: num(r.ret_3m),
-        }))];
+        const rows = feeds[i].rows.filter(r => isAllowedTicker(r.ticker, allowed) && !seen.has(r.ticker) && seen.add(r.ticker)).map(r => ({
+            ...r, name: r.stock_name || r.name || null, price: num(r[s.price || "close"]), rs: num(r.rs_rating) ?? rsByTicker.get(r.ticker) ?? null, vol: num(r[s.vol || "rel_vol"]), score: num(r[s.score]), r3: num(r.ret_3m),
+        }));
+        // Ranked by RS, so sort again now that the gaps are filled; unrated stocks go last.
+        if (s.score === "rs_rating") rows.sort((a, b) => (b.rs ?? -1) - (a.rs ?? -1));
+        return [s.key, rows];
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    })), [...stamp, allowed]);
+    })), [...stamp, allowed, rsByTicker]);
 
     // Stocks that qualify on two or more screens at once.
     const multi = useMemo(() => {

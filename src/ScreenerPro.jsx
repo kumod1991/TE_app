@@ -25,7 +25,7 @@ const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY;
 
 export const GROUPS = [
     "Scores", "Valuation", "Profitability", "Growth", "Quarterly", "Balance Sheet",
-    "Cash Flow", "Efficiency", "Dividends", "Ownership", "Technical", "Forensic", "Size & Price",
+    "Cash Flow", "Efficiency", "Dividends", "Ownership", "Technical", "Forensic", "Size & Price", "Filings & Data",
 ];
 
 const M = (key, label, group, kind, dir, desc, extra = {}) => ({ key, label, group, kind, dir, desc, ...extra });
@@ -58,12 +58,15 @@ export const METRICS = [
     M("ev_ebitda_vs_industry_pct", "EV/EBITDA vs Ind.", "Valuation", "chg", -1, "% premium or discount to the industry median EV/EBITDA."),
     M("industry_pe_median", "Industry P/E", "Valuation", "x1", 0, "Median P/E of the company's industry."),
     M("pe_vs_5y_median_pct", "P/E vs Own History", "Valuation", "chg", -1, "% above or below the stock's own median P/E (fills as history builds)."),
+    M("pe_5y_median", "P/E 5Y Median", "Valuation", "x1", 0, "The stock's own median P/E (fills as history builds)."),
 
     // Profitability
     M("roce", "ROCE", "Profitability", "pct", 1, "EBIT ÷ (equity + debt). Not shown for lenders."),
     M("roe", "ROE", "Profitability", "pct", 1, "TTM net profit ÷ equity."),
     M("roa", "ROA", "Profitability", "pct", 1, "TTM net profit ÷ total assets."),
     M("roic", "ROIC", "Profitability", "pct", 1, "After-tax EBIT ÷ (equity + debt − cash)."),
+    M("avg_roa_3y", "ROA 3Y Avg", "Profitability", "pct", 1, "Average ROA over the last 3 fiscal years."),
+    M("avg_roa_5y", "ROA 5Y Avg", "Profitability", "pct", 1, "Average ROA over the last 5 fiscal years."),
     M("avg_roce_3y", "ROCE 3Y Avg", "Profitability", "pct", 1, "Average ROCE over the last 3 fiscal years."),
     M("avg_roce_5y", "ROCE 5Y Avg", "Profitability", "pct", 1, "Average ROCE over the last 5 fiscal years."),
     M("avg_roe_3y", "ROE 3Y Avg", "Profitability", "pct", 1, "Average ROE over the last 3 fiscal years."),
@@ -72,6 +75,7 @@ export const METRICS = [
     M("ebitda_margin", "EBITDA Margin", "Profitability", "pct", 1, "Operating margin before depreciation."),
     M("ebit_margin", "EBIT Margin", "Profitability", "pct", 1, "EBIT ÷ revenue."),
     M("pat_margin", "Net Margin", "Profitability", "pct", 1, "Net profit ÷ revenue."),
+    M("opm", "OPM", "Profitability", "pct", 1, "Operating profit margin."),
     M("opm_5y_avg", "OPM 5Y Avg", "Profitability", "pct", 1, "Average operating margin over 5 fiscal years."),
     M("opm_stability", "OPM Volatility", "Profitability", "num1", -1, "Std-dev of annual operating margin. Lower = steadier business."),
     M("effective_tax_rate", "Tax Rate", "Profitability", "pct", 0, "Tax ÷ profit before tax."),
@@ -81,6 +85,7 @@ export const METRICS = [
     M("pat_growth", "Profit Gr. TTM", "Growth", "chg", 1, "TTM net profit vs last fiscal year."),
     M("eps_growth", "EPS Gr. TTM", "Growth", "chg", 1, "TTM EPS vs last fiscal year."),
     M("ebitda_growth", "EBITDA Gr. TTM", "Growth", "chg", 1, "TTM EBITDA vs last fiscal year."),
+    M("ebit_growth", "EBIT Gr. TTM", "Growth", "chg", 1, "TTM EBIT vs last fiscal year."),
     M("sales_cagr_3y", "Sales CAGR 3Y", "Growth", "chg", 1, "Annualised revenue growth, fiscal year to fiscal year."),
     M("sales_cagr_5y", "Sales CAGR 5Y", "Growth", "chg", 1, "Annualised 5-year revenue growth (needs 6 annual reports)."),
     M("profit_cagr_3y", "Profit CAGR 3Y", "Growth", "chg", 1, "Annualised net-profit growth."),
@@ -90,6 +95,18 @@ export const METRICS = [
     M("ebitda_cagr_3y", "EBITDA CAGR 3Y", "Growth", "chg", 1, "Annualised EBITDA growth."),
     M("bvps_cagr_3y", "Book Value CAGR 3Y", "Growth", "chg", 1, "Annualised book value per share growth."),
     M("ocf_cagr_3y", "OCF CAGR 3Y", "Growth", "chg", 1, "Annualised operating cash flow growth."),
+    M("sales_growth_3y", "Sales Growth 3Y", "Growth", "chg", 1, "Revenue growth over 3 years. For the yearly rate, use Sales CAGR."),
+    M("sales_growth_5y", "Sales Growth 5Y", "Growth", "chg", 1, "Revenue growth over 5 years. For the yearly rate, use Sales CAGR."),
+    M("avg_sales_growth_3y", "Avg Sales Growth 3Y", "Growth", "chg", 1, "Average of the yearly revenue growth rates over 3 years."),
+    M("avg_sales_growth_5y", "Avg Sales Growth 5Y", "Growth", "chg", 1, "Average of the yearly revenue growth rates over 5 years."),
+    M("pat_growth_3y", "Profit Growth 3Y", "Growth", "chg", 1, "Net profit growth over 3 years. For the yearly rate, use Profit CAGR."),
+    M("pat_growth_5y", "Profit Growth 5Y", "Growth", "chg", 1, "Net profit growth over 5 years. For the yearly rate, use Profit CAGR."),
+    M("avg_pat_growth_3y", "Avg Profit Growth 3Y", "Growth", "chg", 1, "Average of the yearly net profit growth rates over 3 years."),
+    M("avg_pat_growth_5y", "Avg Profit Growth 5Y", "Growth", "chg", 1, "Average of the yearly net profit growth rates over 5 years."),
+    M("ebitda_growth_3y", "EBITDA Growth 3Y", "Growth", "chg", 1, "EBITDA growth over 3 years. For the yearly rate, use EBITDA CAGR."),
+    M("ebitda_growth_5y", "EBITDA Growth 5Y", "Growth", "chg", 1, "EBITDA growth over 5 years."),
+    M("avg_ebitda_growth_3y", "Avg EBITDA Growth 3Y", "Growth", "chg", 1, "Average of the yearly EBITDA growth rates over 3 years."),
+    M("avg_ebitda_growth_5y", "Avg EBITDA Growth 5Y", "Growth", "chg", 1, "Average of the yearly EBITDA growth rates over 5 years."),
 
     // Quarterly
     M("sales_growth_yoy_q", "Q Sales YoY", "Quarterly", "chg", 1, "Latest quarter revenue vs same quarter last year."),
@@ -104,6 +121,8 @@ export const METRICS = [
 
     // Balance sheet
     M("debt_eq", "Debt/Equity", "Balance Sheet", "x2", -1, "Total debt ÷ equity."),
+    M("lt_debt_eq", "LT Debt/Equity", "Balance Sheet", "x2", -1, "Long-term debt ÷ equity."),
+    M("st_debt_eq", "ST Debt/Equity", "Balance Sheet", "x2", -1, "Short-term debt ÷ equity."),
     M("net_debt_ebitda", "Net Debt/EBITDA", "Balance Sheet", "x2", -1, "Years of EBITDA to repay net debt. Negative = net cash."),
     M("icr", "Interest Cover", "Balance Sheet", "x1", 1, "EBIT ÷ interest. Not shown for lenders."),
     M("current_ratio", "Current Ratio", "Balance Sheet", "x2", 1, "Current assets ÷ current liabilities."),
@@ -115,6 +134,10 @@ export const METRICS = [
     M("debt_change_yoy", "Debt Δ YoY", "Balance Sheet", "cr", -1, "Change in debt over the last fiscal year, ₹ crore."),
     M("fin_leverage", "Assets/Equity", "Balance Sheet", "x2", -1, "Financial leverage."),
     M("bvps", "Book Value/Share", "Balance Sheet", "price", 0, "₹ per share."),
+    M("net_block", "Net Block", "Balance Sheet", "cr", 0, "Fixed assets after depreciation, ₹ crore."),
+    M("net_block_1y", "Net Block 1Y", "Balance Sheet", "num2", 0, "Fixed assets after depreciation, 1-year figure."),
+    M("net_block_3y", "Net Block 3Y", "Balance Sheet", "num2", 0, "Fixed assets after depreciation, 3-year figure."),
+    M("net_block_5y", "Net Block 5Y", "Balance Sheet", "num2", 0, "Fixed assets after depreciation, 5-year figure."),
 
     // Cash flow
     M("cfo_pat", "CFO/PAT", "Cash Flow", "x2", 1, "Operating cash flow ÷ net profit, latest year."),
@@ -122,6 +145,7 @@ export const METRICS = [
     M("cfo_pat_5y", "CFO/PAT 5Y", "Cash Flow", "x2", 1, "Cumulative 5-year cash conversion."),
     M("cfo_ebitda", "CFO/EBITDA", "Cash Flow", "x2", 1, "Operating cash flow ÷ EBITDA."),
     M("fcf", "Free Cash Flow", "Cash Flow", "cr", 1, "Latest fiscal year, ₹ crore."),
+    M("fcf_per_share", "FCF/Share", "Cash Flow", "price", 1, "Free cash flow per share (₹)."),
     M("ocf", "Operating Cash Flow", "Cash Flow", "cr", 1, "Latest fiscal year, ₹ crore."),
     M("capex", "Capex", "Cash Flow", "cr", 0, "Latest fiscal year, ₹ crore."),
     M("fcf_margin", "FCF Margin", "Cash Flow", "pct", 1, "Free cash flow ÷ revenue."),
@@ -132,6 +156,10 @@ export const METRICS = [
     // Efficiency
     M("asset_turnover", "Asset Turnover", "Efficiency", "x2", 1, "Revenue ÷ total assets."),
     M("fixed_asset_turnover", "Fixed Asset T/O", "Efficiency", "x2", 1, "Revenue ÷ net block."),
+    M("inv_turnover", "Inventory Turnover", "Efficiency", "x2", 1, "How many times stock is sold and replaced in a year."),
+    M("rec_sales", "Receivables/Sales", "Efficiency", "num2", -1, "Receivables ÷ revenue. Rising means customers are paying later."),
+    M("inv_sales", "Inventory/Sales", "Efficiency", "num2", -1, "Inventory ÷ revenue."),
+    M("depr_sales", "Depreciation/Sales", "Efficiency", "num2", 0, "Depreciation ÷ revenue. High in asset-heavy businesses."),
     M("inventory_days", "Inventory Days", "Efficiency", "days", -1, "Inventory ÷ cost of goods × 365."),
     M("debtor_days", "Debtor Days", "Efficiency", "days", -1, "Receivables ÷ revenue × 365."),
     M("payable_days", "Payable Days", "Efficiency", "days", 0, "Payables ÷ cost of goods × 365."),
@@ -181,9 +209,21 @@ export const METRICS = [
     M("current_price", "Price", "Size & Price", "price", 0, "Latest close (₹)."),
     M("enterprise_value", "Enterprise Value", "Size & Price", "cr", 0, "₹ crore."),
     M("eps", "EPS TTM", "Size & Price", "price", 1, "₹ per share."),
+    M("sales_per_share", "Sales/Share", "Size & Price", "price", 1, "Revenue per share (₹)."),
     M("face_value", "Face Value", "Size & Price", "price", 0, "₹ per share."),
     M("sector", "Sector", "Size & Price", "text", 0, "Company sector."),
     M("industry", "Industry", "Size & Price", "text", 0, "Company industry."),
+
+    // Filings & data: which numbers a row is built from
+    M("latest_quarter", "Latest Quarter", "Filings & Data", "text", 0, "Last quarter with results. Use it to find who has reported.", { date: true }),
+    M("latest_fy", "Latest Fiscal Year", "Filings & Data", "text", 0, "Last fiscal year with an annual report.", { date: true }),
+    M("shareholding_period", "Shareholding Period", "Filings & Data", "text", 0, "Quarter of the latest shareholding filing."),
+    M("price_date", "Price Date", "Filings & Data", "text", 0, "Date of the price used. An old date can mean trading is suspended.", { date: true }),
+    M("years_of_history", "Years of History", "Filings & Data", "int", 1, "Annual reports available. 5-year figures need 6."),
+    M("statement_basis", "Statement Basis", "Filings & Data", "text", 0, "Consolidated or standalone accounts.", { tidy: true }),
+    M("ttm_basis", "TTM Basis", "Filings & Data", "text", 0, "How the trailing 12-month figures were built.", { tidy: true }),
+    M("is_financial", "Financial Company", "Filings & Data", "bool", 0, "Bank, NBFC or insurer."),
+    M("mcap_status", "Market Cap Check", "Filings & Data", "text", 0, "Result of the market-cap data check.", { tidy: true }),
 ];
 
 const METRIC = Object.fromEntries(METRICS.map(m => [m.key, m]));
@@ -205,6 +245,15 @@ const FETCH_FIELDS = [...new Set([...BASE_FIELDS, ...METRICS.filter(m => !m.deri
    2. FORMATTING
    ════════════════════════════════════════════════════════════════════════════ */
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+// How a text value reads on screen. The raw value is what filters and saved screens keep.
+function textLabel(m, raw) {
+    const t = raw == null ? "" : String(raw);
+    if (m.date) { const d = /^(\d{4})-(\d\d)-(\d\d)/.exec(t); return d ? `${+d[3]} ${MONTHS[d[2] - 1]} ${d[1]}` : t; }
+    if (m.tidy && t) { const w = t.replace(/_/g, " "); return w.charAt(0).toUpperCase() + w.slice(1); }
+    return t;
+}
+
 const num = v => (v == null || v === "" || isNaN(Number(v))) ? null : Number(v);
 const inr = (v, d = 0) => Number(v).toLocaleString("en-IN", { maximumFractionDigits: d, minimumFractionDigits: d });
 
@@ -217,7 +266,7 @@ function fmtCr(v) {
 
 export function fmtValue(m, raw) {
     if (!m) return raw == null ? "" : String(raw);
-    if (m.kind === "text") return raw ?? "";
+    if (m.kind === "text") return textLabel(m, raw);
     if (m.kind === "stage") return raw ? STAGE_SHORT[raw] || raw : "";
     if (m.kind === "bool") return raw == null ? "" : raw ? "Yes" : "No";
     if (m.kind === "flags") return Array.isArray(raw) ? String(raw.length) : "";
@@ -234,7 +283,7 @@ export function fmtValue(m, raw) {
         case "int": case "rs": case "score": return String(Math.round(v));
         case "days": return Math.round(v) + "d";
         case "cr": return fmtCr(v);
-        case "price": return "₹" + inr(v, v >= 1000 ? 0 : 2);
+        case "price": return (v < 0 ? "-₹" : "₹") + inr(Math.abs(v), Math.abs(v) >= 1000 ? 0 : 2);
         case "count": return inr(v, 0);
         default: return String(v);
     }
@@ -244,6 +293,7 @@ export function fmtValue(m, raw) {
 function fmtThreshold(m, v) {
     if (v === "" || v == null) return "…";
     if (!m) return String(v);
+    if (m.kind === "text") return textLabel(m, v);
     if (m.kind === "stage") return STAGE_SHORT[v] || v;
     if (m.kind === "flags") return FLAG_LABEL[v] || v;
     if (["pct", "chg"].includes(m.kind)) return v + "%";
@@ -292,11 +342,14 @@ function isActive(f) {
     return num(f.val) != null;
 }
 
+// Typed queries needn't match the stored capitals.
+const isOneOf = (vals, raw) => vals.includes(raw) || vals.some(v => String(v).toLowerCase() === String(raw).toLowerCase());
+
 function testFilter(row, f) {
     const raw = row[f.col];
     switch (f.op) {
-        case "in": return raw != null && f.vals.includes(raw);
-        case "notin": return raw == null || !f.vals.includes(raw);
+        case "in": return raw != null && isOneOf(f.vals, raw);
+        case "notin": return raw == null || !isOneOf(f.vals, raw);
         case "has": return Array.isArray(raw) && raw.some(x => f.vals.includes(x));
         case "hasnot": return !Array.isArray(raw) || !raw.some(x => f.vals.includes(x));
         case "is": {
@@ -349,9 +402,9 @@ const ALIAS = (() => {
     const extra = {
         mcap: "market_cap_cr", marketcap: "market_cap_cr", price: "current_price", de: "debt_eq",
         debttoequity: "debt_eq", dividendyield: "div_yld", divyield: "div_yld", yield: "div_yld",
-        opm: "ebitda_margin", npm: "pat_margin", promoter: "promoter_pct", fii: "fii_pct", dii: "dii_pct",
+        npm: "pat_margin", promoter: "promoter_pct", fii: "fii_pct", dii: "dii_pct",
         rs: "rs_rating", stage: "trend", score: "overall_score", fscore: "piotroski_f", piotroski: "piotroski_f",
-        salesgrowth3y: "sales_cagr_3y", profitgrowth3y: "profit_cagr_3y", interestcoverage: "icr",
+        fixedassets: "net_block", netfixedassets: "net_block", inventoryturnover: "inv_turnover", interestcoverage: "icr",
     };
     for (const [k, v] of Object.entries(extra)) map.set(k, v);
     return map;
@@ -621,7 +674,7 @@ const PRESET = Object.fromEntries(PRESETS.map(p => [p.id, p]));
    7. DATA LAYER  (memory + IndexedDB cache, stale-while-revalidate)
    ════════════════════════════════════════════════════════════════════════════ */
 
-const DB_NAME = "te_screenerpro", DB_STORE = "kv", DB_KEY = "ratios_v2";
+const DB_NAME = "te_screenerpro", DB_STORE = "kv", DB_KEY = "ratios_v3";
 const PAGE_GUESS_KEY = "te_screenerpro_total"; // last known row count, so every page can be requested at once
 const FRESH_MS = 30 * 60 * 1000;
 const STALE_OK_MS = 72 * 60 * 60 * 1000; // shown instantly while fresh data loads behind it
@@ -631,6 +684,33 @@ let _cache = { rows: null, loadedAt: 0 };
 let _inflight = null;
 let _diskRead = null;
 let _n500 = null;
+
+// net_block_1y/3y/5y can hold either the past amount (₹ crore) or the growth since then (%).
+// Past amounts are never negative and sit near today's figure; growth rates do neither.
+function settleNetBlock(rows) {
+    for (const y of [1, 3, 5]) {
+        const key = `net_block_${y}y`, m = METRIC[key];
+        let n = 0, near = 0, neg = 0;
+        for (const r of rows) {
+            const now = num(r.net_block), then = num(r[key]);
+            if (then == null || !(now > 0)) continue;
+            n++;
+            if (then < 0) neg++; else if (then / now > 0.1 && then / now < 3) near++;
+        }
+        if (n < 30) continue;
+        if (neg / n < 0.02 && near / n > 0.65) Object.assign(m, { label: `Net Block ${y}Y Ago`, kind: "cr", desc: `Fixed assets after depreciation ${y} ${y === 1 ? "year" : "years"} ago, ₹ crore.` });
+        else Object.assign(m, { label: `Net Block Growth ${y}Y`, kind: "chg", dir: 1, desc: `Growth in fixed assets over ${y} ${y === 1 ? "year" : "years"}.` });
+    }
+}
+
+// How many companies have a value for each metric, so the pickers can say when a column is still empty.
+let _filled = { rows: null, n: {} };
+function filledCount(key) {
+    if (!_cache.rows) return null;
+    if (_filled.rows !== _cache.rows) _filled = { rows: _cache.rows, n: {} };
+    if (_filled.n[key] == null) _filled.n[key] = _cache.rows.reduce((n, r) => n + (r[key] != null && r[key] !== "" ? 1 : 0), 0);
+    return _filled.n[key];
+}
 
 function prepareRows(raw) {
     const cutoff = Date.now() - STALE_ROW_DAYS * 86400000;
@@ -651,7 +731,9 @@ function prepareRows(raw) {
         const prev = byName.get(key);
         if (!prev || (num(r.market_cap_cr) ?? 0) > (num(prev.market_cap_cr) ?? 0)) byName.set(key, r);
     }
-    return [...byName.values()];
+    const out = [...byName.values()];
+    settleNetBlock(out);
+    return out;
 }
 
 // IndexedDB rather than localStorage: the table is several MB, which overflows the localStorage quota
@@ -686,7 +768,7 @@ function readDisk() {
             });
             db.close();
             if (!s?.rows?.length || Date.now() - s.loadedAt > STALE_OK_MS) return null;
-            if (!_cache.rows) _cache = { rows: s.rows, loadedAt: s.loadedAt };
+            if (!_cache.rows) { settleNetBlock(s.rows); _cache = { rows: s.rows, loadedAt: s.loadedAt }; }
             return s;
         } catch { return null; }
     })();
@@ -1271,8 +1353,8 @@ function suggestMetrics(text, caret) {
     const t = norm(word);
     if (!t || /\s(is|in|has|hasnot|between|not|notin)\b/i.test(word)) return null;
     if (/\s$/.test(word) && resolveMetric(word)) return null;
-    const score = x => { const l = norm(x.label), k = norm(x.key); return ALIAS.get(t) === x.key ? 0 : l === t || k === t ? 1 : l.startsWith(t) || k.startsWith(t) ? 2 : l.includes(t) || k.includes(t) ? 3 : 9; };
-    const list = METRICS.map(x => [score(x), x]).filter(([s]) => s < 9).sort((a, b) => a[0] - b[0]).slice(0, 7).map(([, x]) => x);
+    const score = x => { const l = norm(x.label), k = norm(x.key); return ALIAS.get(t) === x.key ? 0 : l === t || k === t ? 1 : l.startsWith(t) || k.startsWith(t) ? 2 : l.includes(t) || k.includes(t) ? 3 : t.length > 2 && norm(x.desc).includes(t) ? 4 : 9; };
+    const list = METRICS.map(x => [score(x), x]).filter(([s]) => s < 9).sort((a, b) => a[0] - b[0]).slice(0, 40).map(([, x]) => x);
     return list.length ? { list, start: caret - word.length, end: caret } : null;
 }
 
@@ -1303,14 +1385,14 @@ function QueryBox({ value, onChange, onRun, hero = false, placeholder, tk, autoF
                     if (e.key === "Enter" && !e.shiftKey && (hero || e.metaKey || e.ctrlKey)) { e.preventDefault(); setSug(null); onRun(); }
                 }} />
             {sug && (
-                <div className="sp-pop" style={{ top: "calc(100% + 6px)", left: 0, width: 420, maxWidth: "100%", padding: 5 }}>
+                <div className="sp-pop" style={{ top: "calc(100% + 6px)", left: 0, width: 440, maxWidth: "100%", maxHeight: 356, overflowY: "auto", padding: 5 }}>
                     {sug.list.map((x, i) => (
-                        <button key={x.key} type="button" tabIndex={-1} className="sp-pop-item" data-hl={i === hl} onMouseDown={e => { e.preventDefault(); accept(x); }}>
+                        <button key={x.key} ref={i === hl ? el => el?.scrollIntoView({ block: "nearest" }) : undefined} type="button" tabIndex={-1} className="sp-pop-item" data-hl={i === hl} onMouseDown={e => { e.preventDefault(); accept(x); }}>
                             <span style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "baseline" }}>
                                 <span style={{ fontSize: 13, fontWeight: 600 }}>{x.label}</span>
                                 <span style={{ font: `500 12px ${tk.mono}`, color: "var(--mut)" }}>{x.key}</span>
                             </span>
-                            <span style={{ display: "block", fontSize: 12, color: "var(--sub)", marginTop: 1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{x.desc}</span>
+                            <span style={{ display: "block", fontSize: 12, color: "var(--sub)", marginTop: 1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{filledCount(x.key) === 0 ? "No data in the table yet. " : ""}{x.desc}</span>
                         </button>
                     ))}
                 </div>
@@ -1327,7 +1409,7 @@ function filterParts(f) {
     const label = m?.label || f.col;
     if (!isActive(f)) return [label, "Set a value"];
     if (f.op === "has" || f.op === "hasnot" || f.op === "is") return [label, f.op === "is" ? (f.val === true || f.val === "true" ? "Yes" : "No") : f.op === "hasnot" && f.vals.length > 3 ? "No major flags" : describeFilter(f)];
-    if (f.op === "in") return [label, f.vals.map(v => m.kind === "stage" ? STAGE_LABEL[v]?.split(" · ")[1] || v : v).join(", ")];
+    if (f.op === "in") return [label, f.vals.map(v => m.kind === "stage" ? STAGE_LABEL[v]?.split(" · ")[1] || v : textLabel(m, v)).join(", ")];
     if (f.op === "notin") return [label, "Not " + f.vals.map(v => fmtThreshold(m, v)).join(", ")];
     return [label, describeFilter(f).slice(label.length).trim()];
 }
@@ -1438,7 +1520,7 @@ function MetricPicker({ value, onPick, tk, narrow }) {
                                             <span style={{ fontSize: 13, fontWeight: x.key === value ? 700 : 600 }}>{x.label}</span>
                                             <span style={{ font: `500 12px ${tk.mono}`, color: "var(--mut)" }}>{x.key}</span>
                                         </div>
-                                        <div style={{ fontSize: 12, color: "var(--sub)", marginTop: 2, lineHeight: 1.4 }}>{x.desc}</div>
+                                        <div style={{ fontSize: 12, color: "var(--sub)", marginTop: 2, lineHeight: 1.4 }}>{filledCount(x.key) === 0 ? "No data in the table yet. " : ""}{x.desc}</div>
                                     </button>
                                 </div>
                             );
@@ -1466,7 +1548,7 @@ function FilterRow({ f, onChange, onRemove, universe, stats, textOptions, tk, na
         const cur = Array.isArray(f.vals) ? f.vals : [];
         onChange({ vals: cur.includes(v) ? cur.filter(x => x !== v) : [...cur, v] });
     };
-    const optLabel = v => m?.kind === "stage" ? STAGE_LABEL[v] : m?.kind === "flags" ? FLAG_LABEL[v] || v : v;
+    const optLabel = v => m?.kind === "stage" ? STAGE_LABEL[v] : m?.kind === "flags" ? FLAG_LABEL[v] || v : m ? textLabel(m, v) : v;
 
     let valueUi;
     if (m?.kind === "bool") {
@@ -1481,10 +1563,10 @@ function FilterRow({ f, onChange, onRemove, universe, stats, textOptions, tk, na
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
                 <select className="sp-select" value="" onChange={e => e.target.value && toggle(e.target.value)} style={{ maxWidth: 220 }}>
                     <option value="">{(f.vals || []).length ? "Add another…" : "Choose…"}</option>
-                    {options.filter(o => !(f.vals || []).includes(o)).map(o => <option key={o} value={o}>{o}</option>)}
+                    {options.filter(o => !(f.vals || []).includes(o)).map(o => <option key={o} value={o}>{optLabel(o)}</option>)}
                 </select>
                 {(f.vals || []).map(v => (
-                    <button key={v} className="sp-opt" aria-pressed="true" onClick={() => toggle(v)}>{v} <span style={{ marginLeft: 6, opacity: .7 }}>×</span></button>
+                    <button key={v} className="sp-opt" aria-pressed="true" onClick={() => toggle(v)}>{optLabel(v)} <span style={{ marginLeft: 6, opacity: .7 }}>×</span></button>
                 ))}
             </div>
         ) : (
@@ -1551,7 +1633,7 @@ function FilterRow({ f, onChange, onRemove, universe, stats, textOptions, tk, na
    and sideways position with the body. */
 
 const COMPANY_W = 292;
-const KIND_W = { score: 132, cr: 118, stage: 112, flags: 150, price: 100, bool: 96 };
+const KIND_W = { score: 132, cr: 118, stage: 112, flags: 150, price: 100, bool: 96, text: 170 };
 const colWidth = c => { const m = METRIC[c]; return Math.max(KIND_W[m?.kind] || 92, Math.round((m?.label || c).length * 6.9 + 48)); };
 const tableWidth = cols => COMPANY_W + cols.reduce((s, c) => s + colWidth(c), 0);
 const ColGroup = ({ cols }) => <colgroup><col style={{ width: COMPANY_W }} />{cols.map(c => <col key={c} style={{ width: colWidth(c) }} />)}</colgroup>;
@@ -1688,7 +1770,7 @@ function ColumnPicker({ cols, setCols, onClose, tk }) {
     const [q, setQ] = useState("");
     useOutside(ref, onClose, true);
     const t = norm(q);
-    const list = METRICS.filter(m => !["text"].includes(m.kind) && (!t || norm(m.label).includes(t) || norm(m.group).includes(t)));
+    const list = METRICS.filter(m => (!t || norm(m.label).includes(t) || norm(m.group).includes(t)));
     const groups = GROUPS.map(g => [g, list.filter(m => m.group === g)]).filter(([, l]) => l.length);
     return (
         <div ref={ref} className="sp-pop" style={{ top: 42, right: 0, width: 560, maxWidth: "calc(100vw - 32px)" }}>
@@ -1880,7 +1962,7 @@ export default function ScreenerPro({ T, session = null, tickerFilter = null, te
 
     // ── universe
     const sectors = useMemo(() => [...new Set(rows.map(r => r.sector).filter(Boolean))].sort(), [rows]);
-    const textOptions = useCallback(col => [...new Set(rows.map(r => r[col]).filter(Boolean))].sort(), [rows]);
+    const textOptions = useCallback(col => [...new Set(rows.map(r => r[col]).filter(Boolean))].sort((a, b) => METRIC[col]?.date ? String(b).localeCompare(String(a)) : String(a).localeCompare(String(b))), [rows]);
     const universe = useMemo(() => rows.filter(r =>
         !(run?.kind === "techno" && tickerFilter?.size && !tickerFilter.has(r.ticker)) && inUniverse(r, uni, n500)), [rows, uni, n500, run?.kind, tickerFilter]);
 
