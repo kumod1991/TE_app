@@ -277,8 +277,10 @@ export function prefetchLearn(lessonId) {
     if (lessonId) hydrate().then(() => { if (!bodies.has(lessonId)) loadBodies([lessonId], null); });
 }
 
-/* ── Explained terms (lrn_terms): one request, kept in IndexedDB, refreshed in the background ── */
-const TERMS_ID = "__terms__";
+/* ── Explained terms (lrn_terms) ─────────────────────────────────────────────
+   The index (names, one-line definitions) is one small request. Each page's text is fetched on hover or
+   on opening, several at a time, and kept in IndexedDB under its updated_at, like lesson bodies. ── */
+const TERMS_ID = "__terms_index__";
 let terms = { list: null, status: "idle" };      // idle | loading | ready | error
 let termsCheckedAt = 0;
 let termsInflight = null;
@@ -289,14 +291,14 @@ export function loadTerms(force = false) {
     if (termsInflight) return termsInflight;
     if (!force && terms.list && Date.now() - termsCheckedAt < RECHECK_MS) return Promise.resolve();
     if (!terms.list) setTerms({ list: null, status: "loading" });
-    const req = sb("lrn_terms?select=slug,term,aka,category,short,body&order=sort");
+    const req = sb("lrn_terms?select=slug,term,aka,category,short,rev:updated_at,group:body->>group,also:body->also&order=sort");
     hydrate().then(() => {
         const saved = bodies.get(TERMS_ID);
         if (saved && !terms.list) setTerms({ list: saved.data, status: "ready" });
     });
     termsInflight = req.then(rows => {
         termsCheckedAt = Date.now();
-        const list = rows.map(r => ({ ...r, aka: r.aka || [], body: r.body || {} }));
+        const list = rows.map(r => ({ ...r, aka: r.aka || [], also: r.also || [] }));
         if (terms.list && JSON.stringify(terms.list) === JSON.stringify(list)) return;
         persist([{ id: TERMS_ID, version: 0, data: list }]);
         setTerms({ list, status: "ready" });
@@ -313,4 +315,52 @@ export function useTerms() {
         return () => { termSubs.delete(fn); };
     }, []);
     return terms;
+}
+
+const termKey = (slug) => `term:${slug}`;
+function loadTermBodies(slugs) {
+    const revOf = new Map((terms.list || []).map(t => [t.slug, t.rev]));
+    const want = [...new Set(slugs)].filter(s => s && !isCurrent(termKey(s), revOf.get(s)) && !inflight.has(termKey(s))).slice(0, 30);
+    if (!want.length) return;
+    const req = sb(`lrn_terms?slug=in.(${encodeURIComponent(want.map(s => `"${s}"`).join(","))})&select=slug,rev:updated_at,body`).then(rows => {
+        const recs = rows.map(r => ({ id: termKey(r.slug), version: r.rev, data: r.body || {} }));
+        recs.forEach(r => bodies.set(r.id, { version: r.version, data: r.data }));
+        persist(recs);
+        return new Set(rows.map(r => r.slug));
+    });
+    want.forEach(s => {
+        const k = termKey(s);
+        const p = req.then(got => { if (!got.has(s)) throw new Error(NOT_FOUND); notify(k); }).finally(() => { inflight.delete(k); });
+        p.catch(() => { /* reported by whoever is waiting for this page */ });
+        inflight.set(k, p);
+    });
+}
+export function prefetchTerms(slugs) { if (!saveData()) hydrate().then(() => loadTermBodies(slugs)); }
+
+/* { status, data, retry } for one term's text. A saved copy renders at once; an outdated one is replaced quietly. */
+export function useTermBody(slug, rev) {
+    const [, tick] = useState(0);
+    const [failed, setFailed] = useState(null);
+    const [attempt, setAttempt] = useState(0);
+    const k = slug ? termKey(slug) : null;
+    const entry = k ? bodies.get(k) : null;
+    useEffect(() => {
+        if (!k) return undefined;
+        let alive = true;
+        const fn = () => { if (alive) tick(n => n + 1); };
+        if (!bodySubs.has(k)) bodySubs.set(k, new Set());
+        bodySubs.get(k).add(fn);
+        if (bodies.get(k) !== entry) fn();
+        if (!isCurrent(k, rev)) {
+            hydrate().then(() => {
+                if (!alive || isCurrent(k, rev)) return undefined;
+                loadTermBodies([slug]);
+                return inflight.get(k);
+            }).catch(() => { if (alive) setFailed(k); });
+        }
+        return () => { alive = false; bodySubs.get(k)?.delete(fn); };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [k, rev, attempt]);
+    const retry = useCallback(() => { setFailed(null); setAttempt(a => a + 1); }, []);
+    return { status: entry ? "ready" : failed === k && k ? "error" : "loading", data: entry ? entry.data : null, retry };
 }

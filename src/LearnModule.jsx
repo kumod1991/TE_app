@@ -1,5 +1,5 @@
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, createContext } from "react";
-import { useLearnCatalog, useLessonBody, useTerms, loadTerms, prefetchLearn, prefetchLessonBodies } from "./learnData";
+import { useLearnCatalog, useLessonBody, useTerms, useTermBody, loadTerms, prefetchTerms, prefetchLearn, prefetchLessonBodies } from "./learnData";
 
 /*
  * LearnModule — courses, case studies and explained terms (term pages live in LearnTerms.jsx).
@@ -127,7 +127,7 @@ function themeVars(T = {}) {
 }
 
 const CSS = `
-.lm{--sans:'IBM Plex Sans',-apple-system,BlinkMacSystemFont,sans-serif;--mono:'IBM Plex Mono',ui-monospace,monospace;
+.lm{--sans:'IBM Plex Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;--mono:'IBM Plex Mono',ui-monospace,monospace;
   display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;width:100%;background:var(--paper);color:var(--ink);font-family:var(--sans);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased}
 .lm button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:pointer;text-align:left;min-height:0}
 .lm button:disabled{cursor:default}
@@ -138,6 +138,7 @@ const CSS = `
 
 /* top bar */
 .lm-top{position:relative;z-index:30;flex:0 0 auto;border-bottom:1px solid var(--line);background:var(--paper)}
+.lm{--gut:max(0px,calc((100vw - 1360px) / 2))}
 .lm-topin{max-width:1360px;margin:0 auto;padding:0 28px;height:52px;display:flex;align-items:stretch;gap:20px}
 .lm-tabs{display:flex;gap:24px;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none}
 .lm-tabs::-webkit-scrollbar{display:none}
@@ -164,11 +165,11 @@ const CSS = `
 .lm-none{padding:18px 12px;font-size:13.5px;color:var(--sub)}
 
 /* frame */
-.lm-body{display:flex;flex:1;min-height:0;width:100%;max-width:1360px;margin:0 auto}
+.lm-body{display:flex;flex:1;min-height:0;width:100%}
 .lm-main{position:relative;flex:1;min-width:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
 
 /* contents page */
-.lm-home{max-width:1120px;margin:0 auto;padding:44px 28px 80px}
+.lm-home{max-width:1360px;margin:0 auto;padding:44px 28px 80px}
 .lm-home h1{font-size:34px;line-height:1.15;font-weight:600;letter-spacing:-.025em;text-wrap:balance}
 .lm-lede{margin-top:10px;max-width:68ch;font-size:16px;line-height:1.6;color:var(--sub);text-wrap:pretty}
 .lm-strip{margin-top:36px}
@@ -192,7 +193,7 @@ const CSS = `
 .lm-level{margin-top:56px}
 .lm-level>h2{display:flex;align-items:baseline;justify-content:space-between;gap:16px;padding-bottom:12px;border-bottom:2px solid var(--ink);font-size:20px;font-weight:600;letter-spacing:-.015em;line-height:1.3}
 .lm-level>h2 span{font-size:13px;font-weight:500;letter-spacing:0;color:var(--mute)}
-.lm-track{display:grid;grid-template-columns:minmax(0,260px) minmax(0,1fr);gap:0 40px;padding:22px 0 18px;border-bottom:1px solid var(--line);content-visibility:auto;contain-intrinsic-size:auto 300px}
+.lm-track{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:0 40px;padding:22px 0 18px;border-bottom:1px solid var(--line);content-visibility:auto;contain-intrinsic-size:auto 300px}
 .lm-track h3{font-size:15.5px;font-weight:600;line-height:1.4;letter-spacing:-.005em;padding-top:9px}
 .lm-track>div>p{margin-top:4px;font-size:13px;color:var(--mute)}
 .lm-track>div>p.ok{color:var(--postxt)}
@@ -208,7 +209,7 @@ const CSS = `
 .lm-foot{margin-top:40px;max-width:75ch;font-size:12.5px;line-height:1.6;color:var(--mute)}
 
 /* outline */
-.lm-side{flex:0 0 288px;overflow-y:auto;overscroll-behavior:contain;padding:20px 14px 32px 18px;border-right:1px solid var(--line);scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
+.lm-side{flex:0 0 calc(288px + var(--gut));overflow-y:auto;overscroll-behavior:contain;padding:20px 14px 32px calc(18px + var(--gut));border-right:1px solid var(--line);scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
 .lm .lm-all{display:flex;align-items:center;gap:8px;width:100%;padding:7px 10px;border-radius:7px;font-size:13.5px;font-weight:600}
 .lm-all:hover,.lm-tr:hover,.lm-ln:hover{background:var(--hover)}
 .lm-prog{padding:6px 10px 14px;font-size:12.5px;color:var(--mute)}
@@ -228,7 +229,7 @@ const CSS = `
 .lm-ln>svg{margin-top:3px;color:var(--pos)}
 
 /* lesson */
-.lm-lesson{display:grid;grid-template-columns:minmax(0,720px);justify-content:center;gap:0 56px;padding:34px 40px 88px}
+.lm-lesson{display:grid;grid-template-columns:minmax(0,720px);justify-content:center;gap:0 56px;padding:34px calc(40px + var(--gut)) 88px 40px}
 .lm-lesson.rail{grid-template-columns:minmax(0,720px) 208px}
 .lm-art{position:relative;min-width:0}
 .lm-crumb{font-size:13.5px;color:var(--mute);line-height:1.5}
@@ -427,7 +428,7 @@ const Ctx = createContext(null);        // { catalog, go }
 
 /* ── Glossary words inside lessons ───────────────────────────────────────── */
 /* Everyday words that are also glossary entries: linking them would mark the wrong sense too often. */
-const TOO_COMMON = new Set(["put", "call", "gap", "base", "strike", "spread", "long", "short", "premium", "lot", "range", "trend", "support", "resistance", "volume", "margin", "return", "risk", "price", "value", "tax", "cash", "debt", "profit", "revenue", "equity", "expiry", "option", "options", "future", "futures", "stock", "share", "shares", "market", "capital", "hedge", "cover", "pledge", "moat", "peers", "signal", "stop", "target", "breakout", "pe", "yield", "basis", "new high", "futures contract", "gap up", "gap down", "leverage ratio", "candle", "fair value", "net worth", "earnings", "working capital ratio"]);
+const TOO_COMMON = new Set(["put", "call", "gap", "base", "strike", "spread", "long", "short", "premium", "lot", "range", "trend", "support", "resistance", "volume", "margin", "return", "risk", "price", "value", "tax", "cash", "debt", "profit", "revenue", "equity", "expiry", "option", "options", "future", "futures", "stock", "share", "shares", "market", "capital", "hedge", "cover", "pledge", "moat", "peers", "signal", "stop", "target", "breakout", "pe", "yield", "basis", "new high", "futures contract", "gap up", "gap down", "leverage ratio", "candle", "assets", "sales", "turnover", "equity capital", "liabilities", "inventory", "merger", "index", "channel", "momentum", "correction", "base", "dip", "flag", "wedge", "hammer", "collar", "premium", "parity", "arbitrage", "hedging", "leverage", "benchmark", "correlation", "consolidation", "settlement", "bond", "gearing", "provisions", "consolidated", "standalone", "governance", "edge", "averaging", "recession", "goodwill impairment", "market price", "limit order", "trading range", "retracement", "acquisition", "takeover", "intangibles", "policy rate", "moat", "fair value", "net worth", "earnings", "working capital ratio"]);
 const MAX_TERMS = 10;
 const matcherCache = new WeakMap();
 function termMatcher(dict) {
@@ -1107,7 +1108,7 @@ function buildDict(catalog, list) {
     return { guides, extras, bySlug, all: [...guides, ...extras] };
 }
 const rankTerm = (g, s) => {
-    const names = [g.term, ...(g.aka || []), ...(g.body?.also || [])].map(x => x.toLowerCase());
+    const names = [g.term, ...(g.aka || []), ...(g.also || [])].map(x => x.toLowerCase());
     return names[0] === s ? 0 : names.includes(s) ? 1 : names.some(x => x.startsWith(s)) ? 2 : names.some(x => x.includes(s)) ? 3 : 9;
 };
 /* Lessons whose title names this term. */
@@ -1167,7 +1168,7 @@ function Search({ mobile }) {
         } else if (e.key === "Enter") { e.preventDefault(); pick(flat[cur]); }
         else if (e.key === "Escape") { close(); input.current?.blur(); }
     };
-    const onHover = (i, id) => { setCur(i); if (id && flat[i].kind === "lesson") prefetchLessonBodies([id], catalog.version); };
+    const onHover = (i, id) => { setCur(i); if (!id) return; if (flat[i].kind === "lesson") prefetchLessonBodies([id], catalog.version); else prefetchTerms([id]); };
     const row = (i, title, sub, v) => (
         <button key={i} id={`lm-hit-${i}`} type="button" role="option" aria-selected={i === cur} tabIndex={-1} className="lm-hit" onPointerEnter={() => onHover(i, v.id)} onClick={() => pick(v)}><b>{title}</b><span>{sub}</span></button>
     );
@@ -1241,7 +1242,14 @@ function LearnBody({ catalog, vars, onPageView }) {
         return whenIdle(() => { loadTerms(); importTermsUi().catch(() => { }); });
     }, [onTerms]);
     const guideLessons = useMemo(() => (guide ? lessonsAbout(catalog, guide) : []), [catalog, guide]);
-    const guideHeads = useMemo(() => (guide && ui ? ui.termHeads(guide) : []), [guide, ui]);
+    const text = useTermBody(guide ? guide.slug : null, guide ? guide.rev : null);
+    const guideHeads = useMemo(() => (text.data && ui ? ui.termHeads(text.data) : []), [text.data, ui]);
+    // With a page on screen, fetch its links and its neighbours in the same group in one request.
+    useEffect(() => {
+        if (!guide || !text.data) return undefined;
+        const near = dict.guides.filter(g => g.category === guide.category && g.group === guide.group).map(g => g.slug);
+        return whenIdle(() => prefetchTerms([...(text.data.related || []), text.data.versus?.slug, ...near]));
+    }, [guide, text.data, dict]);
     const sec = onTerms ? null : catalog.SECTIONS[lesson ? lesson.sectionId : view.sid];
     const viewKey = view.kind + (view.id || view.sid || view.q || "");
 
@@ -1371,14 +1379,14 @@ function LearnBody({ catalog, vars, onPageView }) {
             {mobile && menu && <div className="lm-veil" aria-hidden="true" onClick={() => setMenu(false)} />}
             <div className="lm-body">
                 {!mobile && lesson && <div ref={sideRef} className="lm-side">{outline}</div>}
-                {!mobile && guide && ui && <div ref={sideRef} className="lm-side"><ui.TermSide guide={guide} guides={dict.guides} go={go} Icon={Icon} /></div>}
+                {!mobile && guide && ui && <div ref={sideRef} className="lm-side"><ui.TermSide guide={guide} guides={dict.guides} go={go} Icon={Icon} warm={prefetchTerms} /></div>}
                 <main ref={scrollRef} className="lm-main" onScroll={onScroll}>
                     {lesson ? <Lesson key={lesson.id} lesson={lesson} sec={sec} progress={progress} setDone={setDone} onScore={onScore} mobile={mobile} rail={wide} scrollRef={scrollRef} />
-                        : onTerms ? (uiFailed || (view.kind === "term" && termData.status === "error")
-                            ? <div className="lm-center" role="alert" style={{ minHeight: "60%" }}>This page did not load. Check your connection and try again.<button type="button" className="lm-btn" onClick={() => { loadUi(); loadTerms(true); }}>Try again</button></div>
-                            : !ui || (view.kind === "term" ? !guide : !termData.list && termData.status !== "error") ? <TermsLoading />
-                                : guide ? <div key={guide.slug} className={`lm-lesson${wide ? " rail" : ""}`}><ui.TermPage guide={guide} bySlug={dict.bySlug} lessons={guideLessons} go={go} Icon={Icon} />{wide && <Rail heads={guideHeads} scrollRef={scrollRef} title="On this page" />}</div>
-                                    : <ui.TermIndex key={viewKey} guides={dict.guides} extras={dict.extras} go={go} Icon={Icon} initial={view.q} status={termData.status} onRetry={() => loadTerms(true)} />)
+                        : onTerms ? (uiFailed || (view.kind === "term" && (termData.status === "error" || text.status === "error"))
+                            ? <div className="lm-center" role="alert" style={{ minHeight: "60%" }}>This page did not load. Check your connection and try again.<button type="button" className="lm-btn" onClick={() => { loadUi(); loadTerms(true); text.retry(); }}>Try again</button></div>
+                            : !ui || (view.kind === "term" ? !guide || !text.data : !termData.list && termData.status !== "error") ? <TermsLoading />
+                                : guide ? <div key={guide.slug} className={`lm-lesson${wide ? " rail" : ""}`}><ui.TermPage guide={guide} body={text.data} bySlug={dict.bySlug} lessons={guideLessons} go={go} Icon={Icon} />{wide && <Rail heads={guideHeads} scrollRef={scrollRef} title="On this page" />}</div>
+                                    : <ui.TermIndex key={viewKey} guides={dict.guides} extras={dict.extras} go={go} Icon={Icon} initial={view.q} status={termData.status} onRetry={() => loadTerms(true)} warm={prefetchTerms} mobile={mobile} scrollRef={scrollRef} />)
                             : <Home key={sec.id} sec={sec} progress={progress} />}
                 </main>
             </div>

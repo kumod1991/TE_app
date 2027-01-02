@@ -78,7 +78,7 @@ import { initTelemetry, trackPage, trackAction, trackError, setTelemetryToken } 
 import { isNativeApp, listenNativePush, refreshNativePush, storedToken as nativePushToken, disableNativePush } from "./nativePush";
 import { Browser } from "@capacitor/browser";
 import { App as CapApp } from "@capacitor/app";
-// import { Preferences } from "@capacitor/preferences";
+import { Preferences } from "@capacitor/preferences";
 export { QuoteContext };
 
 
@@ -7678,7 +7678,7 @@ export default function App() {
     }, [route.symbol, syncRoute]);
 
     const handleTechnoFundaScan = ({ label, tickers }, source = "screens") => {
-        setTechnoFundaFilter({ label, tickers });
+        setTechnoFundaFilter({ label, tickers: new Set(tickers || []) });   // the screener needs a Set; callers may send an array
         setTechnoFundaSource(source);
         setProductTab("financial");
         setFinancialSubPage("screener");
